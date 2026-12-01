@@ -9,9 +9,10 @@ Inboxes are created and managed from the Banquinha portal
 
 ## Shape (proposed)
 
-- **Ingress:** Cloudflare Email Routing catch-all on `bnq.pt` sends mail to the
-  Worker's `email()` handler. Mail to an unknown or disabled inbox is rejected
-  with `message.setReject()`.
+- **Ingress:** each inbox is its own address with its own purpose, and gets
+  its own Email Routing rule that sends its mail to the Worker's `email()`
+  handler. There is **no catch-all**: mail to an address with no inbox is not
+  delivered. Mail to a paused inbox is rejected with `message.setReject()`.
 - **Storage:** the raw MIME goes to R2 (D1 rows are capped at about 2 MB and
   attachments are bigger than that). Parsed metadata (from, to, subject, dates,
   thread headers, text body, attachment index, status) goes to D1.
@@ -33,9 +34,9 @@ Inboxes are created and managed from the Banquinha portal
 | Python Workers | Pyodide runtime; email handler and package support lag behind | Through the JS FFI | stdlib `email` | Slower cold starts; not worth it |
 | Go (TinyGo/WASM) | Not native; needs JS shims | Through shims | Limited under TinyGo | Not viable |
 
-**Recommendation: TypeScript**, on the same stack as the other Quick-Release
-Workers (`gq-games-api`, `gq-poirot`): Alchemy v2 for infrastructure, Effect for
-services, Hono for HTTP, Drizzle for D1, and Vite+ for tooling. Reasons:
+**Decision: TypeScript, with Hono for HTTP routing.** The rest of the stack
+(query layer, validation, infrastructure tooling) is still open; see
+`docs/features/`. Reasons for TypeScript:
 
 1. Email Workers, D1, R2, Queues and the `agents` / MCP SDK are all designed
    JS-first, and new features ship there first.
@@ -44,6 +45,11 @@ services, Hono for HTTP, Drizzle for D1, and Vite+ for tooling. Reasons:
 3. Banquinha and the other services are TypeScript, so the provisioning
    contract types can be shared.
 4. Agents get the most dependable tooling and examples for TypeScript Workers.
+
+## Features
+
+The main features, each with its open research questions, are listed in
+[`docs/features/`](docs/features/README.md).
 
 ## Agent skills
 
