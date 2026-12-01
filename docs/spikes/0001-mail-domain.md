@@ -113,3 +113,23 @@ do not affect that subdomain's sending).
 
 Early observation: the zone's routing settings report
 `support_subaddress: false` (relevant to question 6).
+
+## Findings (2026-12-01, test sends 23:06–23:11 UTC)
+
+Senders: `valerio@tipme.to` and `mail@valeriovaz.dev` (both Google
+Workspace). Evidence: Worker log records and raw copies in R2
+`spike-mail-raw`, summarised here.
+
+| # | Question | Answer | Evidence |
+| --- | --- | --- | --- |
+| 1 | Apex catch-all reaches the Worker for every address; literal rules win | **Yes.** Every test address reached the Worker; `literal-drop@` (literal Drop rule) never did | 10 log records, none for `literal-drop@` |
+| 2 | What a sender sees on `setReject()` | **`555 5.7.1 <our reason>. <id>`**, a permanent failure; Gmail shows "Mensagem bloqueada" with our text. The trailing id (`vFeVYNOQfVqA`) equals the Cloudflare `Received ... id` of that delivery, so bounces can be traced to logs | Bounces for #3 and #5 |
+| 4 | Multi-recipient message, one recipient rejected or failing | **Google split it into one SMTP delivery per recipient** (different Google hosts, different Cloudflare ids), so the other recipient was unaffected. The shared-transaction retry case did not occur with this sender | #5, #6 raw diffs |
+| 3 | Bytes across deliveries | Copies of one message differ **only in transit headers**: `Received`, `ARC-*`, `Authentication-Results`, `Received-SPF`, `DKIM-Signature`/`X-Google-DKIM-Signature` values, `X-Gm-*`. Body and originator headers (`From`, `To`, `Subject`, `Date`, `Message-ID`) are identical. Supports ADR 0005's key; `Received-SPF` must be in the excluded set | `shaBody` equal; header diff |
+| 5 | Authentication headers | Cloudflare prepends `Received`, `ARC-Seal`, `ARC-Message-Signature`, `ARC-Authentication-Results`, `Received-SPF`, `Authentication-Results`, `X-CF-SpamH-Score`. `Authentication-Results: mx.cloudflare.net; dkim=...; dmarc=pass header.from=tipme.to policy.dmarc=reject; spf=...` gives the DMARC verdict ADR 0007 needs. They are also readable through `message.headers` | accept-1 headers |
+| 5b | Spam score | **`X-CF-SpamH-Score: 0`** arrives on every message, but it is **not documented** (not in the spam-filtering example or postmaster page). Treat as an unofficial signal; do not depend on it | headers |
+| 6 | `+tag` and case | `message.to` keeps `+tag` (`accept+tag@quickcloud.dev`) and the **local-part case** (`Accept-Case@`), while the domain is lower-cased. The catch-all matched the tagged address. Zone setting `support_subaddress` is `false`; whether enabling it changes literal-rule matching is untested | `to` values |
+| 7 | Large message | 23,752,777 bytes (22.7 MiB) read fully in **180 ms**, no memory error, single `arrayBuffer()` | big-1 record |
+
+Pending: retry behaviour after a thrown error (#4 `fail2-1@`, #6
+`fail1-m2@`). No retry had arrived 4–5 minutes after the failures.
