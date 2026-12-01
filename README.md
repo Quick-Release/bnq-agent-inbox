@@ -9,10 +9,11 @@ Inboxes are created and managed from the Banquinha portal
 
 ## Shape (proposed)
 
-- **Ingress:** each inbox is its own address with its own purpose, and gets
-  its own Email Routing rule that sends its mail to the Worker's `email()`
-  handler. There is **no catch-all**: mail to an address with no inbox is not
-  delivered. Mail to a paused inbox is rejected with `message.setReject()`.
+- **Ingress:** inboxes live on a dedicated mail subdomain (working name
+  `agents.bnq.pt`) with one catch-all rule to the Worker's `email()` handler.
+  Each inbox is still its own address with its own purpose. The Worker looks
+  up the envelope recipient and rejects unknown, paused or deleted addresses
+  with `message.setReject()`. See `docs/adr/0001-catch-all-on-dedicated-subdomain.md`.
 - **Storage:** the raw MIME goes to R2 (D1 rows are capped at about 2 MB and
   attachments are bigger than that). Parsed metadata (from, to, subject, dates,
   thread headers, text body, attachment index, status) goes to D1.

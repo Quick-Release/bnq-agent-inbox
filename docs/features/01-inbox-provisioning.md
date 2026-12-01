@@ -14,15 +14,11 @@ Each inbox has:
 - the agent credentials that can read it (see 05)
 - a state: active, paused (reject new mail), or deleted
 
-Creating an inbox must also create its Email Routing rule (see 02), and
-deleting it must remove that rule. The two steps can fail separately, so the
-API must handle partial failure.
+Creating an inbox is a registry write only: the subdomain's catch-all already
+routes its mail to the Worker (ADR 0001), so no Cloudflare API call is needed.
 
 ## Open questions
 
-- Is creation synchronous, or do we need a pending state while the routing rule
-  is created?
-- How do we reconcile D1 with the actual Email Routing rules if they drift?
 - Which address names are reserved (`postmaster`, `abuse`, `admin`, ...)?
 - Does an inbox have one address, or can it have aliases?
 - Rename an address, or only create a new one and delete the old?

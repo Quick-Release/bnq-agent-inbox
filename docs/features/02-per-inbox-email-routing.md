@@ -1,34 +1,33 @@
-# 02 — Per-inbox email routing
+# 02 — Email routing to inboxes
 
-**Status:** not researched
+**Status:** decided in [ADR 0001](../adr/0001-catch-all-on-dedicated-subdomain.md); details not researched
 
 ## What it must do
 
-Route mail for each inbox address on `bnq.pt` to the Worker, **without a
-catch-all**. Each inbox gets its own Email Routing rule (custom address →
-"Send to a Worker"). Addresses with no rule are not delivered.
+A dedicated mail subdomain (working name `agents.bnq.pt`) has one Email
+Routing catch-all rule that sends all its mail to the Worker. The Worker looks
+up the **envelope recipient** (`message.to`) in the inbox registry and rejects
+unknown, paused or deleted addresses with `message.setReject()`. Each inbox is
+still a separate address with its own purpose.
+
+Why not one rule per inbox: Email Routing allows 200 rules per domain, which
+would cap us at about 200 inboxes
+([limits](https://developers.cloudflare.com/email-service/platform/limits/)).
 
 ## Open questions
 
-- How many routing rules can a zone have? Is that limit high enough, and can
-  it be raised?
-- Can rules be created and deleted through the API with a scoped token? Which
-  permissions does the token need?
-- How fast does a new rule take effect?
-- What does a sender see when mailing an address with no rule (bounce? silent
-  drop?) once the catch-all is disabled?
-- Subaddressing (`invoices+acme@bnq.pt`): supported? Does it match the base
-  rule?
-- Does `bnq.pt` already have MX records or other mail on it (client-c,
-  bnq-start)? Must Email Routing own the apex, or should inboxes live on a
-  subdomain such as `in.bnq.pt`?
-- If the rule limit is too low: fall back to a subdomain per purpose, or a
-  catch-all on a dedicated subdomain that the Worker filters? (Only as a
-  documented fallback; the decision is no catch-all.)
+- Final subdomain name.
+- Setting up Email Routing on a subdomain: MX/SPF records, and confirming the
+  `bnq.pt` apex mail setup is untouched.
+- Fast registry lookup on every message: D1 read, or a KV / cache in front?
+- What does the sender see on `setReject()`, and is reject-spam to random
+  addresses a cost or abuse risk?
+- Subaddressing (`invoices+acme@agents.bnq.pt`): normalise to the base inbox?
+- Is the same message ever delivered twice (retries)? Dedupe at ingestion (03).
 
 ## Start from
 
-- Email Routing addresses and rules: https://developers.cloudflare.com/email-routing/setup/email-routing-addresses/
-- Email Routing limits: https://developers.cloudflare.com/email-routing/limits/
 - Email Routing subdomains: https://developers.cloudflare.com/email-routing/setup/subdomains/
-- Rules API: https://developers.cloudflare.com/api/resources/email_routing/subresources/rules/
+- Email Routing addresses and catch-all: https://developers.cloudflare.com/email-routing/setup/email-routing-addresses/
+- Email Workers runtime API: https://developers.cloudflare.com/email-routing/email-workers/runtime-api/
+- Limits: https://developers.cloudflare.com/email-service/platform/limits/

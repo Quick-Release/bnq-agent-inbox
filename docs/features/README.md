@@ -8,15 +8,18 @@ feature's file (or a linked note next to it), with every claim cited.
 Decided so far:
 
 - **TypeScript on Cloudflare Workers, with Hono for HTTP routing.**
-- **No catch-all route.** Each inbox is its own address, with its own purpose,
-  and gets its own Email Routing rule. Mail to an address with no inbox is not
-  accepted.
+- **One catch-all on a dedicated subdomain** (working name `agents.bnq.pt`);
+  the Worker routes by envelope recipient to the inbox, each with its own
+  purpose, and rejects unknown addresses. See
+  [ADR 0001](../adr/0001-catch-all-on-dedicated-subdomain.md).
+- Aim to use Cloudflare services wherever they make the inbox more robust,
+  secure or fast.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.
 
 | # | Feature | Depends on |
 | --- | --- | --- |
-| 01 | [Inbox provisioning API](01-inbox-provisioning.md) | 02, 05 |
-| 02 | [Per-inbox email routing](02-per-inbox-email-routing.md) | — |
+| 01 | [Inbox provisioning API](01-inbox-provisioning.md) | 05 |
+| 02 | [Email routing to inboxes](02-per-inbox-email-routing.md) | — |
 | 03 | [Email ingestion and parsing](03-email-ingestion.md) | 02, 04 |
 | 04 | [Storage model (D1 + R2)](04-storage-model.md) | — |
 | 05 | [Authentication and authorization](05-auth.md) | — |
