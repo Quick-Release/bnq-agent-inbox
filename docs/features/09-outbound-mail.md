@@ -1,15 +1,18 @@
 # 09 — Outbound mail: reply and forward
 
-**Status:** not researched. **Scope to be confirmed:** the brief is receiving
-and reading; replying or forwarding may be a decision outcome.
+**Status:** **deferred (2026-12-01).** Not being built now; kept here so it
+gets researched and implemented later. Some findings already exist in
+`docs/research/cloudflare-agentic-inbox.md` and
+`docs/research/cloudflare-skills-vs-agentic-inbox.md` (Email Sending via the
+`send_email` binding; sending to any recipient needs Workers Paid, which we
+have).
 
-## What it must do (if in scope)
+## What it must do (when built)
 
 Let an agent reply to a message or forward it, from the inbox address.
 
 ## Open questions
 
-- Is sending in scope for v1?
 - Email Workers `message.reply()` / `message.forward()` only work inside the
   `email()` handler. Can an agent reply later, outside it?
 - Cloudflare's `send_email` binding: only to verified destination addresses?

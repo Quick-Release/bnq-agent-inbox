@@ -1,22 +1,27 @@
-# 04 — Storage model (D1 + R2)
+# 04 — Storage model (D1 + Durable Objects + R2)
 
-**Status:** not researched
+**Status:** split decided in [ADR 0002](../adr/0002-storage-split-d1-do-r2.md); schemas not designed
 
 ## What it must do
 
-- **D1:** inboxes, messages (metadata and text body), attachments index,
-  threads, per-agent message state (read, processed, labels), decisions log,
-  credentials (hashes only), audit log.
-- **R2:** raw MIME and attachment bytes, keyed so they are easy to delete per
-  inbox.
+- **D1 (`control`):** inbox registry and addresses, credentials (hashes only),
+  audit log, webhooks, quotas.
+- **`InboxDO` (one SQLite Durable Object per inbox):** messages (metadata and
+  text body), attachment index, threads, message state and labels, claims,
+  decision log.
+- **R2 (`mail`):** raw MIME and attachment bytes under `<inboxId>/`, so an
+  inbox is easy to purge.
+
+All in the EU.
 
 ## Open questions
 
-- D1 limits: database size, row size, query time. One database or one per
-  tenant?
-- Full-text search over messages: D1 FTS5 support and its cost.
-- Query layer: Drizzle, Kysely, or raw SQL? How are migrations run and
-  reviewed?
+- D1 and Durable Object SQLite limits (database size, row size, query time).
+- Full-text search in DO SQLite: is FTS5 available? Note the 50-byte `LIKE`
+  pattern limit.
+- Query layer: Drizzle or `@effect/sql-d1` alone (ADR 0003). DO SQLite
+  migrations: how are they run per object?
+- Does the ingest dedupe table live in D1 or in the DO?
 - R2 key layout (`<inbox-id>/<message-id>/raw.eml`?) and whether to encrypt
   objects.
 - Are message IDs ULIDs or UUIDv7 (sortable for cursors)?

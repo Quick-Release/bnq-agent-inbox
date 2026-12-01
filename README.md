@@ -1,6 +1,7 @@
 # bnq-agent-inbox
 
-Email inboxes for AI agents on `bnq.pt`, running on Cloudflare Workers and D1.
+Email inboxes for AI agents on `bnq.pt`, running on Cloudflare Workers, D1,
+Durable Objects and R2.
 
 An inbox receives email. Agents read it and act on it. There is **no UI and no
 human access**: every caller is an agent with credentials scoped to an inbox.
@@ -14,12 +15,16 @@ Inboxes are created and managed from the Banquinha portal
   Each inbox is still its own address with its own purpose. The Worker looks
   up the envelope recipient and rejects unknown, paused or deleted addresses
   with `message.setReject()`. See `docs/adr/0001-catch-all-on-dedicated-subdomain.md`.
-- **Storage:** the raw MIME goes to R2 (D1 rows are capped at about 2 MB and
-  attachments are bigger than that). Parsed metadata (from, to, subject, dates,
-  thread headers, text body, attachment index, status) goes to D1.
+- **Ingestion:** the `email()` handler only gates and hands off: it writes the
+  raw MIME to R2 under a deterministic key and enqueues it, then returns. A
+  Queue consumer parses and stores it, so retries are safe.
+- **Storage:** D1 for the registry, credentials, audit and quotas; one SQLite
+  Durable Object per inbox for messages, state and claims; R2 for raw mail and
+  attachments. All in the EU. See `docs/adr/0002-storage-split-d1-do-r2.md`.
 - **Agent API:** an HTTP API that lists, reads and searches messages, gets
   attachments, and marks or labels messages. It may also offer an MCP server
-  (via the Cloudflare `agents` SDK) so agents can use it as tools. Auth is a
+  (stateless `createMcpHandler` from the `agents` SDK) so agents can use it as
+  tools. Auth is a
   per-inbox bearer token, stored as a hash.
 - **Provisioning API:** creates, rotates and disables inboxes. Only Banquinha
   can call it, using a service credential or Cloudflare Access service token.
@@ -35,9 +40,9 @@ Inboxes are created and managed from the Banquinha portal
 | Python Workers | Pyodide runtime; email handler and package support lag behind | Through the JS FFI | stdlib `email` | Slower cold starts; not worth it |
 | Go (TinyGo/WASM) | Not native; needs JS shims | Through shims | Limited under TinyGo | Not viable |
 
-**Decision: TypeScript, with Hono for HTTP routing.** The rest of the stack
-(query layer, validation, infrastructure tooling) is still open; see
-`docs/features/`. Reasons for TypeScript:
+**Decision: TypeScript, with Hono for HTTP routing, Effect for services and
+Alchemy for infrastructure** (`docs/adr/0003-alchemy-effect-hono.md`). The
+query layer and validation library are still open. Reasons for TypeScript:
 
 1. Email Workers, D1, R2, Queues and the `agents` / MCP SDK are all designed
    JS-first, and new features ship there first.
@@ -46,6 +51,12 @@ Inboxes are created and managed from the Banquinha portal
 3. Banquinha and the other services are TypeScript, so the provisioning
    contract types can be shared.
 4. Agents get the most dependable tooling and examples for TypeScript Workers.
+
+## Platform
+
+- Cloudflare **Workers Paid** plan; the `bnq.pt` zone is on the **Pro** plan.
+- Outbound mail (replies and forwards) is **not being built now**; it stays
+  documented in `docs/features/09-outbound-mail.md` for later.
 
 ## Features
 
