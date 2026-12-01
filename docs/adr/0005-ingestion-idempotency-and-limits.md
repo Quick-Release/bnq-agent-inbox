@@ -1,6 +1,8 @@
 # 0005 — Ingestion: hand-off, duplicate detection and limits
 
-**Status:** proposed — pending the ingestion spike (research step 3).
+**Status:** accepted (2026-12-01) for the redelivery behaviour, confirmed by
+[spike 0001](../spikes/0001-mail-domain.md); memory and parser limits are still
+to be tested in the ingestion spike (research step 3).
 
 ## Context
 
@@ -26,7 +28,10 @@ Inbound messages can be up to 25 MiB; an isolate has 128 MB of memory.
 
 **Duplicate detection:** the key is a hash of the envelope sender, the
 originator headers (From, Date, Message-ID, Subject, To/Cc) and the body
-bytes, scoped to the inbox. Transit headers are excluded. A matching key
+bytes, scoped to the inbox. Transit headers are excluded: `Received`,
+`Received-SPF`, `ARC-*`, `Authentication-Results`, `DKIM-Signature` and
+provider headers such as `X-Gm-*`. The spike showed raw bytes change on every
+redelivery while the body and originator headers stay identical. A matching key
 **flags** the new message as a probable duplicate; it is never silently
 dropped, so a forged or reused Message-ID cannot suppress real mail.
 

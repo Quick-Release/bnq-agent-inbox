@@ -1,6 +1,6 @@
 # Spike 0001 — Mail domain behaviour (apex catch-all to a Worker)
 
-**Status:** running (started 2026-12-01). Research order step 1. Confirms or corrects
+**Status:** done (2026-12-01); changes undone (see Teardown). Research order step 1. Confirms or corrects
 [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md) and parts of
 [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md).
 
@@ -131,5 +131,47 @@ Workspace). Evidence: Worker log records and raw copies in R2
 | 6 | `+tag` and case | `message.to` keeps `+tag` (`accept+tag@quickcloud.dev`) and the **local-part case** (`Accept-Case@`), while the domain is lower-cased. The catch-all matched the tagged address. Zone setting `support_subaddress` is `false`; whether enabling it changes literal-rule matching is untested | `to` values |
 | 7 | Large message | 23,752,777 bytes (22.7 MiB) read fully in **180 ms**, no memory error, single `arrayBuffer()` | big-1 record |
 
-Pending: retry behaviour after a thrown error (#4 `fail2-1@`, #6
-`fail1-m2@`). No retry had arrived 4–5 minutes after the failures.
+### Retries after a thrown error
+
+| Address | Attempts (UTC) | Result |
+| --- | --- | --- |
+| `fail2-1@` (throw twice) | 23:07:34 throw → 23:15:23 throw (+7 m 49 s) → 23:33:01 accept (+17 m 38 s) | Delivered on the 3rd attempt, ~26 min late |
+| `fail1-m2@` (throw once) | 23:08:46 throw → 23:15:59 accept (+7 m 13 s) | Delivered on the 2nd attempt |
+| `accept-m2@` (same message, other recipient) | 23:08:46 accept | **Not redelivered** (separate SMTP delivery) |
+
+- A thrown error in `email()` is a **temporary failure**: the sender (Google)
+  retried with growing intervals (~7–8 min, then ~18 min).
+- **Every attempt had different raw bytes** (`shaRaw` changed each time) but an
+  **identical body** and identical originator headers. This confirms the docs:
+  hashing `message.raw` cannot detect redelivery; the ADR 0005 key (envelope
+  sender, originator headers, body) does.
+- Throwing costs the sender a delay of minutes, so ingestion should throw only
+  when the R2 write or enqueue really failed (ADR 0005), never for policy.
+
+## Conclusions
+
+- **ADR 0001 confirmed:** apex catch-all to a Worker works; literal rules take
+  precedence; rejects are permanent `555 5.7.1` with our text. Correction: the
+  Worker must lower-case the local part and strip `+tag` itself.
+- **ADR 0005 confirmed:** duplicate key excluding transit headers (add
+  `Received-SPF` to the list); thrown errors are retried by senders; a 22.7 MiB
+  message reads in 180 ms.
+- **ADR 0007 input:** `Authentication-Results` from `mx.cloudflare.net` carries
+  the DMARC verdict; `X-CF-SpamH-Score` exists but is undocumented.
+- Not observed: a shared multi-recipient SMTP transaction (Google splits per
+  recipient). Other senders may still produce it; the duplicate key covers it.
+- Re-check on `bnq.pt` before go-live (the zone differs; behaviour should not).
+
+## Teardown (2026-12-01, ~23:35 UTC)
+
+- Literal rule deleted; catch-all disabled; Email Routing disabled, which
+  removed its MX, SPF and DKIM records.
+- Original `MX 10 mail.quickcloud.dev` re-created. The zone's DNS was compared
+  with the pre-spike export: **24 records before, 24 after, no differences**.
+- Worker `spike-mail-domain` deleted; R2 bucket `spike-mail-raw` emptied and
+  deleted (it held copies of the test emails); local copies deleted.
+- Spike token revoked; its Sigillo entries deleted.
+
+Notes for next time: Wrangler's `delete` needs `User → Memberships → Read`,
+which an account-owned token cannot have; delete through the API instead. R2
+keys containing `%` need the API, not `wrangler r2 object delete`.

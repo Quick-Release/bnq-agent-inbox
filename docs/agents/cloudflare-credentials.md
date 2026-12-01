@@ -10,7 +10,6 @@ chat, a file in the repo, or a command line.
 | --- | --- | --- | --- |
 | **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The GETQUICK **token manager**: an account-owned token whose only job is to mint other tokens. Copy of the original below. |
 | BNQ Agent Inbox | `ops`, `dev` | `CLOUDFLARE_ACCOUNT_ID` | `<CLOUDFLARE_ACCOUNT_ID>` (Quick-Release account; `bnq.pt`, `banquinha.pt`, `quickcloud.dev` live here) |
-| BNQ Agent Inbox | `dev` | `SPIKE_CLOUDFLARE_API_TOKEN` (+ `_ID`), `SPIKE_ZONE_ID` | Minted token for spike 0001 on `quickcloud.dev`; expires 2026-12-02 |
 | GQ Platform (`<SIGILLO_PLATFORM_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The original token manager, shared by GETQUICK projects (see `<another GETQUICK repository>`) |
 
 If the token manager is rotated, update both copies.
@@ -27,6 +26,9 @@ If the token manager is rotated, update both copies.
 - The token manager can create tokens but cannot read zones. Look up zone ids
   with a minted token or another read-capable token.
 - New tokens can take a few seconds to propagate before every API accepts them.
+- Account-owned tokens cannot get `User → Memberships → Read`, so some Wrangler
+  commands (for example `wrangler delete`) fail with them; use the API.
+- Zone ids: `quickcloud.dev` is `<MAIL_ZONE_ID>`.
 
 ## How to mint
 

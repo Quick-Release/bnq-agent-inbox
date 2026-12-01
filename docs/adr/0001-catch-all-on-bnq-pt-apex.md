@@ -1,6 +1,8 @@
 # 0001 — One catch-all on the `bnq.pt` apex; the Worker routes to inboxes
 
-**Status:** proposed — pending the mail-domain spike (research step 1). Revised
+**Status:** accepted (2026-12-01) — confirmed by
+[spike 0001](../spikes/0001-mail-domain.md) on `quickcloud.dev`; re-check on
+`bnq.pt` before go-live. Revised
 2026-12-01 after review: the first version put the catch-all on
 `agent-inbox.bnq.pt`, which Cloudflare does not support.
 
@@ -35,10 +37,12 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   sends all mail to the Worker. Named (literal) rules take precedence over the
   catch-all, so a few reserved addresses can still go elsewhere.
 - The Worker looks up the **envelope recipient** (`message.to`), never the
-  `To:` header, in the inbox registry, after normalising case and stripping any
-  `+tag` (the tag is preserved in `message.to`). Unknown, paused and deleted
+  `To:` header, in the inbox registry, after lower-casing the local part and
+  stripping any `+tag`. The spike showed `message.to` keeps both the `+tag` and
+  the local part's case (the domain arrives lower-cased). Unknown, paused and deleted
   addresses all get the **same generic** `setReject()` reason, so senders
-  cannot probe which addresses exist (ADR 0005).
+  cannot probe which addresses exist (ADR 0005). Senders see a permanent
+  `555 5.7.1 <reason>. <id>`, where `<id>` is Cloudflare's delivery id.
 - **Reserved addresses** can never be provisioned as inboxes:
   - `postmaster@` and `abuse@`, which mail standards expect to reach a human,
     get literal rules forwarding to a staff mailbox on `banquinha.pt`;
