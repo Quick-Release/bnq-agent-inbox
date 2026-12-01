@@ -1,0 +1,13 @@
+// Spike 0001 (docs/spikes/0001-mail-domain.md). Throwaway: deleted after the spike.
+{
+  "name": "spike-mail-domain",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "account_id": "<CLOUDFLARE_ACCOUNT_ID>",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "r2_buckets": [
+    { "binding": "RAW", "bucket_name": "spike-mail-raw", "jurisdiction": "eu" }
+  ]
+}

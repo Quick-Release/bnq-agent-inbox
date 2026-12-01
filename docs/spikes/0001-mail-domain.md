@@ -1,6 +1,6 @@
 # Spike 0001 — Mail domain behaviour (apex catch-all to a Worker)
 
-**Status:** planned (2026-12-01). Research order step 1. Confirms or corrects
+**Status:** running (started 2026-12-01). Research order step 1. Confirms or corrects
 [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md) and parts of
 [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md).
 
@@ -91,3 +91,25 @@ Each question above maps to one or more sends; the results go into a
 All questions have an answer with evidence, ADR 0001 and ADR 0005 are updated
 (accepted or corrected), and every change in the table is undone and verified
 with `dig`.
+
+## Applied changes (for rollback)
+
+Applied 2026-12-01 ~22:54 UTC with token `bnq-agent-inbox spike 0001` (id
+`f08a48a2…`, expires 2026-12-02 22:53 UTC), minted per
+`docs/agents/cloudflare-credentials.md`.
+
+| Change | Detail | Undo |
+| --- | --- | --- |
+| Deleted MX | `quickcloud.dev MX 10 mail.quickcloud.dev`, TTL auto, not proxied. `mail.quickcloud.dev` had no record of its own; it resolved through the proxied `*.quickcloud.dev` wildcard, so the MX could not have received mail | Re-create exactly |
+| Enabled Email Routing | Added MX `route1/2/3.mx.cloudflare.net`, TXT SPF `v=spf1 include:_spf.mx.cloudflare.net ~all` on the apex, and DKIM TXT `cf2024-1._domainkey.quickcloud.dev` | Disable Email Routing; confirm its records are removed |
+| Catch-all rule | `all` → Worker `spike-mail-domain` | Disable catch-all |
+| Literal rule | `literal-drop@quickcloud.dev` → Drop (rule id `89e27580…`) | Delete rule |
+| Worker | `spike-mail-domain` (no routes, no `workers.dev`) | `wrangler delete` |
+| R2 bucket | `spike-mail-raw` (EU) | Empty and delete |
+
+Untouched: all A/CNAME records (Ploi sites), and the Amazon SES TXT/DKIM
+records for `fpa-admin.quickcloud.dev` (SPF/DKIM are per name, so apex records
+do not affect that subdomain's sending).
+
+Early observation: the zone's routing settings report
+`support_subaddress: false` (relevant to question 6).

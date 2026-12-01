@@ -1,0 +1,2 @@
+{ "name": "spike-mail-domain", "private": true, "type": "module",
+  "devDependencies": { "wrangler": "4", "@cloudflare/workers-types": "4" } }

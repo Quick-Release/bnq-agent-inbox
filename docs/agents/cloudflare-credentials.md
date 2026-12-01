@@ -1,0 +1,52 @@
+# Cloudflare credentials
+
+How agents get Cloudflare API access for this repository. Secrets live in
+**Sigillo** (`<sigillo-host>`, CLI `sigillo`); never paste a value into
+chat, a file in the repo, or a command line.
+
+## Where things are
+
+| Sigillo project | Env | Secret | What it is |
+| --- | --- | --- | --- |
+| **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The GETQUICK **token manager**: an account-owned token whose only job is to mint other tokens. Copy of the original below. |
+| BNQ Agent Inbox | `ops`, `dev` | `CLOUDFLARE_ACCOUNT_ID` | `<CLOUDFLARE_ACCOUNT_ID>` (Quick-Release account; `bnq.pt`, `banquinha.pt`, `quickcloud.dev` live here) |
+| BNQ Agent Inbox | `dev` | `SPIKE_CLOUDFLARE_API_TOKEN` (+ `_ID`), `SPIKE_ZONE_ID` | Minted token for spike 0001 on `quickcloud.dev`; expires 2026-12-02 |
+| GQ Platform (`<SIGILLO_PLATFORM_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The original token manager, shared by GETQUICK projects (see `<another GETQUICK repository>`) |
+
+If the token manager is rotated, update both copies.
+
+## Rules
+
+- **Never use the token manager directly** for deploys or API work. Use it only
+  to mint a **narrow, expiring** token for the task, and store what you mint in
+  this project's Sigillo env (never on disk in the repo).
+- Mint with the smallest scope that works: zone-scoped permissions on the one
+  zone you need, account permissions only where the API requires them, and an
+  expiry (hours, not months). Revoke it when done (`DELETE
+  /accounts/<account>/tokens/<id>` with the token manager).
+- The token manager can create tokens but cannot read zones. Look up zone ids
+  with a minted token or another read-capable token.
+- New tokens can take a few seconds to propagate before every API accepts them.
+
+## How to mint
+
+Example: `spikes/mail-domain/scripts/mint-spike-token.mjs` (zone-scoped token
+for `quickcloud.dev`, 24 h). Pattern:
+
+```sh
+sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
+  | node path/to/mint-script.mjs \
+  | sigillo secrets set MY_TASK_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+```
+
+Use a minted token by injecting it, for example with Wrangler:
+
+```sh
+sigillo run -p <SIGILLO_PROJECT_ID> --env dev \
+  --command 'CLOUDFLARE_API_TOKEN=$MY_TASK_CLOUDFLARE_API_TOKEN npx wrangler deploy'
+```
+
+Permission group names (for example `DNS Write`, `Email Routing Rules Write`,
+`Workers Scripts Write`) come from
+`GET /accounts/<account>/tokens/permission_groups`, readable with the token
+manager.
