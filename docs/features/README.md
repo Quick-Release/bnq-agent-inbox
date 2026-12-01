@@ -9,7 +9,7 @@ Decided so far:
 
 - **TypeScript on Cloudflare Workers: Hono for HTTP, Effect for services,
   Alchemy for infrastructure, Effect's own SQL clients (`@effect/sql-d1`,
-  `@effect/sql-sqlite-do`).** See [ADR 0003](../adr/0003-alchemy-effect-hono.md).
+  `@effect/sql-sqlite-do`), Effect Schema for validation.** See [ADR 0003](../adr/0003-alchemy-effect-hono.md).
 - **Storage:** D1 control plane, one Durable Object per inbox, R2 for bytes,
   all in the EU. See [ADR 0002](../adr/0002-storage-split-d1-do-r2.md).
 - **Banquinha provisions through a service binding** to an RPC entrypoint, not

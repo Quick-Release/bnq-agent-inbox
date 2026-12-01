@@ -18,14 +18,13 @@ stable field names, explicit truncation markers.
 
 ## Open questions
 
-- OpenAPI from the Hono routes (`@hono/zod-openapi`?) so agents and Banquinha
-  get a schema.
-- Validation library: Zod, Valibot, or Effect Schema.
+- Validation is Effect Schema via `@hono/standard-validator` (ADR 0003). How
+  to publish an OpenAPI/JSON Schema description for agents from it?
 - How to present HTML-only mail as text.
 - Attachment access: stream through the Worker, or short-lived signed R2 URLs?
 
 ## Start from
 
 - Hono: https://hono.dev/docs/
-- Hono Zod OpenAPI: https://hono.dev/examples/zod-openapi
+- Hono Standard Schema validator: https://github.com/honojs/middleware/tree/main/packages/standard-validator
 - R2 presigned URLs: https://developers.cloudflare.com/r2/api/s3/presigned-urls/

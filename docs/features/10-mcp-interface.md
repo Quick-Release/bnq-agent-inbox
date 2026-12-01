@@ -9,6 +9,9 @@ inbox without custom HTTP code.
 
 ## Open questions
 
+- Tool input schemas: the MCP SDK uses Zod; can it take Standard Schema or
+  JSON Schema generated from our Effect Schema, or do we need an adapter?
+
 - Remote MCP server on Workers: Cloudflare `agents` SDK (`McpAgent`, needs
   Durable Objects) vs a stateless MCP handler mounted in Hono.
 - Auth: reuse the bearer tokens from 05, or MCP's OAuth flow?

@@ -29,4 +29,11 @@ Wrangler, Alchemy and the beta `cf` CLI. Other Quick-Release Workers
   Alchemy resources rather than adding a `wrangler.jsonc` as a source of truth.
 - Migrations: Alchemy owns D1 migration history; DO SQLite migrations run
   inside each object, so they need their own versioned runner (research in 04).
-- Still open: schema/validation library.
+- **Effect Schema** (from `effect`) is the single source of truth for
+  validation and types. Hono validates through `@hono/standard-validator`
+  (Effect Schema implements Standard Schema); `@hono/effect-validator` declares
+  `effect >=3.10` and may not fit Effect 4's Schema API.
+- JSON Schema for agents (API docs, MCP tool inputs) is generated from Effect
+  Schema. The MCP SDK describes tools with Zod (its peer dependency), so the
+  MCP boundary needs an adapter, or confirmation that the SDK accepts Standard
+  Schema or JSON Schema (research in 10).

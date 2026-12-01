@@ -43,8 +43,8 @@ Inboxes are created and managed from the Banquinha portal
 
 **Decision: TypeScript, with Hono for HTTP routing, Effect for services and
 Alchemy for infrastructure, and Effect's own SQL clients for D1 and Durable
-Object SQLite** (`docs/adr/0003-alchemy-effect-hono.md`). The validation
-library is still open. Reasons for TypeScript:
+Object SQLite, and Effect Schema for validation**
+(`docs/adr/0003-alchemy-effect-hono.md`). Reasons for TypeScript:
 
 1. Email Workers, D1, R2, Queues and the `agents` / MCP SDK are all designed
    JS-first, and new features ship there first.
