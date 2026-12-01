@@ -69,7 +69,8 @@ List them any time with `gh issue list --label deferred`.
 
 From the 2026-12-01 design review:
 
-1. **Mail domain spike (02):** live test on a throwaway zone: reject text
+1. **Mail domain spike (02)** — plan: [spike 0001](../spikes/0001-mail-domain.md), on
+   `quickcloud.dev`: reject text
    senders see, retries and duplicates, raw bytes across attempts, auth
    headers, apex catch-all with literal reserved rules.
 2. **Walking skeleton on the real stack (14, 03, 04):** Alchemy Worker with
