@@ -1,7 +1,9 @@
 # 09 — Outbound mail: reply and forward
 
-**Status:** **deferred (2026-12-01).** Not being built now; kept here so it
-gets researched and implemented later. Some findings already exist in
+**Status:** **deferred (2026-12-01)**, reminder
+[#1](https://github.com/Quick-Release/bnq-agent-inbox/issues/1). Not being built
+now; kept here so it gets researched and implemented later. When built it needs
+recipient allowlists, approval and its own send scope (ADR 0006, ADR 0007). Some findings already exist in
 `docs/research/cloudflare-agentic-inbox.md` and
 `docs/research/cloudflare-skills-vs-agentic-inbox.md` (Email Sending via the
 `send_email` binding; sending to any recipient needs Workers Paid, which we

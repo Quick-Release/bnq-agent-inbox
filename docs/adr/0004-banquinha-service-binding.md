@@ -1,45 +1,53 @@
 # 0004 — Banquinha provisions inboxes through a service binding (RPC)
 
-**Status:** accepted (2026-12-01)
+**Status:** accepted (2026-12-01). Revised the same day after review (caller
+identity via `ctx.props`, ownership checks, trust boundary).
 
 ## Context
 
 Banquinha, the portal where inboxes are created, runs entirely on Cloudflare
-Workers in the same account as this service. Banquinha's Workers already call
-each other through service bindings to named RPC entrypoints (for example
+Workers in the same account as this service. Its Workers already call each
+other through service bindings to named RPC entrypoints (for example
 `apps/dashboard/wrangler.jsonc` binds `FISCAL_WORKER` to
 `FiscalDashboardEntrypoint`). The alternative considered was a public
-`/provision/*` HTTP route behind Cloudflare Access with a service token.
+`/provision/*` route behind Cloudflare Access with a service token.
 
 ## Decision
 
 - This Worker exports a named `WorkerEntrypoint` (working name
   `ProvisioningEntrypoint`) with typed RPC methods: create, update, pause,
-  resume and delete an inbox; issue, rotate and revoke agent credentials; read
-  inbox status.
+  resume and delete an inbox; create agent principals; issue, rotate and revoke
+  credentials and grants; read inbox status.
 - Banquinha calls it through a **service binding**. There is **no public
-  provisioning route** and no Access application or service token for it.
-- Each call passes the acting Banquinha client and user for the audit log.
-  Holding the binding is the authorization; the entrypoint still validates
-  every input.
+  provisioning route**, no Access application and no service token.
+- **Caller identity comes from `ctx.props`**, which the platform sets from the
+  binding configuration and the caller cannot forge
+  ([context](https://developers.cloudflare.com/workers/runtime-apis/context/)).
+  Per-call arguments name the acting Banquinha client and user for the audit
+  log, but are not trusted for authorization.
+- **Every method checks ownership**: the inbox (or principal) must belong to
+  the Banquinha client the call acts for. Every input is validated with Effect
+  Schema.
 - The public `fetch` handler serves only the agent API and MCP.
+
+## Trust boundary
+
+- Not reachable from the internet: only Workers in the same account that
+  declare the binding can call the entrypoint.
+- **Anyone who can deploy a Worker in the account can declare the binding.**
+  Account deploy rights are therefore the real perimeter: keep them limited,
+  and treat the entrypoint as trusted only as far as the account is.
 
 ## Why
 
-- Service bindings are not reachable from the internet, so the provisioning
-  surface has no attack path from outside the account.
-- No token to issue, store, rotate or leak, and no Access policy to keep in
-  sync.
-- Calls stay inside Cloudflare (no extra network hop), and RPC gives typed
-  methods that Banquinha can share types for.
+- No public attack surface, no token to issue, store, rotate or leak.
+- Calls stay inside Cloudflare, and RPC gives typed methods Banquinha can share.
 - It matches how Banquinha already talks to its own Workers.
 
 ## Consequences
 
 - Both Workers must stay in the same Cloudflare account.
-- Banquinha must deploy after this Worker's entrypoint exists, and the
-  entrypoint's method signatures are a contract: change them compatibly.
+- The entrypoint's method signatures are a contract: change them compatibly.
 - Banquinha's Workers use Wrangler and this one uses Alchemy; the binding is
   declared on Banquinha's side by script name and entrypoint.
-- Shared types for the RPC contract: package them, or generate them; to be
-  decided when 01 is designed.
+- Shared types for the RPC contract: decided when 01 is designed.

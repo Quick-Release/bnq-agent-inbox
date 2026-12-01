@@ -1,20 +1,22 @@
 # 08 — New-mail notifications
 
-**Status:** not researched
+**Status:** **v1 is a polling cursor only** (in the read API, 06). **Webhooks
+are deferred** ([#2](https://github.com/Quick-Release/bnq-agent-inbox/issues/2)).
 
-## What it must do
+## v1
 
-Let agents know mail arrived without polling constantly. Options: a webhook
-per inbox, a Cloudflare Queue, or a long-poll/cursor endpoint.
+Agents poll "messages since cursor". Cheap, needs nothing from the agent's
+runtime, and is enough until latency or polling cost says otherwise.
 
-## Open questions
+## Deferred: webhooks
 
-- Webhook delivery: signing (HMAC), retries, backoff, dead letters.
-- Do the agents run somewhere that can receive webhooks at all?
-- Queues as the retry engine for webhook delivery.
-- Is a polling cursor (06) enough for a first version?
+Push a signed webhook per inbox when mail arrives:
+
+- signing (HMAC), retries, backoff, dead-letter queue (Queues as the retry
+  engine)
+- do the agents run somewhere that can receive webhooks at all?
 
 ## Start from
 
 - Cloudflare Queues: https://developers.cloudflare.com/queues/
-- Queues retries and dead-letter queues: https://developers.cloudflare.com/queues/configuration/dead-letter-queues/
+- Dead-letter queues: https://developers.cloudflare.com/queues/configuration/dead-letter-queues/

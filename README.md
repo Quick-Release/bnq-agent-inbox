@@ -1,36 +1,44 @@
 # bnq-agent-inbox
 
-Email inboxes for AI agents on `bnq.pt`, running on Cloudflare Workers, D1,
-Durable Objects and R2.
+Email inboxes for AI agents at `<name>@bnq.pt`, running on Cloudflare Workers,
+D1, Durable Objects, R2 and Queues.
 
 An inbox receives email. Agents read it and act on it. There is **no UI and no
-human access**: every caller is an agent with credentials scoped to an inbox.
-Inboxes are created and managed from the Banquinha portal
-(`Quick-Release/banquinha`), which calls this service's provisioning API.
+human access**: every caller is an agent principal with credentials granted on
+specific inboxes. Inboxes are created and managed from the Banquinha portal
+(`Quick-Release/banquinha`) through a service binding.
 
-## Shape (proposed)
+## Shape
 
-- **Ingress:** inboxes live on the dedicated mail subdomain
-  `agent-inbox.bnq.pt` with one catch-all rule to the Worker's `email()` handler.
-  Each inbox is still its own address with its own purpose. The Worker looks
-  up the envelope recipient and rejects unknown, paused or deleted addresses
-  with `message.setReject()`. See `docs/adr/0001-catch-all-on-dedicated-subdomain.md`.
-- **Ingestion:** the `email()` handler only gates and hands off: it writes the
-  raw MIME to R2 under a deterministic key and enqueues it, then returns. A
-  Queue consumer parses and stores it, so retries are safe.
-- **Storage:** D1 for the registry, credentials, audit and quotas; one SQLite
-  Durable Object per inbox for messages, state and claims; R2 for raw mail and
-  attachments. All in the EU. See `docs/adr/0002-storage-split-d1-do-r2.md`.
-- **Agent API:** an HTTP API that lists, reads and searches messages, gets
-  attachments, and marks or labels messages. It may also offer an MCP server
-  (stateless `createMcpHandler` from the `agents` SDK) so agents can use it as
-  tools. Auth is a
-  per-inbox bearer token, stored as a hash.
-- **Provisioning API:** creates, rotates and disables inboxes. Only Banquinha
-  can call it, through a Workers service binding to an RPC entrypoint; there
-  is no public provisioning route. See `docs/adr/0004-banquinha-service-binding.md`.
-- **Optional push:** a Queue or webhook notifies an agent when mail arrives, so
-  agents don't have to poll.
+Decisions are in [`docs/adr/`](docs/adr/); some are *proposed* until a spike
+confirms the platform behaviour they rely on.
+
+- **Ingress** ([ADR 0001](docs/adr/0001-catch-all-on-bnq-pt-apex.md)): one
+  Email Routing catch-all on the `bnq.pt` apex sends all mail to the Worker,
+  which routes by envelope recipient to the inbox and rejects unknown, paused
+  or deleted addresses with one generic reason. `postmaster@` and `abuse@` are
+  reserved. `bnq.pt` publishes DMARC `p=reject`.
+- **Ingestion** ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)):
+  the `email()` handler gates (policy, size, rate), writes raw MIME to R2,
+  enqueues and returns. A one-at-a-time Queue consumer parses and stores.
+  Duplicates are flagged, never dropped. A reconciliation sweep and DLQ alerts
+  catch lost mail. Deleted addresses are tombstoned.
+- **Storage** ([ADR 0002](docs/adr/0002-storage-split-d1-do-r2.md)): D1 for
+  the control plane, one SQLite Durable Object per inbox for messages, search
+  (FTS5), decisions and activity audit, R2 for bytes. Stored in the EU;
+  processing is not region-restricted.
+- **Agents** ([ADR 0006](docs/adr/0006-agent-identity-and-credentials.md),
+  [ADR 0007](docs/adr/0007-sender-policy-and-untrusted-content.md)): agent
+  principals with (inbox, scope) grants and expiring opaque tokens. Sender
+  allowlist on by default with DMARC alignment; everything else is
+  quarantined. Attacker-controlled fields are marked untrusted. Access through
+  an Effect `HttpApi` (with OpenAPI) and an MCP server (`createMcpHandler`).
+- **Provisioning** ([ADR 0004](docs/adr/0004-banquinha-service-binding.md)):
+  an RPC entrypoint reached only through Banquinha's service binding, with
+  caller identity from `ctx.props` and ownership checks on every call.
+- **Deferred** (documented, with reminder issues labelled `deferred`):
+  outbound mail, webhooks, claims and leases, operator path. See
+  [`docs/features/`](docs/features/README.md#deferred-not-in-v1).
 
 ## Language evaluation
 
@@ -41,10 +49,9 @@ Inboxes are created and managed from the Banquinha portal
 | Python Workers | Pyodide runtime; email handler and package support lag behind | Through the JS FFI | stdlib `email` | Slower cold starts; not worth it |
 | Go (TinyGo/WASM) | Not native; needs JS shims | Through shims | Limited under TinyGo | Not viable |
 
-**Decision: TypeScript, with Hono for HTTP routing, Effect for services and
-Alchemy for infrastructure, and Effect's own SQL clients for D1 and Durable
-Object SQLite, and Effect Schema for validation**
-(`docs/adr/0003-alchemy-effect-hono.md`). Reasons for TypeScript:
+**Decision: TypeScript, with Alchemy for infrastructure and Effect for HTTP
+(`HttpApi`), services, SQL and schemas**
+([ADR 0003](docs/adr/0003-alchemy-and-effect.md)). Reasons for TypeScript:
 
 1. Email Workers, D1, R2, Queues and the `agents` / MCP SDK are all designed
    JS-first, and new features ship there first.
@@ -57,13 +64,12 @@ Object SQLite, and Effect Schema for validation**
 ## Platform
 
 - Cloudflare **Workers Paid** plan; the `bnq.pt` zone is on the **Pro** plan.
-- Outbound mail (replies and forwards) is **not being built now**; it stays
-  documented in `docs/features/09-outbound-mail.md` for later.
 
 ## Features
 
-The main features, each with its open research questions, are listed in
-[`docs/features/`](docs/features/README.md).
+The main features, each with its open research questions, the deferred list
+and the research order are in [`docs/features/`](docs/features/README.md).
+Research notes are in [`docs/research/`](docs/research/).
 
 ## Agent skills
 

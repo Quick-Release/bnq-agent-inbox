@@ -1,29 +1,37 @@
 # 11 — Mail security and prompt-injection safety
 
-**Status:** not researched
+**Status:** policy decided in
+[ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md); threat model is
+step 4 of the research order, **before API design**.
 
 ## What it must do
 
-Inbound mail is untrusted input that **agents act on**. That makes it a
-prompt-injection channel: anyone can email an inbox and try to instruct the
-agent reading it.
-
-- record SPF/DKIM/DMARC results per message, and expose them to agents
-- optional per-inbox sender allowlist or blocklist, enforced at ingestion
-- spam handling
-- clearly mark message content as untrusted data in API and MCP responses
-- attachment safety: type and size limits; never execute or render
+- Allowlist on by default; delivery requires DMARC pass on the header From
+  domain; failures are quarantined, not shown to agents by default.
+- Record authentication results per message (first `Authentication-Results`
+  header from Cloudflare).
+- Mark every attacker-controlled field as untrusted: body, subject, display
+  name, attachment filenames, `+tag`.
+- Prefer `text/plain`; flag HTML-derived text.
+- Thread membership confers no trust.
+- Inbox purpose is data, not instructions.
+- Attachments: type and size limits, never executed or rendered; scanning
+  decision (ClamAV in Banquinha's tickets Worker).
+- DMARC `p=reject` on `bnq.pt`.
 
 ## Open questions
 
-- Which authentication results does Email Routing give the Worker, and does
-  Cloudflare drop failing mail before it reaches the Worker?
-- Spam scoring: does Email Routing provide any? Otherwise what?
-- Best current guidance on presenting untrusted content to LLM agents.
-- Reject at SMTP time (`setReject`) vs accept and quarantine.
+- Threat model: attacker capabilities, assets, and which agent actions need
+  which scope.
+- Spam scoring: does Email Routing provide any signal to the Worker?
+- Current guidance on presenting untrusted content to LLM agents (primary
+  sources).
+- Quarantine review: who releases quarantined mail, given no human access
+  (Banquinha? operator path 15?).
 
 ## Start from
 
-- Email Routing security and postmaster docs: https://developers.cloudflare.com/email-routing/postmaster/
-- Email Workers runtime API (`setReject`, headers): https://developers.cloudflare.com/email-routing/email-workers/runtime-api/
-- OWASP Top 10 for LLM applications (prompt injection): https://genai.owasp.org/llm-top-10/
+- Postmaster (auth checks): https://developers.cloudflare.com/email-service/reference/postmaster/
+- Email handler: https://developers.cloudflare.com/email-service/api/route-emails/email-handler/
+- Spam filtering example: https://developers.cloudflare.com/email-service/examples/email-routing/spam-filtering/
+- OWASP Top 10 for LLM applications: https://genai.owasp.org/llm-top-10/

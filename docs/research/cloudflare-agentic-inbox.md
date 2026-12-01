@@ -1,5 +1,11 @@
 # Research: Cloudflare `agentic-inbox` vs bnq-agent-inbox
 
+> **Corrections (2026-12-01 design review).** Read this note as research, not
+> as current decisions. Superseded points: the project now *does* use a
+> catch-all, on the `bnq.pt` apex (ADR 0001; catch-alls are apex-only); the
+> token-implies-inbox idea is replaced by agent principals with grants
+> (ADR 0006); Hono is replaced by Effect `HttpApi` (ADR 0003).
+
 - **Subject:** https://github.com/cloudflare/agentic-inbox
 - **Commit studied:** `48039bb6785af34e592c2966f87cde2b255c4c80` (HEAD of `main`, committed 2026-04-17; still HEAD on the research date. The repo has 11 commits in total, and every open PR after #7 is unmerged community work)
 - **Date researched:** 2026-12-01

@@ -1,32 +1,34 @@
 # 02 — Email routing to inboxes
 
-**Status:** decided in [ADR 0001](../adr/0001-catch-all-on-dedicated-subdomain.md); details not researched
+**Status:** proposed in [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md);
+first in the research order (mail-domain spike).
 
 ## What it must do
 
-The dedicated mail subdomain `agent-inbox.bnq.pt` has one Email
-Routing catch-all rule that sends all its mail to the Worker. The Worker looks
-up the **envelope recipient** (`message.to`) in the inbox registry and rejects
-unknown, paused or deleted addresses with `message.setReject()`. Each inbox is
-still a separate address with its own purpose.
+The `bnq.pt` apex has one Email Routing catch-all rule that sends all mail to
+the Worker. The Worker normalises the **envelope recipient** (`message.to`):
+lower-case, strip `+tag`. It looks it up in the registry and rejects unknown,
+paused and deleted addresses with one generic `setReject()` reason. Reserved
+addresses (`postmaster@`, `abuse@`) have literal rules to a staff mailbox.
 
-Why not one rule per inbox: Email Routing allows 200 rules per domain, which
-would cap us at about 200 inboxes
+Why not a subdomain: catch-all rules exist only on the apex
+([subdomains](https://developers.cloudflare.com/email-service/configuration/subdomains/)).
+Why not one rule per inbox: 200 rules per domain
 ([limits](https://developers.cloudflare.com/email-service/platform/limits/)).
 
-## Open questions
+## Open questions (for the spike)
 
-- Setting up Email Routing on a subdomain: MX/SPF records, and confirming the
-  `bnq.pt` apex mail setup is untouched.
-- Fast registry lookup on every message: D1 read, or a KV / cache in front?
-- What does the sender see on `setReject()`, and is reject-spam to random
-  addresses a cost or abuse risk?
-- Subaddressing (`invoices+acme@agent-inbox.bnq.pt`): normalise to the base inbox?
-- Is the same message ever delivered twice (retries)? Dedupe at ingestion (03).
+- What exactly does a sender see on `setReject()`, and how do senders retry?
+- Are raw bytes identical across redeliveries (beyond transit headers)?
+- Which authentication headers arrive, and in what order?
+- Staging: literal rules on a staging subdomain. Does enabling a subdomain add
+  records on the apex?
+- Publishing DMARC `p=reject` on `bnq.pt`: SPF/DKIM records needed first?
+- Does reject-spam to random addresses cost anything or need rate limiting?
 
 ## Start from
 
-- Email Routing subdomains: https://developers.cloudflare.com/email-routing/setup/subdomains/
-- Email Routing addresses and catch-all: https://developers.cloudflare.com/email-routing/setup/email-routing-addresses/
-- Email Workers runtime API: https://developers.cloudflare.com/email-routing/email-workers/runtime-api/
+- Subdomains: https://developers.cloudflare.com/email-service/configuration/subdomains/
+- Routing rules and catch-all: https://developers.cloudflare.com/email-service/configuration/email-routing-addresses/
+- Email handler (reject, redelivery): https://developers.cloudflare.com/email-service/api/route-emails/email-handler/
 - Limits: https://developers.cloudflare.com/email-service/platform/limits/

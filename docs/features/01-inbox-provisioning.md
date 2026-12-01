@@ -1,32 +1,37 @@
-# 01 — Inbox provisioning API
+# 01 — Inbox provisioning and lifecycle
 
-**Status:** not researched
+**Status:** not researched. Transport decided in
+[ADR 0004](../adr/0004-banquinha-service-binding.md).
 
 ## What it must do
 
-Banquinha (the only caller) creates, updates, disables and deletes inboxes.
-Each inbox has:
+Banquinha (the only caller, through a service binding) creates, updates,
+pauses, resumes and deletes inboxes, and manages agent principals and grants
+(ADR 0006). Each inbox has:
 
-- an address on `bnq.pt` (for example `invoices@bnq.pt`)
-- a **purpose** (free text, plus maybe a type), so agents know what the mail
-  is for
-- an owner (the Banquinha client or project it belongs to)
-- the agent credentials that can read it (see 05)
+- an address `<name>@bnq.pt` (ADR 0001)
+- a **purpose** (returned to agents as data, never as instructions; ADR 0007)
+- an owner (the Banquinha client it belongs to; checked on every call)
+- a sender policy (allowlist on by default; ADR 0007)
 - a state: active, paused (reject new mail), or deleted
 
-Creating an inbox is a registry write only: the subdomain's catch-all already
-routes its mail to the Worker (ADR 0001), so no Cloudflare API call is needed.
+Creating an inbox is a registry write only: the apex catch-all already routes
+its mail to the Worker. **Deleting** an inbox runs a Workflow that purges R2,
+the inbox's DO and its D1 rows, and leaves an **address tombstone** so the
+address is never reissued (ADR 0005).
 
 ## Open questions
 
-- Which address names are reserved (`postmaster`, `abuse`, `admin`, ...)?
-- Does an inbox have one address, or can it have aliases?
-- Rename an address, or only create a new one and delete the old?
-- Banquinha calls an RPC entrypoint over a service binding (ADR 0004). How
-  are the method types shared with Banquinha?
+- Reserved address list (`postmaster`, `abuse`, `admin`, `noreply`, ...) and
+  how reserved addresses are routed (ADR 0001).
+- Address syntax rules (allowed characters, length, normalisation).
+- One address per inbox, or aliases?
+- Rename an address, or only create new and delete old?
+- How are the RPC method types shared with Banquinha?
 
 ## Start from
 
-- Cloudflare API, Email Routing rules: https://developers.cloudflare.com/api/resources/email_routing/subresources/rules/
-- Banquinha repo (`Quick-Release/banquinha`): how it calls other services today
-- Hono: https://hono.dev/docs/
+- Service bindings (RPC): https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
+- Workflows: https://developers.cloudflare.com/workflows/
+- Banquinha repo (`Quick-Release/banquinha`): `apps/dashboard/wrangler.jsonc`
+  service bindings to named entrypoints

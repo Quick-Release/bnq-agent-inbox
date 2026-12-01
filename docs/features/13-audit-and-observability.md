@@ -1,22 +1,24 @@
 # 13 — Audit log and observability
 
-**Status:** not researched
+**Status:** audit split decided in [ADR 0002](../adr/0002-storage-split-d1-do-r2.md);
+details not researched.
 
 ## What it must do
 
-With no human UI, logs are the only way to see what happened.
-
-- audit log: every provisioning change, token use, read, and decision, with
-  the caller
-- operational logs and metrics: mail received, rejected (and why), parse
-  failures, API errors
-- alerts when ingestion fails
+- **Audit:** control-plane changes (provisioning, credentials, grants) in D1;
+  inbox activity (reads, decisions) in the inbox's DO. Every entry records the
+  principal.
+- **Operational:** mail received, rejected (counted, generic reason),
+  quarantined, parse failures, API errors (Workers Logs with traces, Analytics
+  Engine).
+- **Alerts:** dead-letter queue depth, ingestion failures, reconciliation sweep
+  findings (ADR 0005).
 
 ## Open questions
 
-- Audit log in D1 vs Workers Logs / Logpush vs Analytics Engine.
-- Does Banquinha need to show audit or ingestion stats? Through which API?
-- Is the existing `gq-telemetry` relevant?
+- Does Banquinha show audit or ingestion stats? Through which entrypoint?
+- Is `gq-telemetry` relevant?
+- Alerting channel.
 
 ## Start from
 

@@ -1,5 +1,14 @@
 # Research: Cloudflare skills vs agentic-inbox, and a Cloudflare services map
 
+> **Corrections (2026-12-01 design review).** Read this note as research, not
+> as current decisions. Superseded points: the duplicate key `inboxId +
+> SHA-256(raw)` is wrong (Cloudflare docs: transit headers change between
+> attempts; see ADR 0005); `agents.bnq.pt` and the subdomain catch-all are
+> replaced by the `bnq.pt` apex (ADR 0001); `/provision/*` behind Access is
+> replaced by a service binding (ADR 0004); Hono is replaced by Effect
+> `HttpApi` (ADR 0003); quotas are enforced in `email()`, not the consumer
+> (ADR 0005).
+
 - **Date researched:** 2026-12-01
 - **agentic-inbox commit:** `48039bb6785af34e592c2966f87cde2b255c4c80` (committed 2026-04-17). Cloned into an empty temp directory and read only. Nothing was installed or run.
 - **Cloudflare skills commit:** `ff191de7d903788eceaf516a514ae7d3b56b924a` (`cloudflare/skills`, from `skills-lock.json`). Skill files are cited by their path under `.claude/skills/`.

@@ -1,6 +1,8 @@
 # Contributor guidance
 
-Agent-only email inboxes on `bnq.pt` (Cloudflare Email Workers, D1, R2). No human UI; inboxes are provisioned from Banquinha. See `README.md`.
+Agent-only email inboxes at `<name>@bnq.pt` (Cloudflare Email Workers, D1, Durable Objects, R2, Queues; Alchemy and Effect). No human UI; inboxes are provisioned from Banquinha through a service binding. See `README.md`.
+
+Decisions live in `docs/adr/`; read the relevant ADR before changing an area, and record new decisions there. Features, the deferred list and the research order are in `docs/features/README.md`.
 
 ## Agent skills
 

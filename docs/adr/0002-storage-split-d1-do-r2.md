@@ -1,32 +1,51 @@
 # 0002 — Storage: D1 for the control plane, a Durable Object per inbox, R2 for bytes
 
-**Status:** accepted (2026-12-01)
+**Status:** proposed — pending the walking-skeleton spike (research step 2).
+Revised 2026-12-01 after review (EU scope, audit split).
 
 ## Context
 
 The first plan put everything parsed in D1. The comparison in
 `docs/research/cloudflare-skills-vs-agentic-inbox.md` recommends a split, so
-each inbox has a single writer that can coordinate agents (claims, leases)
-without contending on one shared database.
+each inbox has a single writer that can coordinate agents without contending
+on one shared database, and so per-inbox activity does not fill D1's 10 GB cap.
 
 ## Decision
 
-- **D1 (`control`, EU):** the inbox registry and addresses, credentials (hashes,
-  scopes, expiry), audit log, webhooks, quotas. Anything looked up across
-  inboxes, including the address lookup in the `email()` handler.
-- **One SQLite Durable Object per inbox (`InboxDO`, EU jurisdiction, named by
-  inbox id):** messages, threads, labels, message state, claims/leases (with
-  alarms), the decision log, per-inbox counters. Accessed by RPC only.
-- **R2 (`mail`, EU jurisdiction):** raw MIME and attachment bytes, under an
-  `<inboxId>/` prefix so an inbox's data can be purged as a unit.
+- **D1 (`control`):** the inbox registry and addresses (including tombstones of
+  deleted addresses), agent principals and credentials (hashes, grants,
+  expiry), the **control-plane audit log** (provisioning and credential
+  changes), quotas.
+- **One SQLite Durable Object per inbox (`InboxDO`, named by inbox id):**
+  messages, threads, labels, message state, claims (when built), the decision
+  log and **inbox activity audit** (reads, decisions), per-inbox counters,
+  ingest dedupe keys. Accessed by RPC only. Decisions are written once, here,
+  not dual-written to D1.
+- **R2 (`mail`):** raw MIME and attachment bytes under an `<inboxId>/` prefix,
+  so an inbox's data can be purged as a unit.
+- **Full-text search** runs in each inbox's DO with SQLite FTS5, which DO SQL
+  storage supports ([SQL storage](https://developers.cloudflare.com/durable-objects/api/sql-storage/)).
 
-All three stay in the EU.
+## EU residency: what it does and does not cover
+
+- D1, R2, Durable Objects **and Queues** are created with the EU jurisdiction.
+  Queue jurisdiction can only be set at creation
+  ([Queues data location](https://developers.cloudflare.com/queues/configuration/data-location/)).
+- This restricts where data is **stored**. Workers that parse mail and serve
+  the API can still run outside the EU; restricting processing needs Regional
+  Services, an Enterprise add-on
+  ([Regional Services](https://developers.cloudflare.com/data-localization/regional-services/)).
+- A DO named in the default namespace and the same name under
+  `.jurisdiction("eu")` are **different objects**. Every DO access goes through
+  one helper that always uses the EU namespace; a missed call would silently
+  create an empty non-EU inbox
+  ([DO data location](https://developers.cloudflare.com/durable-objects/reference/data-location/)).
+- D1 and DO keep 30 days of point-in-time recovery, so erased data is fully
+  gone only after 30 days. State this in the data-protection decision (12).
 
 ## Consequences
 
-- Cross-inbox queries over messages are not possible in one SQL query; any
-  such need goes through D1 summaries or fans out to DOs.
+- Cross-inbox queries over messages are not possible in one SQL query.
 - Deleting an inbox touches all three stores, so it runs as a Workflow.
-- Full-text search runs in each inbox's DO with SQLite FTS5, which DO SQL
-  storage supports.
-- Still open: whether the ingest dedupe table lives in D1 or in the DO.
+- Residency of Workers Logs, Analytics Engine and Workflows state is not yet
+  verified.

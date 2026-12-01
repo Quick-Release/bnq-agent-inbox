@@ -1,24 +1,26 @@
 # 10 — MCP interface
 
-**Status:** not researched
+**Status:** not researched.
 
 ## What it must do
 
-Optionally expose the read and action APIs as MCP tools, so agents can use an
-inbox without custom HTTP code.
+Expose the read and action APIs as MCP tools, so agents can use an inbox
+without custom HTTP code. Use the stateless `createMcpHandler` from the
+`agents` SDK (`McpAgent` is deprecated), with the same credentials and scopes
+as the HTTP API (ADR 0006). Do not use Effect's MCP HTTP transport on Workers
+(in-memory sessions).
 
 ## Open questions
 
-- Tool input schemas: the MCP SDK uses Zod; can it take Standard Schema or
-  JSON Schema generated from our Effect Schema, or do we need an adapter?
-
-- Remote MCP server on Workers: Cloudflare `agents` SDK (`McpAgent`, needs
-  Durable Objects) vs a stateless MCP handler mounted in Hono.
-- Auth: reuse the bearer tokens from 05, or MCP's OAuth flow?
-- Which tools to expose, and how to keep their output compact.
+- Tool input schemas from Effect Schema: the MCP SDK v2 accepts Standard
+  Schema with JSON Schema, and Effect has `toStandardJSONSchemaV1`; confirm by
+  running it.
+- Tool list: start from agentic-inbox's 13 tools minus `mailboxId` (see
+  `docs/research/cloudflare-agentic-inbox.md`).
+- How tool output marks untrusted fields (11).
 
 ## Start from
 
-- Remote MCP on Cloudflare: https://developers.cloudflare.com/agents/guides/remote-mcp-server/
+- MCP on Cloudflare (`createMcpHandler`): https://developers.cloudflare.com/agents/model-context-protocol/
+- `.claude/skills/agents-sdk/references/mcp.md`
 - MCP specification: https://modelcontextprotocol.io/specification
-- Hono MCP middleware: https://github.com/honojs/middleware/tree/main/packages/mcp

@@ -1,27 +1,32 @@
 # 07 — Agent actions and decisions
 
-**Status:** not researched
+**Status:** not researched. **Claims and leases are deferred**
+([#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3)).
 
-## What it must do
+## What it must do (v1)
 
-Agents read mail and **decide** what to do. The service records those
-decisions:
+Agents with the **act** scope record what they decided:
 
-- set message state: new → claimed → processed / ignored / needs-human
+- set message state: new → processed / ignored / needs-human
 - add and remove labels
-- record a decision (what the agent decided, why, which agent, when)
-- archive or delete a message
+- record a decision (what, why, which principal, when), stored once in the
+  inbox's DO (ADR 0002)
+- archive or soft-delete a message (no hard delete by agents)
+
+Every action takes an **idempotency key**, since agents retry tool calls.
+
+## Deferred: claims and leases
+
+When an inbox gets more than one acting agent: claim a message with a lease
+(expiry via DO alarm) and a **fencing token**, so an agent whose lease expired
+cannot still write.
 
 ## Open questions
 
-- Several agents on one inbox: how does an agent **claim** a message so two
-  agents don't handle it (lease with expiry)?
-- Is the decision log free text, structured JSON, or both?
-- Does "needs-human" route anywhere, given there is no human UI here? Does
-  Banquinha show it?
-- Are state changes idempotent and safe to retry?
+- Decision log shape: free text, structured JSON, or both?
+- `needs-human` leads nowhere while there is no human access: does Banquinha
+  surface it, or does it wait for the operator path (15)?
 
 ## Start from
 
-- D1 transactions and batch: https://developers.cloudflare.com/d1/worker-api/d1-database/
-- Durable Objects (if leases need strong coordination): https://developers.cloudflare.com/durable-objects/
+- Durable Objects SQLite and alarms: https://developers.cloudflare.com/durable-objects/api/alarms/

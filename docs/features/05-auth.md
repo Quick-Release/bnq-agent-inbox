@@ -1,31 +1,28 @@
 # 05 — Authentication and authorization
 
-**Status:** not researched
+**Status:** decided in [ADR 0006](../adr/0006-agent-identity-and-credentials.md)
+(agents) and [ADR 0004](../adr/0004-banquinha-service-binding.md) (Banquinha);
+details not researched.
 
 ## What it must do
 
-Two kinds of caller, no humans:
-
-- **Banquinha** calls the provisioning RPC entrypoint (01) through a service
-  binding; holding the binding is the authorization (ADR 0004).
-- **Agents** call the read/action API (06, 07) with a credential scoped to one
-  or more inboxes, and maybe to permissions (read only; read and act; send).
-
-Credentials are shown once, stored hashed, can be rotated and revoked, and can
-expire.
+- **Banquinha:** service binding; identity from `ctx.props`; ownership checked
+  on every method.
+- **Agents:** an agent principal with (inbox, scope) grants; scopes separate
+  read from act. Opaque tokens with a key-id prefix, SHA-256 hashed, mandatory
+  expiry, rotation with overlap. The principal comes from the token, never
+  from the request.
 
 ## Open questions
 
-- Agent tokens: random bearer tokens hashed in D1, or signed JWTs?
-- Hashing on Workers: SHA-256 of a high-entropy token vs a slow KDF. What
-  does Web Crypto offer?
-- One token per inbox, or per agent with many inboxes?
-- Rate limits per token (Workers Rate Limiting binding?).
-- Hono middleware for auth: `bearerAuth` or custom.
+- Token format details (prefix, length, encoding) and maximum lifetime.
+- Rate limits per credential: Workers Rate Limiting binding limits and keys.
+- Auth middleware in Effect `HttpApi` (security definitions) shared with MCP.
+- How Banquinha configures `ctx.props` on its binding.
 
 ## Start from
 
 - Service bindings (RPC): https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/
-- Web Crypto on Workers: https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
+- Context (`ctx.props`): https://developers.cloudflare.com/workers/runtime-apis/context/
+- Web Crypto: https://developers.cloudflare.com/workers/runtime-apis/web-crypto/
 - Rate Limiting binding: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
-- Hono bearer auth: https://hono.dev/docs/middleware/builtin/bearer-auth
