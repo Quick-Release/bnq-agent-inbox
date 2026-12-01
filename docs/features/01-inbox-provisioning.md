@@ -22,8 +22,9 @@ address is never reissued (ADR 0005).
 
 ## Open questions
 
-- Reserved address list (`postmaster`, `abuse`, `admin`, `noreply`, ...) and
-  how reserved addresses are routed (ADR 0001).
+- Full reserved address list: mail-standard roles, Banquinha brand and role
+  names, client-site subdomain names (ADR 0001). How it stays in sync as new
+  client sites are added.
 - Address syntax rules (allowed characters, length, normalisation).
 - One address per inbox, or aliases?
 - Rename an address, or only create new and delete old?

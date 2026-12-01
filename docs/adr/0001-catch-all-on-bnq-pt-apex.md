@@ -23,6 +23,11 @@ Options considered: a separately registered domain as its own zone; the
 has no MX, SPF or DMARC records (`dig`), and Banquinha sends its mail from
 `banquinha.pt`, so no existing mail depends on the apex.
 
+**Role of `bnq.pt`:** a helper domain for the main product, `banquinha.pt`.
+Human mail lives on `banquinha.pt`; **`bnq.pt` will never have normal
+mailboxes**. The `bnq.pt` zone also hosts client sites and admin panels on
+subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq.pt`).
+
 ## Decision
 
 - Inbox addresses are **`<name>@bnq.pt`**.
@@ -34,11 +39,25 @@ has no MX, SPF or DMARC records (`dig`), and Banquinha sends its mail from
   `+tag` (the tag is preserved in `message.to`). Unknown, paused and deleted
   addresses all get the **same generic** `setReject()` reason, so senders
   cannot probe which addresses exist (ADR 0005).
-- **Reserved addresses** (at least `postmaster@` and `abuse@`, which mail
-  standards expect to reach a human) get literal rules forwarding to a staff
-  mailbox, and can never be provisioned as inboxes.
-- Publish **DMARC `p=reject`** (with SPF/DKIM for anything that will send) on
-  `bnq.pt`, so mail forged as `@bnq.pt` is refused upstream.
+- **Reserved addresses** can never be provisioned as inboxes:
+  - `postmaster@` and `abuse@`, which mail standards expect to reach a human,
+    get literal rules forwarding to a staff mailbox on `banquinha.pt`;
+  - role and brand names that would let a customer impersonate Banquinha
+    (`admin`, `support`, `billing`, `security`, `noreply`, `privacidade`,
+    `banquinha`, and similar);
+  - names of `bnq.pt` client-site subdomains.
+  The full list is designed in 01.
+- **DMARC, rolled out in steps.** A policy on the apex also applies to every
+  subdomain unless `sp=` says otherwise, and the client sites on `*.bnq.pt`
+  (WordPress defaults to `wordpress@<site-domain>`) may send mail today:
+  1. publish `p=none` with aggregate reports (`rua`) and watch who sends as
+     `bnq.pt` and `*.bnq.pt` for a few weeks;
+  2. then set the apex to `p=reject` with an explicit subdomain policy (`sp=`)
+     that does not break legitimate subdomain senders.
+- **Least-privilege deploy token.** The zone also holds client-site DNS, so the
+  token Alchemy deploys with gets only Email Routing and Workers permissions,
+  never zone-wide DNS edit, and the `Email.Routing` resource is protected
+  against teardown (destroying it disables routing for the whole zone).
 - **Staging** uses literal rules on a staging subdomain (one rule per test
   inbox), since the zone has only one catch-all.
 
@@ -46,9 +65,12 @@ has no MX, SPF or DMARC records (`dig`), and Banquinha sends its mail from
 
 - No inbox limit from routing rules, and creating an inbox is a registry write
   only: no Cloudflare API call, no rule drift.
-- All `bnq.pt` mail belongs to Email Routing and this Worker. Human mailboxes
-  on `bnq.pt` would need literal forwarding rules; a separate mail provider on
-  the apex is no longer possible without revisiting this ADR.
+- All `bnq.pt` mail belongs to Email Routing and this Worker. That is
+  intended: `bnq.pt` never has human mailboxes (those are on `banquinha.pt`).
+- Customers share the domain's reputation. Harmless while we only receive;
+  when outbound mail is built (09, #1), send from a dedicated subdomain so one
+  agent's sending cannot hurt the rest.
+- Customer-owned domains for inboxes would be a separate design.
 - The Worker is the only gate, so the reject path must be correct and fast,
   and rejects must be counted (spam to random addresses will hit it).
 - Alchemy's `Email.Routing` resource disables Email Routing for the whole zone

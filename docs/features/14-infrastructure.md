@@ -18,7 +18,9 @@ Email Routing for each environment, with CI that tests and deploys.
 - Staging: literal rules on a staging subdomain (ADR 0001).
 - Testing: `@cloudflare/vitest-plugin` vs `alchemy dev`; simulating inbound
   mail locally.
-- The Cloudflare API token Alchemy deploys with: scope and storage.
+- The Cloudflare API token Alchemy deploys with: Email Routing and Workers
+  permissions only, never zone-wide DNS edit (the zone holds client-site DNS);
+  where it is stored.
 
 ## Start from
 

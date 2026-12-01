@@ -17,7 +17,8 @@ step 4 of the research order, **before API design**.
 - Inbox purpose is data, not instructions.
 - Attachments: type and size limits, never executed or rendered; scanning
   decision (ClamAV in Banquinha's tickets Worker).
-- DMARC `p=reject` on `bnq.pt`.
+- DMARC on `bnq.pt`: `p=none` with reports first, then `p=reject` with an
+  explicit subdomain policy (ADR 0001).
 
 ## Open questions
 

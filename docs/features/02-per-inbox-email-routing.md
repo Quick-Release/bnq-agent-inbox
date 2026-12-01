@@ -23,7 +23,8 @@ Why not one rule per inbox: 200 rules per domain
 - Which authentication headers arrive, and in what order?
 - Staging: literal rules on a staging subdomain. Does enabling a subdomain add
   records on the apex?
-- Publishing DMARC `p=reject` on `bnq.pt`: SPF/DKIM records needed first?
+- DMARC rollout (ADR 0001): `p=none` with `rua` reports first; which
+  `*.bnq.pt` client sites send mail, and what `sp=` keeps them working?
 - Does reject-spam to random addresses cost anything or need rate limiting?
 
 ## Start from

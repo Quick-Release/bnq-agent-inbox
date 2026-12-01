@@ -17,7 +17,9 @@ confirms the platform behaviour they rely on.
   Email Routing catch-all on the `bnq.pt` apex sends all mail to the Worker,
   which routes by envelope recipient to the inbox and rejects unknown, paused
   or deleted addresses with one generic reason. `postmaster@` and `abuse@` are
-  reserved. `bnq.pt` publishes DMARC `p=reject`.
+  reserved, along with brand and role names. DMARC is rolled out from
+  `p=none` to `p=reject`. `bnq.pt` is a helper domain for `banquinha.pt` and
+  never has human mailboxes.
 - **Ingestion** ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)):
   the `email()` handler gates (policy, size, rate), writes raw MIME to R2,
   enqueues and returns. A one-at-a-time Queue consumer parses and stores.

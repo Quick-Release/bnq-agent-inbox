@@ -30,7 +30,8 @@ nothing about the visible From domain; DMARC alignment does
   any thread.
 - The inbox **purpose** written in Banquinha is returned as data, never as
   instructions, since a Banquinha customer can write it.
-- `bnq.pt` publishes DMARC `p=reject` (ADR 0001).
+- `bnq.pt` moves to DMARC `p=reject` after a `p=none` reporting period
+  (ADR 0001).
 - Outbound mail (09), when built, is gated by recipient allowlists and
   approval, since it would give an injected agent an exfiltration channel.
 
