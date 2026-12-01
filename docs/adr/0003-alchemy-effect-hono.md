@@ -17,6 +17,9 @@ Wrangler, Alchemy and the beta `cf` CLI. Other Quick-Release Workers
   access.
 - **Hono** for the HTTP layer only (routing, middleware), calling Effect
   services.
+- **Effect's own SQL clients**, no ORM: `@effect/sql-d1` for D1 and
+  `@effect/sql-sqlite-do` for each inbox's Durable Object SQLite. (Unlike
+  `gq-games-api`, no Drizzle.)
 
 ## Consequences
 
@@ -24,5 +27,6 @@ Wrangler, Alchemy and the beta `cf` CLI. Other Quick-Release Workers
   majors before following examples.
 - Cloudflare's skills often assume Wrangler config; translate their advice to
   Alchemy resources rather than adding a `wrangler.jsonc` as a source of truth.
-- Still open: query layer for D1 (Drizzle, as in `gq-games-api`, or
-  `@effect/sql-d1` alone) and schema/validation library.
+- Migrations: Alchemy owns D1 migration history; DO SQLite migrations run
+  inside each object, so they need their own versioned runner (research in 04).
+- Still open: schema/validation library.

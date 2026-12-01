@@ -17,10 +17,12 @@ All in the EU.
 ## Open questions
 
 - D1 and Durable Object SQLite limits (database size, row size, query time).
-- Full-text search in DO SQLite: is FTS5 available? Note the 50-byte `LIKE`
-  pattern limit.
-- Query layer: Drizzle or `@effect/sql-d1` alone (ADR 0003). DO SQLite
-  migrations: how are they run per object?
+- Full-text search: **FTS5 is available in DO SQLite**
+  ([SQL storage docs](https://developers.cloudflare.com/durable-objects/api/sql-storage/)).
+  Design the FTS tables and tokenizer; avoid `LIKE` search (50-byte pattern
+  limit).
+- Query layer is decided (`@effect/sql-d1`, `@effect/sql-sqlite-do`; ADR 0003).
+  DO SQLite migrations: how are they run and versioned per object?
 - Does the ingest dedupe table live in D1 or in the DO?
 - R2 key layout (`<inbox-id>/<message-id>/raw.eml`?) and whether to encrypt
   objects.

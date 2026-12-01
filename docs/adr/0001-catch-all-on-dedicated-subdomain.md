@@ -14,8 +14,8 @@ provisioning call would depend on the Cloudflare Rules API. See
 
 ## Decision
 
-- Inboxes live on a **dedicated mail subdomain** (working name
-  `agents.bnq.pt`), not on the `bnq.pt` apex.
+- Inboxes live on the **dedicated mail subdomain `agent-inbox.bnq.pt`**, not
+  on the `bnq.pt` apex.
 - That subdomain has **one catch-all rule** that sends all its mail to the
   Worker.
 - The Worker looks up the **envelope recipient** (`message.to`), never the
@@ -31,4 +31,3 @@ provisioning call would depend on the Cloudflare Rules API. See
 - The Worker is the only gate, so the reject path must be correct and fast, and
   every reject must be logged (spam to random addresses will hit it).
 - The `bnq.pt` apex keeps its own mail setup untouched.
-- The exact subdomain name is still open.

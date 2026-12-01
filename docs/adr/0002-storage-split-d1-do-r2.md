@@ -27,5 +27,6 @@ All three stay in the EU.
 - Cross-inbox queries over messages are not possible in one SQL query; any
   such need goes through D1 summaries or fans out to DOs.
 - Deleting an inbox touches all three stores, so it runs as a Workflow.
-- Still open: full-text search in DO SQLite (FTS5 support unverified), and
-  whether the ingest dedupe table lives in D1 or in the DO.
+- Full-text search runs in each inbox's DO with SQLite FTS5, which DO SQL
+  storage supports.
+- Still open: whether the ingest dedupe table lives in D1 or in the DO.

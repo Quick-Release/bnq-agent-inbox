@@ -22,7 +22,8 @@ routes its mail to the Worker (ADR 0001), so no Cloudflare API call is needed.
 - Which address names are reserved (`postmaster`, `abuse`, `admin`, ...)?
 - Does an inbox have one address, or can it have aliases?
 - Rename an address, or only create a new one and delete the old?
-- What contract (OpenAPI? shared TypeScript types?) does Banquinha consume?
+- Banquinha calls an RPC entrypoint over a service binding (ADR 0004). How
+  are the method types shared with Banquinha?
 
 ## Start from
 

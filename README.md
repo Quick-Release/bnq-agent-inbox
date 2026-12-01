@@ -10,8 +10,8 @@ Inboxes are created and managed from the Banquinha portal
 
 ## Shape (proposed)
 
-- **Ingress:** inboxes live on a dedicated mail subdomain (working name
-  `agents.bnq.pt`) with one catch-all rule to the Worker's `email()` handler.
+- **Ingress:** inboxes live on the dedicated mail subdomain
+  `agent-inbox.bnq.pt` with one catch-all rule to the Worker's `email()` handler.
   Each inbox is still its own address with its own purpose. The Worker looks
   up the envelope recipient and rejects unknown, paused or deleted addresses
   with `message.setReject()`. See `docs/adr/0001-catch-all-on-dedicated-subdomain.md`.
@@ -27,7 +27,8 @@ Inboxes are created and managed from the Banquinha portal
   tools. Auth is a
   per-inbox bearer token, stored as a hash.
 - **Provisioning API:** creates, rotates and disables inboxes. Only Banquinha
-  can call it, using a service credential or Cloudflare Access service token.
+  can call it, through a Workers service binding to an RPC entrypoint; there
+  is no public provisioning route. See `docs/adr/0004-banquinha-service-binding.md`.
 - **Optional push:** a Queue or webhook notifies an agent when mail arrives, so
   agents don't have to poll.
 
@@ -41,8 +42,9 @@ Inboxes are created and managed from the Banquinha portal
 | Go (TinyGo/WASM) | Not native; needs JS shims | Through shims | Limited under TinyGo | Not viable |
 
 **Decision: TypeScript, with Hono for HTTP routing, Effect for services and
-Alchemy for infrastructure** (`docs/adr/0003-alchemy-effect-hono.md`). The
-query layer and validation library are still open. Reasons for TypeScript:
+Alchemy for infrastructure, and Effect's own SQL clients for D1 and Durable
+Object SQLite** (`docs/adr/0003-alchemy-effect-hono.md`). The validation
+library is still open. Reasons for TypeScript:
 
 1. Email Workers, D1, R2, Queues and the `agents` / MCP SDK are all designed
    JS-first, and new features ship there first.

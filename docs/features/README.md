@@ -8,12 +8,15 @@ feature's file (or a linked note next to it), with every claim cited.
 Decided so far:
 
 - **TypeScript on Cloudflare Workers: Hono for HTTP, Effect for services,
-  Alchemy for infrastructure.** See [ADR 0003](../adr/0003-alchemy-effect-hono.md).
+  Alchemy for infrastructure, Effect's own SQL clients (`@effect/sql-d1`,
+  `@effect/sql-sqlite-do`).** See [ADR 0003](../adr/0003-alchemy-effect-hono.md).
 - **Storage:** D1 control plane, one Durable Object per inbox, R2 for bytes,
   all in the EU. See [ADR 0002](../adr/0002-storage-split-d1-do-r2.md).
+- **Banquinha provisions through a service binding** to an RPC entrypoint, not
+  a public route. See [ADR 0004](../adr/0004-banquinha-service-binding.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - **Outbound mail (09) is deferred:** documented, not built.
-- **One catch-all on a dedicated subdomain** (working name `agents.bnq.pt`);
+- **One catch-all on the dedicated subdomain `agent-inbox.bnq.pt`;**
   the Worker routes by envelope recipient to the inbox, each with its own
   purpose, and rejects unknown addresses. See
   [ADR 0001](../adr/0001-catch-all-on-dedicated-subdomain.md).
