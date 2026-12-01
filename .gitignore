@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.alchemy/
+.wrangler/
+.agents/
+.claude/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.log
+.DS_Store
