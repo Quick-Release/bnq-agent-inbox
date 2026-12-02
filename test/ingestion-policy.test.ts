@@ -77,7 +77,7 @@ describe("sender policy at ingestion", () => {
       ok: true,
       messages: [{
         author_mailbox: "sender@outside.test", authentication_verdict: "dmarc_pass",
-        quarantine_reason: "not_allowlisted", raw_size: newer.rawSize, received_at: newer.receivedAt,
+        quarantine_reason: "not_allowlisted", raw_size: newer.rawSize, received_at: newer.receivedAt, body_dropped: false,
       }],
       nextCursor: expect.anything(),
       usage: { bytes: older.rawSize + newer.rawSize, messages: 2, evictions: 0, stubs: 0 },
@@ -88,7 +88,7 @@ describe("sender policy at ingestion", () => {
       ok: true,
       messages: [{
         author_mailbox: "sender@outside.test", authentication_verdict: null,
-        quarantine_reason: "auth_unavailable", raw_size: older.rawSize, received_at: older.receivedAt,
+        quarantine_reason: "auth_unavailable", raw_size: older.rawSize, received_at: older.receivedAt, body_dropped: false,
       }],
       nextCursor: null,
       usage: { bytes: older.rawSize, messages: 1, evictions: 0, stubs: 0 },
