@@ -177,4 +177,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Spike 0002 (walking skeleton), torn down; skeleton code kept | `4237f62` |
 | 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
 | 2026-12-02 | Research index | `4abf946` |
-| 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | (this commit) |
+| 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `e9d3c52` |
