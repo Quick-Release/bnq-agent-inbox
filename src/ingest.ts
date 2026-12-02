@@ -5,11 +5,13 @@
 import { Effect } from "effect";
 import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
+import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
-import { messageIdFromRawKey, rawKey } from "./mail-keys.ts";
+import { messageIdFromRawKey, messagePrefix, rawKey } from "./mail-keys.ts";
+import { deletePrefix } from "./mail-storage.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
 import { utf8Prefix } from "./text.ts";
@@ -92,9 +94,14 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
 };
 
 const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
+  const id = messageIdFromRawKey(body.r2Key);
+  if (!id || body.r2Key !== rawKey(body.inboxId, id)) {
+    throw new Error(`invalid raw message key for inbox ${body.inboxId}: ${body.r2Key}`);
+  }
   const active = await Effect.runPromise(isInboxActive(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
   if (!active) {
     // In-flight mail must not repopulate a deleted inbox (ADR 0005).
+    await deletePrefix(env.MAIL, messagePrefix(body.inboxId, id));
     log("consume.inbox-inactive", { inboxId: body.inboxId, r2Key: body.r2Key });
     return;
   }
@@ -129,8 +136,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     attachments: outcome.ok ? outcome.email.attachments.length : null,
     ms: Date.now() - started,
   });
-  const id = messageIdFromRawKey(body.r2Key);
-  if (!id) throw new Error(`message id missing from R2 key: ${body.r2Key}`);
+  const attachments = outcome.ok ? await storeAttachments(env.MAIL, body.inboxId, id, outcome.email.attachments) : [];
   const result = await inboxStub(env, body.inboxId).ingest({
     id,
     r2Key: body.r2Key,
@@ -161,6 +167,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     textSource: outcome.ok ? outcome.textSource : "none",
     textTruncated: text !== undefined && bodyText !== text,
     unparsedCode: outcome.ok ? null : outcome.unparsed,
+    attachments,
   });
   log("consume.stored", { inboxId: body.inboxId, id, ...result, lagMs: Date.now() - body.receivedAt });
 };

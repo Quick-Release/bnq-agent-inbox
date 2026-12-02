@@ -8,8 +8,9 @@ import { DurableObject } from "cloudflare:workers";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { addressParser, decodeWords } from "postal-mime";
+import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
-import { cleanDisplayName, cleanDisplayText } from "./display.ts";
+import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env } from "./env.ts";
 import type { TextSource } from "./parse.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
@@ -72,6 +73,18 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
+    yield* sql`CREATE TABLE attachments (
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      attachment_index INTEGER NOT NULL,
+      r2_key TEXT NOT NULL,
+      filename TEXT,
+      declared_type TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      sha256 TEXT NOT NULL,
+      risky INTEGER NOT NULL CHECK (risky IN (0, 1)),
+      scan_state TEXT NOT NULL,
+      PRIMARY KEY (message_id, attachment_index)
+    )`;
     // Keeps the high-water mark even if delivered messages are later deleted.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -79,7 +92,8 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(
-      id UNINDEXED, subject, body, author_address, author_name, tokenize = 'unicode61 remove_diacritics 2'
+      id UNINDEXED, subject, body, author_address, author_name, attachment_filenames,
+      tokenize = 'unicode61 remove_diacritics 2'
     )`;
     yield* sql`CREATE TABLE sender_policy (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -123,6 +137,7 @@ export interface IngestInput {
   readonly textSource: TextSource;
   readonly textTruncated: boolean;
   readonly unparsedCode: string | null;
+  readonly attachments: ReadonlyArray<AttachmentRecord>;
 }
 
 export interface MessageSummary {
@@ -152,6 +167,7 @@ export interface MessageRecord extends MessageSummary, MessageHeaders {
   readonly text_truncated: boolean;
   readonly unparsed_code: string | null;
   readonly headers_truncated: ReadonlyArray<string>;
+  readonly attachments: ReadonlyArray<AttachmentRecord>;
 }
 
 export interface PolicyActor {
@@ -249,8 +265,11 @@ const indexMessage = Effect.fnUntraced(function* (id: string) {
   const body = cleanDisplayText(bodyPrefix.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")).value;
   const authorAddress = cleanDisplayText(author?.address || message.author_mailbox || "").value;
   const authorName = cleanDisplayName(author?.name ?? "").value;
-  yield* sql`INSERT INTO messages_fts (id, subject, body, author_address, author_name)
-    VALUES (${id}, ${subject}, ${body}, ${authorAddress}, ${authorName})`;
+  const attachments = yield* sql<{ filename: string }>`
+    SELECT filename FROM attachments WHERE message_id = ${id} AND filename IS NOT NULL ORDER BY attachment_index`;
+  const attachmentFilenames = attachments.map(({ filename }) => cleanFilename(filename).value).join(" ");
+  yield* sql`INSERT INTO messages_fts (id, subject, body, author_address, author_name, attachment_filenames)
+    VALUES (${id}, ${subject}, ${body}, ${authorAddress}, ${authorName}, ${attachmentFilenames})`;
 });
 
 /** Called inside the policy transaction. An omitted allowlist releases every eligible author. */
@@ -338,7 +357,7 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  /** Stores one message and its search row atomically. Duplicates are flagged, never dropped. */
+  /** Stores one message, its attachments and its search row atomically. */
   ingest(input: IngestInput): Promise<{ readonly stored: boolean; readonly duplicateOf: string | null }> {
     return this.run(
       Effect.gen(function* () {
@@ -375,6 +394,13 @@ export class InboxDO extends DurableObject<Env> {
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
+            for (const attachment of input.attachments) {
+              yield* sql`INSERT INTO attachments ${sql.insert({
+                ...attachment,
+                message_id: input.id,
+                risky: attachment.risky ? 1 : 0,
+              })}`;
+            }
             if (delivered) yield* indexMessage(input.id);
             return { stored: true, duplicateOf };
           }),
@@ -387,7 +413,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated" | "headers_truncated"> & {
+        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated" | "headers_truncated" | "attachments"> & {
           auth_record: string;
           headers_truncated: string;
           release_policy_change_id: number | null;
@@ -402,6 +428,9 @@ export class InboxDO extends DurableObject<Env> {
           FROM messages WHERE id = ${id}`;
         if (!rows[0]) return null;
         const { auth_record, release_policy_change_id, text_truncated, headers_truncated, ...message } = rows[0];
+        const attachments = yield* sql<Omit<AttachmentRecord, "risky"> & { risky: 0 | 1 }>`
+          SELECT attachment_index, r2_key, filename, declared_type, size, sha256, risky, scan_state
+          FROM attachments WHERE message_id = ${id} ORDER BY attachment_index`;
         let release: MessageRecord["release"] = null;
         if (release_policy_change_id !== null) {
           const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
@@ -417,6 +446,7 @@ export class InboxDO extends DurableObject<Env> {
           auth_record: JSON.parse(auth_record) as AuthRecord,
           text_truncated: text_truncated === 1,
           headers_truncated: JSON.parse(headers_truncated) as string[],
+          attachments: attachments.map((attachment) => ({ ...attachment, risky: attachment.risky === 1 })),
           release,
         };
       }),

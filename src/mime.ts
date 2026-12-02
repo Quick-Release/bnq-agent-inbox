@@ -81,6 +81,9 @@ const relaxed = (value: string): string => value.replace(/[ \t\r\n]+/g, " ").tri
 const hex = (buf: ArrayBuffer): string =>
   [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
+export const sha256 = async (bytes: BufferSource): Promise<string> =>
+  hex(await crypto.subtle.digest("SHA-256", bytes));
+
 const CHUNK = 1024 * 1024;
 
 /**
@@ -138,5 +141,5 @@ export const duplicateKey = async (envelopeFrom: string, m: SplitMessage): Promi
     m.headers.filter(([n]) => n.toLowerCase() === name).map(([, v]) => relaxed(v)),
   ]);
   const canonical = JSON.stringify([1, envelopeSender(envelopeFrom), headers, await bodyHash(m.body)]);
-  return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical)));
+  return sha256(new TextEncoder().encode(canonical));
 };

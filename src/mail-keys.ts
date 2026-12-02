@@ -9,6 +9,10 @@ export const messagePrefix = (inboxId: string, messageId: string): string => `${
 /** `<inboxId>/<messageId>/raw.eml`: the raw MIME as accepted by `email()`. */
 export const rawKey = (inboxId: string, messageId: string): string => `${messagePrefix(inboxId, messageId)}raw.eml`;
 
+/** `<inboxId>/<messageId>/att/<n>`: one decoded attachment, numbered from zero. */
+export const attachmentKey = (inboxId: string, messageId: string, index: number): string =>
+  `${messagePrefix(inboxId, messageId)}att/${index}`;
+
 /** The message id named by a raw key, or undefined if the key is not one. */
 export const messageIdFromRawKey = (key: string): string | undefined => {
   const parts = key.split("/");
