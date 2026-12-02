@@ -9,8 +9,7 @@ feature's file (or a linked note), with every claim cited.
 
 - **Addresses are `<name>@bnq.pt`**, routed by one catch-all on the `bnq.pt`
   apex; the Worker routes by envelope recipient and rejects unknown addresses.
-  [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md) (proposed until the
-  mail-domain spike).
+  [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md).
 - **Storage:** D1 control plane, one Durable Object per inbox, R2 for bytes,
   stored in the EU. [ADR 0002](../adr/0002-storage-split-d1-do-r2.md).
 - **Stack:** TypeScript; Alchemy for infrastructure; Effect for HTTP
@@ -66,23 +65,7 @@ Documented so they are not forgotten; each has a GitHub issue labelled
 
 List them any time with `gh issue list --label deferred`.
 
-## Research order
+## Research order and status
 
-From the 2026-12-01 design review:
-
-1. ~~**Mail domain spike (02)**~~ — **done**, see [spike 0001](../spikes/0001-mail-domain.md)
-   (ADRs 0001 and 0005 accepted). Was: reject text
-   senders see, retries and duplicates, raw bytes across attempts, auth
-   headers, apex catch-all with literal reserved rules.
-2. ~~**Walking skeleton on the real stack (14, 03, 04)**~~ — **done**, see
-   [spike 0002](../spikes/0002-walking-skeleton.md) (ADRs 0002 and 0003
-   accepted, 0004 confirmed). Was: Alchemy Worker with `email()`, EU Queue,
-   R2, D1 and a SQLite DO with Effect inside, plus a Wrangler Worker calling
-   the provisioning entrypoint, deployed to staging.
-3. **Ingestion idempotency and memory (03):** canonical duplicate key, corpus
-   including 25 MiB messages.
-4. **Threat model (11),** before API design.
-5. **Identity and the provisioning contract (05, 01).**
-6. **Data-protection decision (12),** before any real mail is stored.
-
-Then 06 and 07, then the MCP interface (10), then 13.
+Kept in the [research index](../research/README.md): order, per-feature
+status, what is next, and the session log.

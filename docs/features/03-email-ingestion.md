@@ -1,7 +1,8 @@
 # 03 — Email ingestion and parsing
 
-**Status:** proposed in [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md);
-ingestion spike is step 3 of the research order.
+**Status:** next (research step 3). [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md)
+accepted for redelivery; the pipeline (`email()` → R2 + Queue → consumer →
+`InboxDO`) works end to end in [spike 0002](../spikes/0002-walking-skeleton.md).
 
 ## What it must do
 

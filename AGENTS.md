@@ -2,7 +2,7 @@
 
 Agent-only email inboxes at `<name>@bnq.pt` (Cloudflare Email Workers, D1, Durable Objects, R2, Queues; Alchemy and Effect). No human UI; inboxes are provisioned from Banquinha through a service binding. See `README.md`.
 
-Decisions live in `docs/adr/`; read the relevant ADR before changing an area, and record new decisions there. Features, the deferred list and the research order are in `docs/features/README.md`.
+Decisions live in `docs/adr/`; read the relevant ADR before changing an area, and record new decisions there. Features and the deferred list are in `docs/features/README.md`. **Research status, what is next and the session log are in `docs/research/README.md`: read it at the start of a research session and update it at the end.**
 
 ## Development
 

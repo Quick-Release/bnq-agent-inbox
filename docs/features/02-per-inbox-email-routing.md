@@ -1,7 +1,8 @@
 # 02 — Email routing to inboxes
 
-**Status:** proposed in [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md);
-first in the research order (mail-domain spike).
+**Status:** done — [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md)
+accepted after [spike 0001](../spikes/0001-mail-domain.md). Left: DMARC
+rollout and a re-check on `bnq.pt` before go-live.
 
 ## What it must do
 
@@ -16,13 +17,13 @@ Why not a subdomain: catch-all rules exist only on the apex
 Why not one rule per inbox: 200 rules per domain
 ([limits](https://developers.cloudflare.com/email-service/platform/limits/)).
 
-## Open questions (for the spike)
+## Open questions
 
-- What exactly does a sender see on `setReject()`, and how do senders retry?
-- Are raw bytes identical across redeliveries (beyond transit headers)?
-- Which authentication headers arrive, and in what order?
-- Staging: literal rules on a staging subdomain. Does enabling a subdomain add
-  records on the apex?
+Answered by spike 0001: what senders see on `setReject()` (`555 5.7.1`),
+retries (~8 then ~18 min), raw bytes across redeliveries (only transit headers
+differ), authentication headers. Staging used a separate zone
+(`quickcloud.dev`) instead of a subdomain.
+
 - DMARC rollout (ADR 0001): `p=none` with `rua` reports first; which
   `*.bnq.pt` client sites send mail, and what `sp=` keeps them working?
 - Does reject-spam to random addresses cost anything or need rate limiting?

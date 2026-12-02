@@ -72,9 +72,10 @@ confirms the platform behaviour they rely on.
 
 ## Features
 
-The main features, each with its open research questions, the deferred list
-and the research order are in [`docs/features/`](docs/features/README.md).
-Research notes are in [`docs/research/`](docs/research/).
+The main features, each with its open research questions, and the deferred
+list are in [`docs/features/`](docs/features/README.md). Research status, the
+research order and what is next are in the
+[research index](docs/research/README.md).
 
 ## Agent skills
 
