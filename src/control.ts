@@ -72,21 +72,42 @@ export const activeInboxIds = Effect.gen(function* () {
   return rows.map(({ id }) => id);
 });
 
-export const reserveReconciliationAttempt = (r2Key: string, limit: number) =>
+export const reserveReconciliationAttempt = (r2Key: string, limit: number, now: number, spacingMs: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    // Reserve before sending so overlapping sweeps cannot exceed the limit.
+    // Reserve before sending so overlapping sweeps cannot exceed the limit, and
+    // space attempts so a backed-up queue cannot use them all up at once.
     const rows = yield* sql<{ attempts: number }>`
-      INSERT INTO reconciliation_attempts (r2_key, attempts) VALUES (${r2Key}, 1)
-      ON CONFLICT (r2_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < ${limit}
+      INSERT INTO reconciliation_attempts (r2_key, attempts, last_attempt_at) VALUES (${r2Key}, 1, ${now})
+      ON CONFLICT (r2_key) DO UPDATE SET attempts = attempts + 1, last_attempt_at = ${now}
+      WHERE attempts < ${limit} AND last_attempt_at <= ${now - spacingMs}
       RETURNING attempts`;
     return rows.length > 0;
   });
 
+/** Gives back a reserved attempt whose send failed, so the next sweep can retry at once. */
 export const releaseReconciliationAttempt = (r2Key: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE reconciliation_attempts SET attempts = attempts - 1 WHERE r2_key = ${r2Key}`;
+    yield* sql`UPDATE reconciliation_attempts SET attempts = attempts - 1, last_attempt_at = 0 WHERE r2_key = ${r2Key}`;
+  });
+
+/** True the first time a raw key is seen with unusable metadata, so it is logged once. */
+export const markReconciliationInvalidReported = (r2Key: string, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ r2_key: string }>`
+      INSERT INTO reconciliation_attempts (r2_key, attempts, last_attempt_at, invalid_reported) VALUES (${r2Key}, 0, ${now}, 1)
+      ON CONFLICT (r2_key) DO UPDATE SET invalid_reported = 1 WHERE invalid_reported = 0
+      RETURNING r2_key`;
+    return rows.length > 0;
+  });
+
+/** Drops attempt records older than the sweep window: their mail is no longer swept. */
+export const pruneReconciliationAttempts = (before: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before}`;
   });
 
 export const markReconciliationLimitReported = (r2Key: string, limit: number) =>

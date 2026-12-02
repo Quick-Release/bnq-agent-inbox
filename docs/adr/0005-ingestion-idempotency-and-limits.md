@@ -150,12 +150,20 @@ provisioned again, so a new owner never receives a previous owner's mail.
   candidates with one DO call per inbox and heads only missing messages. It
   re-enqueues raw objects uploaded over an hour ago that have valid envelope
   and received time metadata. Replays use the same message id and are
-  idempotent. D1 reserves up to three re-enqueues per raw key and records when
-  the cap was logged. Failed sends release their reservation when D1 is
-  available. A kill between reservation and send can consume an attempt.
+  idempotent. D1 reserves up to three re-enqueues per raw key, at least an
+  hour apart, so a backed-up queue cannot use them all up at once, and records
+  when the cap (or unusable metadata) was logged; records older than the
+  window are pruned. Failed sends release their reservation when D1 is
+  available. A kill between reservation and send can consume an attempt. The
+  cron runs every 15 minutes (mail is only swept after an hour). Each run
+  costs about two subrequests per active inbox, so one run covers some
+  thousands of active inboxes within the scheduled-handler limits; beyond
+  that the sweep must be split across runs or Workers. Check on the first
+  deploy that R2 returns delimited prefixes as workerd does (the code accepts
+  them with or without the trailing slash).
   The sweep also retries recent dead-lettered mail. The DLQ consumer keeps
   recording to D1, and alerting on DLQ depth and `email` outcome rates is the
-  Operations unit's responsibility, including failures outside the sweep window.
+  Operations unit's responsibility (feature 13), including failures outside the sweep window.
 - **Per-inbox rate limit:** Alchemy now has a `Cloudflare.RateLimit` binding,
   so the first gate lives in the stack (spike 0004 used Wrangler because the
   binding was missing then).

@@ -9,6 +9,8 @@ import { accept, acceptAndConsume, authenticatedMime, captureEnqueuedMail, consu
 
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+/** The sweep visits every active inbox, and tests share the bucket: look only at one inbox's sends. */
+const sentTo = (sent: ReadonlyArray<IngestMessage>, inboxId: string) => sent.filter((pointer) => pointer.inboxId === inboxId);
 const sweep = (scheduledTime: number, testEnv: Env) =>
   worker.scheduled(createScheduledController({ cron: "*/5 * * * *", scheduledTime }), testEnv);
 
@@ -42,10 +44,14 @@ describe("scheduled reconciliation", () => {
       rawSize: new TextEncoder().encode(raw).length,
       receivedAt,
     };
-    expect(sent).toEqual([recovered]);
+    expect(sentTo(sent, inboxId)).toEqual([recovered]);
+    // Within the hour a second sweep does not re-enqueue; an hour later it does,
+    // and both pointers still store the message once.
     await sweep(exactlyOneHourOld + 5 * 60 * 1000, testEnv);
-    expect(sent).toEqual([recovered, recovered]);
-    for (const pointer of sent) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(sentTo(sent, inboxId)).toEqual([recovered]);
+    await sweep(exactlyOneHourOld + HOUR_MS + 1, testEnv);
+    expect(sentTo(sent, inboxId)).toEqual([recovered, recovered]);
+    for (const pointer of sentTo(sent, inboxId)) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
     expect(await inbox.getMessage(id)).toMatchObject({
       envelope_from: "bounce@outside.test",
       envelope_to: to,
@@ -53,8 +59,8 @@ describe("scheduled reconciliation", () => {
       received_at: receivedAt,
       delivery_sequence: 1,
     });
-    await sweep(exactlyOneHourOld + 10 * 60 * 1000, testEnv);
-    expect(sent).toHaveLength(2);
+    await sweep(exactlyOneHourOld + 3 * HOUR_MS, testEnv);
+    expect(sentTo(sent, inboxId)).toHaveLength(2);
     expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({ ok: true, messages: [{ id }] });
   });
 
@@ -79,15 +85,15 @@ describe("scheduled reconciliation", () => {
     } as R2Bucket;
     await sweep(scheduledTime, { ...testEnv, MAIL: mail });
     const eligible = ids.slice(1, 3);
-    expect(sent.map((pointer) => messageIdFromRawKey(pointer.r2Key))).toEqual(eligible);
-    for (const pointer of sent) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(sentTo(sent, inboxId).map((pointer) => messageIdFromRawKey(pointer.r2Key))).toEqual(eligible);
+    for (const pointer of sentTo(sent, inboxId)) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
     const inbox = inboxStub(env, inboxId);
     for (const id of eligible) expect(await inbox.getMessage(id)).toMatchObject({ id });
     // Future sweeps in this file use their own clock and share the R2 bucket.
     await env.MAIL.delete([ids[0]!, ids[3]!].flatMap((id) => [rawKey(inboxId, id), attachmentKey(inboxId, id, 0)]));
   });
 
-  it("caps re-enqueues across overlapping sweeps and reports the cap once", async () => {
+  it("spaces re-enqueues an hour apart, caps them across overlapping sweeps and reports the cap once", async () => {
     const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-cap");
     const to = "sweep-cap@example.test";
     const pointer = (await accept(to, authenticatedMime(to, "Still missing", "hello"))).sent[0]!;
@@ -95,10 +101,13 @@ describe("scheduled reconciliation", () => {
     const scheduledTime = Date.now() + HOUR_MS + 1000;
     const logs = vi.spyOn(console, "log");
     try {
+      // Overlapping sweeps within the hour re-enqueue once.
       await Promise.all([0, 1, 2, 3].map((run) => sweep(scheduledTime + run * 5 * 60 * 1000, testEnv)));
-      await sweep(scheduledTime + 20 * 60 * 1000, testEnv);
-      expect(sent).toEqual([pointer, pointer, pointer]);
-      expect(logs.mock.calls.filter(([line]) => String(line).includes('"event":"reconcile.retry-limit"')))
+      expect(sentTo(sent, inboxId)).toEqual([pointer]);
+      // Later sweeps an hour apart use the remaining attempts, then stop.
+      for (const hour of [1, 2, 3, 4]) await sweep(scheduledTime + hour * HOUR_MS, testEnv);
+      expect(sentTo(sent, inboxId)).toEqual([pointer, pointer, pointer]);
+      expect(logs.mock.calls.filter(([line]) => String(line).includes('"event":"reconcile.retry-limit"') && String(line).includes(inboxId)))
         .toHaveLength(1);
       expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(pointer.r2Key)!)).toBeNull();
     } finally {
@@ -120,12 +129,15 @@ describe("scheduled reconciliation", () => {
     } as unknown as Queue<IngestMessage>;
     const scheduledTime = Date.now() + HOUR_MS + 1000;
     await sweep(scheduledTime, { ...testEnv, INGEST: queue });
-    expect(sent).toEqual([second]);
+    expect(sentTo(sent, inboxId)).toEqual([second]);
     expect((await consume(second)).explicitAcks).toHaveLength(1);
     expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(second.r2Key)!)).toMatchObject({ subject: "Try now" });
 
-    for (let run = 1; run <= 4; run++) await sweep(scheduledTime + run * 5 * 60 * 1000, testEnv);
-    expect(sent).toEqual([second, first, first, first]);
+    // The failed send gave its attempt back, so the next sweep retries at once;
+    // after that, attempts are an hour apart and capped at three.
+    await sweep(scheduledTime + 5 * 60 * 1000, testEnv);
+    for (let hour = 1; hour <= 3; hour++) await sweep(scheduledTime + 5 * 60 * 1000 + hour * HOUR_MS, testEnv);
+    expect(sentTo(sent, inboxId)).toEqual([second, first, first, first]);
   });
 
   it("recovers other inboxes when one inbox cannot be listed", async () => {

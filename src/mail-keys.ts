@@ -16,8 +16,10 @@ export const firstMessageIdAt = (time: number): string =>
 /** The message id in an R2 delimited prefix under this inbox. */
 export const messageIdFromPrefix = (inboxId: string, prefix: string): string | undefined => {
   const inbox = inboxPrefix(inboxId);
-  if (!prefix.startsWith(inbox) || !prefix.endsWith("/")) return undefined;
-  const id = prefix.slice(inbox.length, -1);
+  if (!prefix.startsWith(inbox)) return undefined;
+  // Workerd returns delimited prefixes with the delimiter; accept them without
+  // it too, in case production R2 differs (verify on the first deploy).
+  const id = prefix.slice(inbox.length).replace(/\/$/, "");
   return /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(id) ? id : undefined;
 };
 

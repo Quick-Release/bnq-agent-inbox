@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import {
-  activeInboxIds, ControlLayer, markReconciliationLimitReported, releaseReconciliationAttempt, reserveReconciliationAttempt,
+  activeInboxIds, ControlLayer, markReconciliationInvalidReported, markReconciliationLimitReported,
+  pruneReconciliationAttempts, releaseReconciliationAttempt, reserveReconciliationAttempt,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
@@ -8,9 +9,14 @@ import { log } from "./log.ts";
 import { firstMessageIdAt, inboxPrefix, messageIdFromPrefix, rawKey } from "./mail-keys.ts";
 import { decodeRawMailMetadata } from "./mail-storage.ts";
 
-const MIN_AGE_MS = 60 * 60 * 1000;
-const LOOKBACK_MS = 7 * 24 * MIN_AGE_MS;
+const HOUR_MS = 60 * 60 * 1000;
+/** Raw mail younger than this may still be in the queue. */
+const MIN_AGE_MS = HOUR_MS;
+/** Older losses are the dead-letter alert's job (Operations unit). */
+const LOOKBACK_MS = 7 * 24 * HOUR_MS;
 const MAX_REENQUEUES = 3;
+/** At least this long between re-enqueues of one raw key. */
+const REENQUEUE_SPACING_MS = HOUR_MS;
 
 const listMessageIds = async (mail: R2Bucket, inboxId: string, start: string, end: string): Promise<string[]> => {
   const prefix = inboxPrefix(inboxId);
@@ -32,17 +38,21 @@ const listMessageIds = async (mail: R2Bucket, inboxId: string, start: string, en
 };
 
 const reconcileMessage = async (
-  env: Env, control: ReturnType<typeof ControlLayer>, inboxId: string, r2Key: string, cutoff: number,
+  env: Env, control: ReturnType<typeof ControlLayer>, inboxId: string, r2Key: string, now: number,
 ): Promise<void> => {
+  const cutoff = now - MIN_AGE_MS;
   const object = await env.MAIL.head(r2Key);
   if (!object || object.uploaded.getTime() >= cutoff) return;
 
   const metadata = decodeRawMailMetadata(object.customMetadata, env.MAIL_DOMAIN);
   if (!metadata) {
-    log("reconcile.invalid-metadata", { inboxId, r2Key });
+    const first = await Effect.runPromise(markReconciliationInvalidReported(r2Key, now).pipe(Effect.provide(control)));
+    if (first) log("reconcile.invalid-metadata", { inboxId, r2Key });
     return;
   }
-  const reserved = await Effect.runPromise(reserveReconciliationAttempt(r2Key, MAX_REENQUEUES).pipe(Effect.provide(control)));
+  const reserved = await Effect.runPromise(
+    reserveReconciliationAttempt(r2Key, MAX_REENQUEUES, now, REENQUEUE_SPACING_MS).pipe(Effect.provide(control)),
+  );
   if (!reserved) {
     const report = await Effect.runPromise(markReconciliationLimitReported(r2Key, MAX_REENQUEUES).pipe(Effect.provide(control)));
     if (report) log("reconcile.retry-limit", { inboxId, r2Key, limit: MAX_REENQUEUES });
@@ -62,6 +72,8 @@ const reconcileMessage = async (
 
 export const reconcileRawMail = async (now: number, env: Env): Promise<void> => {
   const control = ControlLayer(env.CONTROL);
+  // Keep the invalid-metadata flag as long as the key can still be swept.
+  await Effect.runPromise(pruneReconciliationAttempts(now - LOOKBACK_MS - HOUR_MS).pipe(Effect.provide(control)));
   const inboxIds = await Effect.runPromise(activeInboxIds.pipe(Effect.provide(control)));
   const cutoff = now - MIN_AGE_MS;
   const start = firstMessageIdAt(now - LOOKBACK_MS);
@@ -80,7 +92,7 @@ export const reconcileRawMail = async (now: number, env: Env): Promise<void> => 
     for (const id of missing) {
       const r2Key = rawKey(inboxId, id);
       try {
-        await reconcileMessage(env, control, inboxId, r2Key, cutoff);
+        await reconcileMessage(env, control, inboxId, r2Key, now);
       } catch (error) {
         log("reconcile.message-failed", { inboxId, r2Key, error: String(error) });
       }

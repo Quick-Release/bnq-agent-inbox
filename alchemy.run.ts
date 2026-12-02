@@ -75,7 +75,8 @@ export default Stack(
       main: "./src/index.ts",
       compatibility: { date: "2026-11-25", flags: ["nodejs_compat"] },
       workersDev: false,
-      crons: ["*/5 * * * *"],
+      // Mail is swept only after an hour, so every 15 minutes is enough.
+      crons: ["*/15 * * * *"],
       observability: { logs: { enabled: true, invocationLogs: true } },
       env: workerEnv,
     });
