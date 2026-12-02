@@ -96,3 +96,7 @@ To restore them locally:
 ```sh
 npx skills experimental_install
 ```
+
+## License
+
+[MIT](LICENSE), copyright 2026 never gonna Tipme up, doing business as GETQUICK.

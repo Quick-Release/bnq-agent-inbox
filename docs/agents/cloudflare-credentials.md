@@ -28,7 +28,9 @@ If the token manager is rotated, update both copies.
 - New tokens can take a few seconds to propagate before every API accepts them.
 - Account-owned tokens cannot get `User → Memberships → Read`, so some Wrangler
   commands (for example `wrangler delete`) fail with them; use the API.
-- Zone ids: `quickcloud.dev` is `<MAIL_ZONE_ID>`.
+- Zone ids: `quickcloud.dev` is `<MAIL_ZONE_ID>`. Alchemy and the
+  token scripts read it from `MAIL_ZONE_ID`, and the account from
+  `CLOUDFLARE_ACCOUNT_ID` (both in Sigillo); no id is hard-coded.
 - Alchemy reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the
   environment when run with `CI=1 … --no-input`. The skeleton token
   (`scripts/mint-skeleton-token.mjs`) lists the account permissions a full

@@ -4,7 +4,8 @@
 //   node r2.mjs list            -> keys with size and upload time
 //   node r2.mjs get <key> [n]   -> first n header lines (default all headers)
 //   node r2.mjs raw <key> > f   -> whole object
-const A = "<CLOUDFLARE_ACCOUNT_ID>", B = "bnq-agent-inbox-skeleton-mail";
+const A = process.env.CLOUDFLARE_ACCOUNT_ID, B = "bnq-agent-inbox-skeleton-mail";
+if (!A) throw new Error("Set CLOUDFLARE_ACCOUNT_ID");
 const base = `https://api.cloudflare.com/client/v4/accounts/${A}/r2/buckets/${B}/objects`;
 const h = { authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, "cf-r2-jurisdiction": "eu" };
 const [cmd, key, n] = process.argv.slice(2);

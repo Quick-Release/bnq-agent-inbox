@@ -3,7 +3,7 @@
   "name": "spike-mail-domain",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-30",
-  "account_id": "<CLOUDFLARE_ACCOUNT_ID>",
+  // The account comes from CLOUDFLARE_ACCOUNT_ID in the environment.
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },

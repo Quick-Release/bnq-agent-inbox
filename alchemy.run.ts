@@ -12,7 +12,8 @@ import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limi
 
 const ALLOWED_STAGES = ["skeleton"] as const;
 const MAIL_DOMAIN = "quickcloud.dev";
-const ZONE_ID = "<MAIL_ZONE_ID>";
+/** The mail domain's zone id, from the environment (docs/agents/cloudflare-credentials.md). */
+const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
 const PREFIX = "bnq-agent-inbox-skeleton";
 
 /**
@@ -37,6 +38,7 @@ export default Stack(
     if (!(ALLOWED_STAGES as ReadonlyArray<string>).includes(stage)) {
       return yield* Effect.die(`Refusing to deploy stage '${stage}'; allowed: ${ALLOWED_STAGES.join(", ")}`);
     }
+    if (ZONE_ID === "") return yield* Effect.die(`Set MAIL_ZONE_ID to the zone id of ${MAIL_DOMAIN}`);
 
     const control = yield* Cloudflare.D1.Database("Control", {
       name: `${PREFIX}-control`,

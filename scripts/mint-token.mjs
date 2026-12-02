@@ -10,7 +10,12 @@
 //     | sigillo secrets set MY_TASK_CLOUDFLARE_API_TOKEN -p <BNQ Agent Inbox> --env dev
 import { parseArgs } from "node:util";
 
-const ACCOUNT = "<CLOUDFLARE_ACCOUNT_ID>";
+const required = (name) => {
+  const value = process.env[name];
+  if (!value) { console.error(`Set ${name} (see docs/agents/cloudflare-credentials.md)`); process.exit(1); }
+  return value;
+};
+const ACCOUNT = required("CLOUDFLARE_ACCOUNT_ID");
 const { values } = parseArgs({
   options: {
     name: { type: "string" },

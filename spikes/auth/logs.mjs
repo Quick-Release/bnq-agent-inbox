@@ -4,7 +4,8 @@
 // Prints one line per event: time, outcome, and our JSON log line (or the raw message).
 // The first argument is either minutes back from now or an ISO time to start from.
 const [since = "15", needle] = process.argv.slice(2);
-const A = process.env.CLOUDFLARE_ACCOUNT_ID ?? "<CLOUDFLARE_ACCOUNT_ID>";
+const A = process.env.CLOUDFLARE_ACCOUNT_ID;
+if (!A) throw new Error("Set CLOUDFLARE_ACCOUNT_ID");
 const to = Date.now();
 const body = {
   queryId: "spike0003-events",

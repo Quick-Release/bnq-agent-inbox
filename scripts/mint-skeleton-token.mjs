@@ -5,8 +5,13 @@
 // Usage:
 //   sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <BNQ Agent Inbox> --env ops --raw \
 //     | node mint-skeleton-token.mjs | sigillo secrets set SKELETON_CLOUDFLARE_API_TOKEN -p <BNQ Agent Inbox> --env dev
-const ACCOUNT = "<CLOUDFLARE_ACCOUNT_ID>";
-const ZONE = "<MAIL_ZONE_ID>"; // quickcloud.dev
+const required = (name) => {
+  const value = process.env[name];
+  if (!value) { console.error(`Set ${name} (see docs/agents/cloudflare-credentials.md)`); process.exit(1); }
+  return value;
+};
+const ACCOUNT = required("CLOUDFLARE_ACCOUNT_ID");
+const ZONE = required("MAIL_ZONE_ID"); // quickcloud.dev
 const LIFETIME_MS = 48 * 60 * 60 * 1000;
 const ZONE_GROUPS = ["Zone Read", "DNS Read", "DNS Write", "Email Routing Rules Read", "Email Routing Rules Write", "Zone Settings Read", "Zone Settings Write"];
 const ACCOUNT_GROUPS = ["Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write", "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write", "Email Sending Read", "Email Sending Write", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read"];
