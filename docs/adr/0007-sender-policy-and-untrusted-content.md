@@ -89,7 +89,84 @@ names; reduce filenames to a safe last segment. HTML-derived text is flagged
 `X-Content-Type-Options: nosniff`, not as presigned R2 URLs. Cloudflare has
 no scanner a Worker can call.
 
-**Open, for the Ingestion grilling:** who releases quarantined mail; what
-happens when the quarantine budget is full; whether agents see quarantine
-metadata; computing alignment for domains without DMARC; calling Banquinha's
-ClamAV.
+## Ingestion grilling (2026-12-02)
+
+**Release: retroactive allowlist only.** Adding an allowlist entry through the
+provisioning RPC releases that author's existing quarantined mail whose reason
+is `not_allowlisted` (it authenticated, only trust was missing). No other
+reason is ever releasable: mail that failed authentication or the `From`
+checks stays quarantined. There is no per-message release and no agent path.
+Banquinha gets a read-only `listQuarantine(inbox)` RPC with metadata only
+(author address, authentication verdict, reason, size, date; never subject or
+body), so the customer can see whom to allowlist without reading attacker
+text. A release records who changed the allowlist and when, and never changes
+the message's authentication verdict.
+Considered: per-message release in a Banquinha UI (shows attacker-written
+subjects to people and needs a UI; deferred), no release at all (a new
+supplier's first message is lost), an agent `quarantine` scope (the agent that
+reads quarantine is the injection channel this ADR closes), agents proposing
+and Banquinha approving (needs both a UI and a new state; deferred), the
+operator path (deferred, #4).
+
+**Domains without DMARC: strict alignment computed by us.** When Cloudflare's
+field says `dmarc=none` (no record in the domain's tree, spike 0004), the
+author domain still authenticates if `dkim=pass` with `header.d` exactly equal
+to it, or `spf=pass` for `smtp.mailfrom` with its domain exactly equal to it.
+Exact equality only: no organizational domain, no PSL, no DNS lookups. The
+verdict is `aligned_no_dmarc`, kept distinct from `dmarc_pass` in storage and
+in the API. The rest of the rule (one `From`, one mailbox, not `bnq.pt`,
+allowlist) is unchanged; `temperror` and `permerror` stay quarantined.
+Why: small suppliers often publish no DMARC, and an exact DKIM or SPF match is
+real authentication of the domain. Strict, not relaxed, because relaxed needs
+the organizational domain and lets any subdomain owner pass.
+
+**The sender policy lives in the inbox's Durable Object** (mode and
+allowlist), written only through provisioning RPCs (`getSenderPolicy`,
+`setPolicyMode`, `addAllowlistEntries`, `removeAllowlistEntries`,
+`listQuarantine`), and is decided inside the DO's `ingest` transaction. A
+release (policy change → re-check releasable mail → state, search index,
+counters) is then one atomic DO transaction, and ingestion cannot race a
+policy change. Considered: policy in D1, decided by the consumer (a release
+would span D1 and the DO). Removing an entry affects only later mail; it never
+re-quarantines delivered mail, which agents may already have acted on.
+
+**Two policy modes:** `allowlist` (default, empty list at creation) and
+`any_authenticated` (any author whose verdict is `dmarc_pass` or
+`aligned_no_dmarc`, never `bnq.pt`). No mode delivers unauthenticated mail.
+Switching to `any_authenticated` releases every releasable message. A released
+message gets a new delivery time, so it is new mail to agents; its arrival time
+stays as a fact.
+
+**Quarantine budget full** (bytes and messages, per inbox, in the DO). The
+budget is enforced in the DO after the sender got `250`, since `email()` cannot
+know a message will be quarantined. When a new quarantined message does not
+fit: evict the oldest **non-releasable** quarantined messages until it fits;
+if none are left, keep the new message as a **stub** (raw MIME and
+attachments deleted from R2, metadata, verdict and reason kept). Every eviction
+and stub is counted. So spoofed mail can never push out a real supplier's
+first message, and a flood ends up as stubs.
+Considered: deferring all mail with a 4xx (would defer allowlisted mail too,
+since `email()` cannot tell them apart), rejecting (same problem, and
+permanent), plain drop-oldest (a spoofing flood evicts the releasable mail).
+
+**Quarantine expiry:** after 30 days (config), a quarantined message becomes a
+stub and frees its budget; stubs follow the inbox's normal retention
+(feature 12). A scheduled job runs expiry through each inbox's DO.
+
+**Clean-up runs on read.** Only raw header values are stored; `src/display.ts`
+runs in the API layer, so a fix to it applies to old mail. The exception is the
+full-text index, which indexes cleaned subject and body so invisible and bidi
+characters cannot hide words from search.
+
+**Unparsed mail** goes through the same policy: its inputs come from the raw
+header block, not the parser. Delivered unparsed mail shows metadata and
+authentication only.
+
+**No attachment scanning in v1.** Banquinha's ClamAV runs as one sleeping
+container (`max_instances: 1`), scans one buffered attachment per call with a
+tickets-only file policy (PDF, PNG, JPEG), and is private to the tickets
+Worker; using it would need a new Banquinha entrypoint and couple two deploys.
+Attachments are never rendered or run anyway (above) and carry a risky-type
+label. Each attachment records a scan state (`not_scanned` for now), so an
+asynchronous scanner (our own container) can be added later without a schema
+change (reminder issue in the deferred list).

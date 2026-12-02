@@ -31,14 +31,17 @@ or the API.
 - Cloudflare keeps sender-forged authentication headers; only the first field
   counts (spike 0004).
 
-## Open questions (Ingestion grilling)
+## Settled in the Ingestion grilling (2026-12-02)
 
-- Who releases quarantined mail, given no human access (Banquinha? operator
-  path 15?).
-- What happens when the quarantine budget is full.
-- Whether agents may see quarantine metadata, and which fields.
-- Whether to compute alignment ourselves for domains without DMARC.
-- Whether to call Banquinha's ClamAV over a service binding.
+See ADR 0007: release only by widening the policy (retroactive allowlist or
+`any_authenticated`), only for `not_allowlisted` mail; Banquinha sees
+quarantine metadata through `listQuarantine`, agents never see quarantine;
+budget full evicts non-releasable mail first, then stubs; 30-day expiry;
+strict alignment computed for domains without DMARC (`aligned_no_dmarc`); no
+attachment scanning in v1 (scan state kept for later).
+
+## Open questions
+
 - Untested (Email Sending cannot produce it): what reaches the Worker for
   DMARC failures under `p=quarantine`, DNS errors and several `From`
   addresses. Re-check on `bnq.pt` before go-live.

@@ -32,10 +32,17 @@ cannot simply assert.
   | --- | --- |
   | List, search, read messages and attachments; read the cursor | read |
   | Change message state, labels; write decisions | act |
-  | Read quarantined mail or its metadata | none by default (open decision) |
-  | Release quarantined mail | none by default (open decision) |
+  | Read quarantined mail or its metadata | never an agent scope |
+  | Release quarantined mail | never an agent scope |
   | Sender policy, allowlists, purpose | never an agent scope |
   | Send mail (09, deferred) | its own scope |
+
+Quarantine decided in the Ingestion grilling (2026-12-02): agents never see
+quarantined mail or its metadata, and never release it. Banquinha sees
+metadata through a provisioning RPC, and releases by changing the allowlist
+(ADR 0007). Letting an agent read quarantine would reopen the injection channel
+the quarantine closes; letting it release would let an injected agent release
+mail to itself.
 
 ## Consequences
 

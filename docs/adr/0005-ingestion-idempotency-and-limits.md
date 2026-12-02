@@ -3,8 +3,8 @@
 **Status:** accepted (2026-12-01), confirmed by
 [spike 0001](../spikes/0001-mail-domain.md) (redelivery) and
 [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) (memory,
-limits, duplicate key; amended 2026-12-02). The global size cap value is still
-open.
+limits, duplicate key; amended 2026-12-02). Size cap and quota mechanism
+settled in the Ingestion grilling (2026-12-02).
 
 ## Context
 
@@ -36,8 +36,8 @@ Inbound messages can be up to 25 MiB; an isolate has 128 MB of memory.
    cheap first gate (it works in `email()` but is approximate: 9 of 10 passed
    a 5-per-10 s limit); exact counters live in the inbox's Durable Object.
    **Quarantined mail has its own budget**, separate from the inbox quota, so
-   an anonymous sender cannot fill the quota and defer allowlisted mail. What
-   happens when that budget is full is open (Ingestion grilling).
+   an anonymous sender cannot fill the quota and defer allowlisted mail (what
+   happens when it is full: see the grilling section below).
 3. **Stream** the raw MIME to R2 (`message.raw` → `FixedLengthStream(rawSize)`
    → `put`; `rawSize` equalled the bytes read in every delivery measured),
    enqueue a pointer, return. No `waitUntil`. If the R2 write or enqueue fails,
@@ -96,4 +96,36 @@ provisioned again, so a new owner never receives a previous owner's mail.
 - **Size cap evidence (spike 0004):** 8 sequential messages each of 10 MiB and
   15 MiB had no failed first attempts, against 7 of 8 near 24 MiB in spike
   0003. A cap of 15 MiB or less looks safe for sequential mail; concurrent load
-  is untested. The value is still chosen before go-live.
+  is untested.
+
+## Ingestion grilling (2026-12-02)
+
+- **Size cap: 15 MiB** of raw MIME (about 11 MiB of base64 attachments),
+  checked against `rawSize` before the lookup, `setReject("Message too
+  large")`. It is a config value, so go-live load testing can lower it without
+  a code change.
+- **Storage quota mechanism.** The inbox's Durable Object keeps exact byte and
+  message counters for delivered mail. When the consumer pushes an inbox over
+  quota, it writes a quota state on the inbox's `inboxes` row in D1; `email()`
+  already reads that row in its lookup, so it throws (`421 4.3.0`) while the
+  state is set, at no extra cost. The state clears when usage drops below the
+  quota (for example after retention deletes mail). Values are placeholders in
+  config until step 6 (feature 12).
+  Considered: a DO call from `email()` (exact, but adds latency to every SMTP
+  reply) and checking only in the consumer (too late: the sender already got
+  `250`).
+- **Quarantine budget full:** evict non-releasable quarantine first, then
+  stub; see ADR 0007.
+- **Probable duplicates across states:** for delivered mail, `duplicate_of`
+  points only at delivered messages, so it never reveals a quarantined id;
+  quarantined mail may point at any message; a release recomputes it.
+- **Inbox inactive in flight:** the consumer deletes the raw object (and any
+  attachment objects) and acks, so a deleted inbox keeps no orphans.
+- **Safety nets are in the Ingestion unit:** a scheduled sweep re-enqueues raw
+  objects older than one hour with no DO row (idempotent: the message id comes
+  from the R2 key), which also retries dead-lettered mail; the DLQ consumer
+  keeps recording to D1. Alerting on DLQ depth and `email` outcome rates is
+  the Operations unit's (13).
+- **Per-inbox rate limit:** Alchemy now has a `Cloudflare.RateLimit` binding,
+  so the first gate lives in the stack (spike 0004 used Wrangler because the
+  binding was missing then).

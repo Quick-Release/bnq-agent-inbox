@@ -15,6 +15,24 @@
 Stored in the EU (D1, R2, DO and Queues); processing is not restricted
 (ADR 0002).
 
+## Settled in the Ingestion grilling (2026-12-02)
+
+- **Message ids** are UUIDv7, assigned in `email()`. The order agents see is a
+  separate **delivery sequence**: a monotonic integer the inbox DO assigns at
+  delivery or release (the cursor in 08 builds on it).
+- **R2 layout:** `<inboxId>/<messageId>/raw.eml` and
+  `<inboxId>/<messageId>/att/<n>`; a message and an inbox are each one prefix.
+  Encryption stays a step 6 decision.
+- **Body text** lives in the DO as derived text (raw values, cleaned when
+  read) up to 1 MiB, with a `text_truncated` flag; HTML is not stored apart
+  from the raw MIME.
+- **Full-text index:** `unicode61 remove_diacritics 2`; columns subject, body
+  (first 256 KiB), author address and display name, attachment filenames, all
+  cleaned; delivered mail only.
+- **Sender policy, counters, quarantine state** live in the inbox DO (ADR
+  0007); the quota state that `email()` reads is on the D1 `inboxes` row (ADR
+  0005).
+
 ## Open questions
 
 - D1 and Durable Object SQLite limits (database size, row size, query time).

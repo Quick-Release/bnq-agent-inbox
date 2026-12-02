@@ -16,18 +16,14 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Grill the Ingestion unit** (features 02, 03, 11): its research is done.
-Follow the build path below in one unbroken session: `/grill-with-docs`, then
-`/to-spec`, then `/to-tickets`. Start from ADRs 0005 and 0007 (both amended
-2026-12-02) and spikes 0003 and 0004. Decisions to settle in the grilling:
-
-- who releases quarantined mail, and what happens when the quarantine budget
-  is full;
-- whether agents see quarantine metadata;
-- alignment for domains without DMARC; ClamAV scanning;
-- the global size cap (15 MiB or less looks safe, spike 0004);
-- wiring `src/auth-results.ts`, `src/sender-policy.ts`, `src/display.ts` and
-  `textSource` into the consumer and the inbox Durable Object.
+**Build the Ingestion unit**: spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5),
+ten tickets as its sub-issues with native blocking links. Start with
+[#15](https://github.com/Quick-Release/bnq-agent-inbox/issues/15) (ids, R2
+layout, read method) and
+[#6](https://github.com/Quick-Release/bnq-agent-inbox/issues/6) (size cap and
+rate limit), which have no blockers: `/implement` one ticket per fresh session,
+or `/implement-spec` for the whole spec. In parallel, research step 5
+(identity and the provisioning contract) unblocks the next unit.
 
 ## Build pipeline
 
@@ -40,7 +36,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **ready to grill** | — | — | — |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **tickets** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | — |
 | Provisioning and identity | 01, 05 | 5 | research | — | — | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
@@ -70,7 +66,7 @@ specs build on it rather than starting over.
 | --- | --- | --- | --- |
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | not started (step 5) | Transport decided (ADR 0004); skeleton has `createInbox`, `listMessages`, `searchMessages` |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
-| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | research done (step 3) | Streaming `email()`, duplicate key and parser limits on `main`; size cap value and null sender open |
+| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | grilled, spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | Size cap 15 MiB, quota state, policy in the inbox DO, attachments; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Split accepted (ADR 0002); skeleton schemas only; FTS tokenizer, IDs, R2 layout open |
 | 05 | [Authentication and authorization](../features/05-auth.md) | not started (step 5) | Model decided (ADR 0006) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
@@ -78,7 +74,7 @@ specs build on it rather than starting over.
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
-| 11 | [Mail security](../features/11-mail-security.md) | research done (step 4) | Parser, sender policy and clean-up on `main`, not wired in; quarantine decisions open |
+| 11 | [Mail security](../features/11-mail-security.md) | grilled, spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | Release by widening the policy, budget eviction and stubs, `aligned_no_dmarc`, no scanning in v1 (#16) |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
@@ -92,9 +88,9 @@ specs build on it rather than starting over.
 | [0002](../adr/0002-storage-split-d1-do-r2.md) | D1 control plane, a Durable Object per inbox, R2; EU storage | accepted, confirmed by spike 0002 |
 | [0003](../adr/0003-alchemy-and-effect.md) | Alchemy for infrastructure; Effect for HTTP, SQL, schemas | accepted, friction list checked in spike 0002 |
 | [0004](../adr/0004-banquinha-service-binding.md) | Banquinha provisions through a service binding | accepted, confirmed by spike 0002 |
-| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spike 0003 (size cap value open) |
+| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spikes 0003, 0004 and the Ingestion grilling |
 | [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details in step 5 |
-| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content | accepted; details in step 4 |
+| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004 and the Ingestion grilling |
 | [0008](../adr/0008-runtime-secrets-in-secrets-store.md) | Runtime secrets in Secrets Store, bound by reference | accepted, verified by probe |
 
 ## Spikes and research notes
@@ -126,7 +122,7 @@ specs build on it rather than starting over.
 - [ ] Re-check spike 0001 findings on `bnq.pt` itself.
 - [ ] Null sender (`MAIL FROM:<>`): what `message.from` holds, from a real
       outside DSN (spike 0003, question 9).
-- [ ] Choose the global size cap (15 MiB or less, spike 0004); alert on `email` outcome rates
+- [x] Choose the global size cap: 15 MiB, a config value (Ingestion grilling). Still to do: alert on `email` outcome rates
       (`exceededCpu`, `exceededMemory`, `canceled`) (spike 0003).
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision (step 6) before any real mail is stored.
@@ -140,7 +136,8 @@ specs build on it rather than starting over.
 Outbound mail [#1](https://github.com/Quick-Release/bnq-agent-inbox/issues/1),
 webhooks [#2](https://github.com/Quick-Release/bnq-agent-inbox/issues/2),
 claims and leases [#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3),
-operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
+operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4),
+attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issues/16).
 `gh issue list --label deferred`.
 
 ## How to work
@@ -191,3 +188,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
 | 2026-12-02 | Spike 0004 planned | `c9754e4` |
 | 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `48f5482` |
+| 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | (this commit) |

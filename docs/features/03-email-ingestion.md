@@ -20,11 +20,18 @@ Message-ID, In-Reply-To/References, text part (preferred), HTML-derived text
 (flagged as derived), attachment list, authentication results (first
 `Authentication-Results` header from Cloudflare), duplicate flag.
 
+## Ingestion grilling (2026-12-02)
+
+Settled; see ADRs 0005 and 0007 and the spec issue. Size cap 15 MiB; quota
+state on the D1 row read by `email()`; policy decided in the inbox DO;
+attachments one R2 object each; classification and threading moved to the
+Agent API unit (raw `In-Reply-To`, `References`, `Auto-Submitted`, `List-Id`
+and `Content-Type` are stored now). Placeholder limits until step 6: 60
+messages per 60 s per inbox, quota 1 GiB or 50,000 messages, quarantine budget
+100 MiB or 2,000 messages, quarantine expiry 30 days.
+
 ## Open questions
 
-- The global size cap's value (below 25 MiB). Large mail fails its first
-  `email()` attempt often under load (spike 0003); smaller sizes were not
-  measured.
 - A null sender (`MAIL FROM:<>`): what `message.from` holds. Needs an outside
   DSN; go-live check.
 - Storing attachments in R2 and HTML-derived text (not built yet).

@@ -62,6 +62,7 @@ Documented so they are not forgotten; each has a GitHub issue labelled
 | Webhook notifications (v1 has a polling cursor) | 08 | [#2](https://github.com/Quick-Release/bnq-agent-inbox/issues/2) |
 | Claims and leases for multi-agent inboxes | 07 | [#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3) |
 | Operator path (audited staff access) | 15 | [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4) |
+| Attachment malware scanning | 11 | [#16](https://github.com/Quick-Release/bnq-agent-inbox/issues/16) |
 
 List them any time with `gh issue list --label deferred`.
 
