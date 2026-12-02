@@ -8,7 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
-import { ingestionLimits } from "./ingestion-limits.ts";
+import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
 const MAIL_DOMAIN = "quickcloud.dev";
@@ -55,7 +55,7 @@ export default Stack(
       MAIL: mail,
       INGEST: ingest,
       INBOX_RATE_LIMIT: Cloudflare.RateLimit("INBOX_RATE_LIMIT", {
-        namespaceId: "4006",
+        namespaceId: INBOX_RATE_LIMIT_NAMESPACE_ID,
         simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },
       }),
       INBOX: {

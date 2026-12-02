@@ -1,6 +1,7 @@
 // Local test configuration only (spike 0002, question 13). Not deployable:
 // Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
-// Vitest injects INGESTION_LIMITS from the same configuration as Alchemy.
+// Vitest injects INGESTION_LIMITS and the INBOX_RATE_LIMIT binding from the
+// same configuration as Alchemy (ingestion-limits.ts).
 {
   "name": "bnq-agent-inbox-local-test",
   "main": "src/index.ts",
@@ -9,8 +10,6 @@
   "workers_dev": false,
   "d1_databases": [{ "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "migrations/control" }],
   "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
-  // Local fixture for successful delivery. Refusal tests fake this binding.
-  "ratelimits": [{ "name": "INBOX_RATE_LIMIT", "namespace_id": "4006", "simple": { "limit": 1000, "period": 10 } }],
   "queues": {
     "producers": [{ "binding": "INGEST", "queue": "ingest" }]
   },
