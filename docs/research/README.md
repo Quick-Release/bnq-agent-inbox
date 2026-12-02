@@ -16,9 +16,11 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Step 4, spike 0004 — the threat-model unknowns that need Cloudflare.** The
-reading is done ([research note](threat-model-mail-security.md)). Write the spike
-plan from the note's "Unconfirmed: needs a spike" list, which includes:
+**Step 4, [spike 0004](../spikes/0004-mail-authentication-and-abuse.md) — the
+threat-model unknowns.** The reading is done
+([research note](threat-model-mail-security.md)) and the spike is planned. Its
+local part (questions 1–5) can start now; the deployed part waits for a
+go-ahead. It covers, among others:
 
 - whether Cloudflare strips a forged `Authentication-Results: mx.cloudflare.net`
   or `X-CF-SpamH-Score` sent in by the sender;
@@ -26,8 +28,8 @@ plan from the note's "Unconfirmed: needs a spike" list, which includes:
   errors, and with several `From` fields or mailboxes;
 - whether the Rate Limiting binding works inside `email()`.
 
-Run the local-only checks too (postal-mime control characters, hidden HTML
-text, `Authentication-Results` parser corpus). Then fold the proposed ADR
+Locally: postal-mime control characters, hidden HTML text, `text_source`, and
+the `Authentication-Results` parser and policy rule. Then fold the proposed ADR
 changes (0001, 0005, 0006, 0007) into the ADRs. Five open decisions (who
 releases quarantine, what happens when the quarantine budget is full, whether
 agents see quarantine metadata, alignment for domains with no DMARC record,
@@ -61,7 +63,7 @@ specs build on it rather than starting over.
 | 2 | Walking skeleton on the real stack | 14, 03, 04 | **done** 2026-12-02 | [Spike 0002](../spikes/0002-walking-skeleton.md); ADRs 0002, 0003 accepted, 0004 confirmed |
 | — | Runtime secrets (follow-up to step 2) | 14 | **done** 2026-12-02 | [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md), verified by probe |
 | 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **done** 2026-12-02 | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md); ADR 0005 amended |
-| 4 | Threat model, before API design | 11 | **in progress**: reading done 2026-12-02; spike 0004 next | [Research note](threat-model-mail-security.md) |
+| 4 | Threat model, before API design | 11 | **in progress**: reading done 2026-12-02; spike 0004 planned | [Research note](threat-model-mail-security.md) |
 | 5 | Identity and the provisioning contract | 05, 01 | not started | — |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
 | 7 | Agent read API | 06 | not started | — |
@@ -109,6 +111,7 @@ specs build on it rather than starting over.
 | [Spike 0001](../spikes/0001-mail-domain.md) | Mail domain behaviour on `quickcloud.dev` | done, torn down |
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
+| [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | planned, waiting for go-ahead |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (reading); spike items open |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
@@ -192,3 +195,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `6b5a653` |
 | 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | `dcd1d33` |
 | 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
+| 2026-12-02 | Spike 0004 planned | (this commit) |
