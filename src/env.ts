@@ -12,7 +12,7 @@ export interface IngestMessage {
 
 export interface IngestionLimits {
   readonly sizeCapBytes: number;
-  readonly rateLimit: { readonly requests: number; readonly periodSeconds: number };
+  readonly rateLimit: { readonly requests: number; readonly periodSeconds: 10 | 60 };
   readonly storageQuota: { readonly bytes: number; readonly messages: number };
   readonly quarantineBudget: { readonly bytes: number; readonly messages: number };
   readonly quarantineExpirySeconds: number;
@@ -22,6 +22,7 @@ export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
   readonly INGEST: Queue<IngestMessage>;
+  readonly INBOX_RATE_LIMIT: RateLimit;
   readonly INBOX: DurableObjectNamespace<InboxDO>;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;

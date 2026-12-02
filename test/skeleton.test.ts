@@ -41,9 +41,14 @@ const inboxIdOf = (created: unknown): string => {
   return r.inboxId;
 };
 
-const accept = async (to: string, raw: string) => {
+const captureEnqueuedMail = () => {
   const sent: IngestMessage[] = [];
   const testEnv = { ...env, INGEST: { send: async (m: IngestMessage) => void sent.push(m) } as unknown as Queue<IngestMessage> };
+  return { sent, testEnv };
+};
+
+const accept = async (to: string, raw: string) => {
+  const { sent, testEnv } = captureEnqueuedMail();
   const { message, rejected } = fakeEmail(to, raw);
   await worker.email(message, testEnv);
   return { sent, rejected };
@@ -200,6 +205,62 @@ describe("walking skeleton (local)", () => {
   it("rejects unknown addresses with one generic reason", async () => {
     const { rejected } = await deliver("nobody@example.test", mime("nobody@example.test", "x", "y"));
     expect(rejected).toEqual(["Address not accepted"]);
+  });
+
+  it("rejects mail over the configured size cap with the same reason for known and unknown addresses", async () => {
+    expect((await env.CLIENT_A.createInbox({ localPart: "size-cap" })).ok).toBe(true);
+    const raw = mime("size-cap@example.test", "too large", "hello");
+    const { sent, testEnv } = captureEnqueuedMail();
+    const limits = { ...env.INGESTION_LIMITS, sizeCapBytes: new TextEncoder().encode(raw).length - 1 };
+    const storedBefore = (await env.MAIL.list()).objects.map((object) => object.key);
+
+    for (const to of ["size-cap@example.test", "unknown-size-cap@example.test"]) {
+      const { message, rejected } = fakeEmail(to, raw);
+      await worker.email(message, { ...testEnv, INGESTION_LIMITS: limits });
+      expect(rejected).toEqual(["Message too large"]);
+    }
+    expect(sent).toEqual([]);
+    expect((await env.MAIL.list()).objects.map((object) => object.key)).toEqual(storedBefore);
+  });
+
+  it("stores and enqueues mail exactly at the configured size cap", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "at-size-cap" }));
+    const to = "at-size-cap@example.test";
+    const raw = mime(to, "at size cap", "Olá!");
+    const { message, rejected } = fakeEmail(to, raw);
+    const { sent, testEnv } = captureEnqueuedMail();
+    const limits = { ...env.INGESTION_LIMITS, sizeCapBytes: message.rawSize };
+
+    await worker.email(message, { ...testEnv, INGESTION_LIMITS: limits });
+
+    expect(rejected).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ inboxId, rawSize: message.rawSize });
+    expect(await (await env.MAIL.get(sent[0]!.r2Key))?.text()).toBe(raw);
+  });
+
+  it("defers mail for a rate-limited inbox while a different inbox still accepts mail", async () => {
+    const limitedInboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "rate-limited" }));
+    const otherInboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "rate-other" }));
+    const { sent, testEnv } = captureEnqueuedMail();
+    const emailEnv = {
+      ...testEnv,
+      INBOX_RATE_LIMIT: { limit: async ({ key }) => ({ success: key !== limitedInboxId }) } satisfies RateLimit,
+    };
+
+    const limitedTo = "Rate-Limited+news@example.test";
+    const limited = fakeEmail(limitedTo, mime(limitedTo, "deferred", "hello"));
+    await expect(worker.email(limited.message, emailEnv)).rejects.toThrow();
+    expect(limited.rejected).toEqual([]);
+    expect(sent).toEqual([]);
+    expect((await env.MAIL.list({ prefix: `${limitedInboxId}/` })).objects).toEqual([]);
+
+    const otherTo = "rate-other@example.test";
+    const other = fakeEmail(otherTo, mime(otherTo, "accepted", "hello"));
+    await worker.email(other.message, emailEnv);
+    expect(other.rejected).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ inboxId: otherInboxId });
   });
 
   it("flags a redelivered message as a duplicate even when transit headers differ", async () => {

@@ -8,7 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
-import type { IngestionLimits } from "./src/env.ts";
+import { ingestionLimits } from "./ingestion-limits.ts";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
 const MAIL_DOMAIN = "quickcloud.dev";
@@ -54,6 +54,10 @@ export default Stack(
       CONTROL: control,
       MAIL: mail,
       INGEST: ingest,
+      INBOX_RATE_LIMIT: Cloudflare.RateLimit("INBOX_RATE_LIMIT", {
+        namespaceId: "4006",
+        simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },
+      }),
       INBOX: {
         kind: "Cloudflare.DurableObject" as const,
         name: "InboxDO",
@@ -62,13 +66,7 @@ export default Stack(
       },
       MAIL_DOMAIN,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
-      INGESTION_LIMITS: {
-        sizeCapBytes: 15 * 1024 * 1024,
-        rateLimit: { requests: 60, periodSeconds: 60 },
-        storageQuota: { bytes: 1024 ** 3, messages: 50_000 },
-        quarantineBudget: { bytes: 100 * 1024 * 1024, messages: 2_000 },
-        quarantineExpirySeconds: 30 * 24 * 60 * 60,
-      } satisfies IngestionLimits,
+      INGESTION_LIMITS: ingestionLimits,
     };
     yield* assertNoSecretValues(workerEnv);
 

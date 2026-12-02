@@ -12,22 +12,35 @@ import { messageIdFromRawKey, rawKey } from "./mail-keys.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
 
-/** One generic reason for every refusal, so senders cannot probe addresses (ADR 0007). */
-const REJECT_REASON = "Address not accepted";
+/** One generic reason for address refusals, so senders cannot probe addresses (ADR 0007). */
+const ADDRESS_REJECT_REASON = "Address not accepted";
 
 const log = (event: string, fields: Record<string, unknown>) =>
   console.log(JSON.stringify({ event, ...fields }));
 
 export const handleEmail = async (message: ForwardableEmailMessage, env: Env): Promise<void> => {
   const started = Date.now();
+  if (message.rawSize > env.INGESTION_LIMITS.sizeCapBytes) {
+    log("email.rejected", { to: message.to, rawSize: message.rawSize, reason: "size_cap" });
+    message.setReject("Message too large");
+    return;
+  }
+
   const recipient = normaliseRecipient(message.to, env.MAIL_DOMAIN);
   const address = recipient
     ? await Effect.runPromise(lookupAddress(recipient.localPart).pipe(Effect.provide(ControlLayer(env.CONTROL))))
     : undefined;
   if (!recipient || !address || address.status !== "active") {
     log("email.rejected", { to: message.to, known: Boolean(address) });
-    message.setReject(REJECT_REASON);
+    message.setReject(ADDRESS_REJECT_REASON);
     return;
+  }
+
+  const { success } = await env.INBOX_RATE_LIMIT.limit({ key: address.inbox_id });
+  if (!success) {
+    log("email.deferred", { to: message.to, inboxId: address.inbox_id, reason: "rate_limit" });
+    // Email Routing answers a throw with `421 4.3.0`, so the sender retries.
+    throw new Error("Inbox rate limit exceeded");
   }
 
   const receivedAt = Date.now();
