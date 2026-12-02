@@ -61,6 +61,28 @@ describe("real Cloudflare fields (spike 0004)", () => {
     });
   });
 
+  it("reads outside mail: DMARC passing through SPF alone, arc=pass, a quoted IPv6 remote-ip", () => {
+    // Google Workspace (dkim only for gappssmtp.com) and Outlook (no dkim result at all), local parts redacted.
+    const gmail = parseAuthenticationResults(
+      "mx.cloudflare.net; dkim=pass header.d=tipme-to.20260707.gappssmtp.com header.s=20260707 header.b=o5lhXbJh; " +
+        "dmarc=pass header.from=tipme.to policy.dmarc=reject; " +
+        "spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail-oa1-x2d.google.com) smtp.helo=mail-oa1-x2d.google.com; " +
+        "spf=pass (mx.cloudflare.net: domain of sender@tipme.to designates 2001:4860:4864:20::2d as permitted sender) smtp.mailfrom=sender@tipme.to; " +
+        'arc=pass smtp.remote-ip="2001:4860:4864:20::2d"',
+    );
+    expect(gmail).toMatchObject({
+      ok: true,
+      results: { dmarc: { result: "pass", headerFrom: "tipme.to" }, arc: "pass", remoteIp: "2001:4860:4864:20::2d", spf: [{}, { mailfrom: "sender@tipme.to" }] },
+    });
+    const outlook = parseAuthenticationResults(
+      "mx.cloudflare.net;\r\n\tdmarc=pass header.from=ua.pt policy.dmarc=none;\r\n" +
+        "\tspf=pass (mx.cloudflare.net: domain of postmaster@MRWPR03CU001.outbound.protection.outlook.com designates 2a01:111:f403:c207::3 as permitted sender) smtp.helo=MRWPR03CU001.outbound.protection.outlook.com;\r\n" +
+        "\tspf=pass (mx.cloudflare.net: domain of sender@ua.pt designates 2a01:111:f403:c207::3 as permitted sender) smtp.mailfrom=sender@ua.pt;\r\n" +
+        '\tarc=pass smtp.remote-ip="2a01:111:f403:c207::3"',
+    );
+    expect(outlook).toMatchObject({ ok: true, results: { dmarc: { result: "pass", headerFrom: "ua.pt", policy: "none" }, dkim: [], remoteIp: "2a01:111:f403:c207::3" } });
+  });
+
   it("reads dmarc=none for a domain with no DMARC record", () => {
     const r = parseAuthenticationResults(
       "mx.cloudflare.net; dkim=pass header.d=dmarc-norec.quickcloud.dev header.s=cf-bounce header.b=KB9o7pqb; " +
