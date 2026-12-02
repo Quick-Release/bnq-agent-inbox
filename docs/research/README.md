@@ -188,4 +188,4 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
 | 2026-12-02 | Spike 0004 planned | `c9754e4` |
 | 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `48f5482` |
-| 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | (this commit) |
+| 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `d3714b3` |
