@@ -11,7 +11,7 @@ import { addressParser, decodeWords } from "postal-mime";
 import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
-import type { Env } from "./env.ts";
+import type { Env, IngestionLimits } from "./env.ts";
 import type { TextSource } from "./parse.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
@@ -91,6 +91,27 @@ const migrations = SqliteMigrator.fromRecord({
       last_value INTEGER NOT NULL
     )`;
     yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
+    yield* sql`CREATE TABLE delivered_usage (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      bytes INTEGER NOT NULL,
+      messages INTEGER NOT NULL,
+      over_quota INTEGER NOT NULL CHECK (over_quota IN (0, 1)),
+      quota_revision INTEGER NOT NULL
+    )`;
+    yield* sql`INSERT INTO delivered_usage (id, bytes, messages, over_quota, quota_revision) VALUES (1, 0, 0, 0, 0)`;
+    yield* sql`CREATE TRIGGER count_delivered_insert AFTER INSERT ON messages WHEN NEW.state = 'delivered'
+      BEGIN
+        UPDATE delivered_usage SET bytes = bytes + NEW.raw_size, messages = messages + 1 WHERE id = 1;
+      END`;
+    yield* sql`CREATE TRIGGER count_delivered_release AFTER UPDATE OF state ON messages
+      WHEN OLD.state = 'quarantined' AND NEW.state = 'delivered'
+      BEGIN
+        UPDATE delivered_usage SET bytes = bytes + NEW.raw_size, messages = messages + 1 WHERE id = 1;
+      END`;
+    yield* sql`CREATE TRIGGER count_delivered_delete AFTER DELETE ON messages WHEN OLD.state = 'delivered'
+      BEGIN
+        UPDATE delivered_usage SET bytes = bytes - OLD.raw_size, messages = messages - 1 WHERE id = 1;
+      END`;
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(
       id UNINDEXED, subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
@@ -138,6 +159,11 @@ export interface IngestInput {
   readonly textTruncated: boolean;
   readonly unparsedCode: string | null;
   readonly attachments: ReadonlyArray<AttachmentRecord>;
+}
+
+export interface QuotaState {
+  readonly overQuota: boolean;
+  readonly revision: number;
 }
 
 export interface MessageSummary {
@@ -249,6 +275,18 @@ const nextDeliverySequence = Effect.gen(function* () {
   return counter!.last_value;
 });
 
+/** Use inside any transaction that changes delivered usage. Replays return the current revision. */
+const refreshQuotaState = Effect.fnUntraced(function* (quota: IngestionLimits["storageQuota"]) {
+  const sql = yield* SqlClient.SqlClient;
+  const [usage] = yield* sql<{ bytes: number; messages: number; over_quota: 0 | 1; quota_revision: number }>`
+    SELECT bytes, messages, over_quota, quota_revision FROM delivered_usage WHERE id = 1`;
+  const overQuota = usage!.bytes > quota.bytes || usage!.messages > quota.messages;
+  if (overQuota === Boolean(usage!.over_quota)) return { overQuota, revision: usage!.quota_revision };
+  const revision = usage!.quota_revision + 1;
+  yield* sql`UPDATE delivered_usage SET over_quota = ${overQuota ? 1 : 0}, quota_revision = ${revision} WHERE id = 1`;
+  return { overQuota, revision };
+});
+
 const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
 
 const indexMessage = Effect.fnUntraced(function* (id: string) {
@@ -326,46 +364,59 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  setPolicyMode(mode: PolicyMode, actor: PolicyActor): Promise<void> {
+  setPolicyMode(mode: PolicyMode, actor: PolicyActor, quota: IngestionLimits["storageQuota"]): Promise<QuotaState> {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql.withTransaction(Effect.gen(function* () {
+      return yield* sql.withTransaction(Effect.gen(function* () {
         const [policy] = yield* sql<{ mode: PolicyMode }>`SELECT mode FROM sender_policy WHERE id = 1`;
-        if (policy!.mode === mode) return;
-        yield* sql`UPDATE sender_policy SET mode = ${mode} WHERE id = 1`;
-        const recorded = yield* recordPolicyChange(actor, { kind: "set_mode", from: policy!.mode, to: mode });
-        if (mode === "any_authenticated") yield* releaseMessages(recorded);
+        if (policy!.mode !== mode) {
+          yield* sql`UPDATE sender_policy SET mode = ${mode} WHERE id = 1`;
+          const recorded = yield* recordPolicyChange(actor, { kind: "set_mode", from: policy!.mode, to: mode });
+          if (mode === "any_authenticated") yield* releaseMessages(recorded);
+        }
+        return yield* refreshQuotaState(quota);
       }));
     }));
   }
 
-  changeAllowlist(change: AllowlistChange, entries: ReadonlyArray<string>, actor: PolicyActor): Promise<void> {
+  changeAllowlist(
+    change: AllowlistChange,
+    entries: ReadonlyArray<string>,
+    actor: PolicyActor,
+    quota: IngestionLimits["storageQuota"],
+  ): Promise<QuotaState> {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql.withTransaction(Effect.gen(function* () {
+      return yield* sql.withTransaction(Effect.gen(function* () {
         const values = JSON.stringify(entries);
         const changed = change === "add"
           ? yield* sql<{ entry: string }>`INSERT OR IGNORE INTO sender_allowlist (entry)
               SELECT value FROM json_each(${values}) RETURNING entry`
           : yield* sql<{ entry: string }>`DELETE FROM sender_allowlist
               WHERE entry IN (SELECT value FROM json_each(${values})) RETURNING entry`;
-        if (changed.length === 0) return;
-        const changedEntries = changed.map(({ entry }) => entry).sort();
-        const recorded = yield* recordPolicyChange(actor, { kind: change, entries: changedEntries });
-        if (change === "add") yield* releaseMessages(recorded, changedEntries);
+        if (changed.length > 0) {
+          const changedEntries = changed.map(({ entry }) => entry).sort();
+          const recorded = yield* recordPolicyChange(actor, { kind: change, entries: changedEntries });
+          if (change === "add") yield* releaseMessages(recorded, changedEntries);
+        }
+        return yield* refreshQuotaState(quota);
       }));
     }));
   }
 
   /** Stores one message, its attachments and its search row atomically. */
-  ingest(input: IngestInput): Promise<{ readonly stored: boolean; readonly duplicateOf: string | null }> {
+  ingest(input: IngestInput, quota: IngestionLimits["storageQuota"]): Promise<{
+    readonly stored: boolean;
+    readonly duplicateOf: string | null;
+    readonly quota: QuotaState;
+  }> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(
           Effect.gen(function* () {
             const existing = yield* sql<{ id: string }>`SELECT id FROM messages WHERE id = ${input.id}`;
-            if (existing.length > 0) return { stored: false, duplicateOf: null };
+            if (existing.length > 0) return { stored: false, duplicateOf: null, quota: yield* refreshQuotaState(quota) };
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
@@ -402,7 +453,7 @@ export class InboxDO extends DurableObject<Env> {
               })}`;
             }
             if (delivered) yield* indexMessage(input.id);
-            return { stored: true, duplicateOf };
+            return { stored: true, duplicateOf, quota: yield* refreshQuotaState(quota) };
           }),
         );
       }),

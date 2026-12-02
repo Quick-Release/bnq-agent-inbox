@@ -1,6 +1,6 @@
 import { createExecutionContext, createMessageBatch, env, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
 import { expect } from "vitest";
-import type { IngestMessage } from "../src/env.ts";
+import type { Env, IngestMessage } from "../src/env.ts";
 import worker from "../src/index.ts";
 
 const OUTSIDE_FROM = "From: Sender <sender@outside.test>";
@@ -52,33 +52,33 @@ export const inboxIdOf = (created: unknown): string => {
   return r.inboxId;
 };
 
-export const captureEnqueuedMail = () => {
+export const captureEnqueuedMail = (base: Env = env) => {
   const sent: IngestMessage[] = [];
-  const testEnv = { ...env, INGEST: { send: async (m: IngestMessage) => void sent.push(m) } as unknown as Queue<IngestMessage> };
+  const testEnv = { ...base, INGEST: { send: async (m: IngestMessage) => void sent.push(m) } as unknown as Queue<IngestMessage> };
   return { sent, testEnv };
 };
 
-export const accept = async (to: string, raw: string) => {
-  const { sent, testEnv } = captureEnqueuedMail();
+export const accept = async (to: string, raw: string, base?: Env) => {
+  const { sent, testEnv } = captureEnqueuedMail(base);
   const { message, rejected } = fakeEmail(to, raw);
   await worker.email(message, testEnv);
   return { sent, rejected };
 };
 
-export const consume = async (body: IngestMessage) => {
+export const consume = async (body: IngestMessage, testEnv: Env = env) => {
   const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
   const ctx = createExecutionContext();
-  await worker.queue(batch, env);
+  await worker.queue(batch, testEnv);
   await waitOnExecutionContext(ctx);
   return getQueueResult(batch, ctx);
 };
 
-export const acceptAndConsume = async (to: string, raw: string) => {
-  const { sent, rejected } = await accept(to, raw);
+export const acceptAndConsume = async (to: string, raw: string, testEnv?: Env) => {
+  const { sent, rejected } = await accept(to, raw, testEnv);
   expect(rejected).toEqual([]);
   expect(sent).toHaveLength(1);
   const pointer = sent[0]!;
-  expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+  expect((await consume(pointer, testEnv)).explicitAcks).toHaveLength(1);
   return pointer;
 };
 

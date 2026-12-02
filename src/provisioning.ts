@@ -6,7 +6,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import { isValidLocalPart } from "./address.ts";
-import { ControlLayer, createInbox, deadLetters, inboxOwner } from "./control.ts";
+import { ControlLayer, createInbox, deadLetters, inboxOwner, publishInboxQuota } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { normaliseAllowlistEntry, policyModes, type PolicyMode } from "./sender-policy.ts";
@@ -48,7 +48,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
     const clientId = this.clientId();
     if (!isString(inboxId)) return undefined;
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
-    return owner && owner.client_id === clientId ? inboxStub(this.env, inboxId) : undefined;
+    return owner?.client_id === clientId
+      ? { stub: inboxStub(this.env, inboxId), quotaRevision: owner.quota_revision }
+      : undefined;
   }
 
   /** Returns the props the platform delivered (spike question 12). */
@@ -77,24 +79,24 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
 
   async listMessages(inboxId: string) {
     const inbox = await this.ownedInbox(inboxId);
-    return inbox ? { ok: true as const, messages: await inbox.list() } : NOT_FOUND;
+    return inbox ? { ok: true as const, messages: await inbox.stub.list() } : NOT_FOUND;
   }
 
   async searchMessages(inboxId: string, query: string) {
     const inbox = await this.ownedInbox(inboxId);
-    return inbox ? { ok: true as const, hits: await inbox.search(query) } : NOT_FOUND;
+    return inbox ? { ok: true as const, hits: await inbox.stub.search(query) } : NOT_FOUND;
   }
 
   async getSenderPolicy(inboxId: string) {
     const inbox = await this.ownedInbox(inboxId);
-    return inbox ? { ok: true as const, ...await inbox.getSenderPolicy() } : NOT_FOUND;
+    return inbox ? { ok: true as const, ...await inbox.stub.getSenderPolicy() } : NOT_FOUND;
   }
 
   async listQuarantine(inboxId: string, page: typeof QuarantinePageOptions.Type = {}) {
     const inbox = await this.ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isQuarantinePageOptions(page)) return { ok: false as const, error: "invalid quarantine page" };
-    return { ok: true as const, ...await inbox.listQuarantine(page.limit ?? 50, page.cursor) };
+    return { ok: true as const, ...await inbox.stub.listQuarantine(page.limit ?? 50, page.cursor) };
   }
 
   async setPolicyMode(inboxId: string, mode: PolicyMode, actingUserId: string) {
@@ -102,7 +104,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
     if (!inbox) return NOT_FOUND;
     if (!isPolicyMode(mode)) return { ok: false as const, error: "invalid policy mode" };
     if (!isActingUserId(actingUserId)) return INVALID_ACTING_USER;
-    await inbox.setPolicyMode(mode, { clientId: this.clientId(), userId: actingUserId });
+    const actor = { clientId: this.clientId(), userId: actingUserId };
+    const quota = await inbox.stub.setPolicyMode(mode, actor, this.env.INGESTION_LIMITS.storageQuota);
+    await publishInboxQuota(this.env.CONTROL, inboxId, inbox.quotaRevision, quota);
     return { ok: true as const };
   }
 
@@ -117,7 +121,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
       if (entry === undefined) return INVALID_ENTRY;
       normalised.push(entry);
     }
-    await inbox.changeAllowlist(change, normalised, { clientId: this.clientId(), userId: actingUserId });
+    const actor = { clientId: this.clientId(), userId: actingUserId };
+    const quota = await inbox.stub.changeAllowlist(change, normalised, actor, this.env.INGESTION_LIMITS.storageQuota);
+    await publishInboxQuota(this.env.CONTROL, inboxId, inbox.quotaRevision, quota);
     return { ok: true as const };
   }
 

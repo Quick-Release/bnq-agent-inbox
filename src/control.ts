@@ -5,6 +5,7 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { Data, Effect, Layer } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import type { QuotaState } from "./inbox-do.ts";
 
 export class AddressTaken extends Data.TaggedError("AddressTaken")<{ readonly localPart: string }> {}
 
@@ -26,13 +27,14 @@ const isUniqueViolation = (error: SqlError): boolean => {
 export interface AddressRow {
   readonly inbox_id: string;
   readonly status: string;
+  readonly over_quota: 0 | 1;
 }
 
 export const lookupAddress = (localPart: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<AddressRow>`
-      SELECT a.inbox_id, i.status
+      SELECT a.inbox_id, i.status, i.over_quota
       FROM addresses a JOIN inboxes i ON i.id = a.inbox_id
       WHERE a.local_part = ${localPart} AND a.tombstoned_at IS NULL`;
     return rows[0];
@@ -59,13 +61,20 @@ export const createInbox = (input: { readonly id: string; readonly clientId: str
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ client_id: string; status: string }>`
-      SELECT client_id, status FROM inboxes WHERE id = ${inboxId}`;
+    const rows = yield* sql<{ client_id: string; status: string; quota_revision: number }>`
+      SELECT client_id, status, quota_revision FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });
 
-export const isInboxActive = (inboxId: string) =>
-  inboxOwner(inboxId).pipe(Effect.map((row) => row?.status === "active"));
+export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRevision: number, quota: QuotaState) => {
+  if (quota.revision <= knownRevision) return;
+  await Effect.runPromise(Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Both the consumer and provisioning can publish. An older response can arrive last.
+    yield* sql`UPDATE inboxes SET over_quota = ${quota.overQuota ? 1 : 0}, quota_revision = ${quota.revision}
+      WHERE id = ${inboxId} AND quota_revision < ${quota.revision}`;
+  }).pipe(Effect.provide(ControlLayer(db))));
+};
 
 export const recordDeadLetter = (queue: string, body: unknown, attempts: number) =>
   Effect.gen(function* () {

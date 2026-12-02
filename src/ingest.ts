@@ -7,7 +7,7 @@ import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
 import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
-import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
+import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { messageIdFromRawKey, messagePrefix, rawKey } from "./mail-keys.ts";
@@ -57,6 +57,10 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     // Email Routing answers a throw with `421 4.3.0`, so the sender retries.
     throw new Error("Inbox rate limit exceeded");
   }
+  if (address.over_quota) {
+    log("email.deferred", { to: message.to, inboxId: address.inbox_id, reason: "storage_quota" });
+    throw new Error("Inbox storage quota exceeded");
+  }
 
   const receivedAt = Date.now();
   const id = uuidv7();
@@ -98,8 +102,8 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
   if (!id || body.r2Key !== rawKey(body.inboxId, id)) {
     throw new Error(`invalid raw message key for inbox ${body.inboxId}: ${body.r2Key}`);
   }
-  const active = await Effect.runPromise(isInboxActive(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
-  if (!active) {
+  const inbox = await Effect.runPromise(inboxOwner(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  if (inbox?.status !== "active") {
     // In-flight mail must not repopulate a deleted inbox (ADR 0005).
     await deletePrefix(env.MAIL, messagePrefix(body.inboxId, id));
     log("consume.inbox-inactive", { inboxId: body.inboxId, r2Key: body.r2Key });
@@ -168,7 +172,8 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     textTruncated: text !== undefined && bodyText !== text,
     unparsedCode: outcome.ok ? null : outcome.unparsed,
     attachments,
-  });
+  }, env.INGESTION_LIMITS.storageQuota);
+  await publishInboxQuota(env.CONTROL, body.inboxId, inbox.quota_revision, result.quota);
   log("consume.stored", { inboxId: body.inboxId, id, ...result, lagMs: Date.now() - body.receivedAt });
 };
 
