@@ -155,10 +155,19 @@ provisioned again, so a new owner never receives a previous owner's mail.
   when the cap (or unusable metadata) was logged; records older than the
   window are pruned. Failed sends release their reservation when D1 is
   available. A kill between reservation and send can consume an attempt. The
-  cron runs every 15 minutes (mail is only swept after an hour). Each run
-  costs about two subrequests per active inbox, so one run covers some
-  thousands of active inboxes within the scheduled-handler limits; beyond
-  that the sweep must be split across runs or Workers. Check on the first
+  cron runs every 15 minutes (mail is only swept after an hour).
+- **Scheduled run** (amended 2026-12-02, #14). One cron run does three jobs,
+  each isolated per inbox, in this order: the quota refresh (one DO call per
+  inbox marked over quota, plus a D1 write only when its state changed), the
+  sweep (about two subrequests per active inbox) and quarantine expiry (one
+  DO call per active inbox; at most 50 messages per inbox per run, oldest
+  first, so a full 2,000-message budget drains in about 10 hours). Expiry
+  only writes stubs; each inbox's cleanup alarm deletes their R2 content, so
+  a spam wave expiring 30 days later cannot use up the run's subrequests. The
+  refresh goes first because it is what lets a blocked inbox accept mail
+  again. About three subrequests per active inbox means one run covers some
+  thousands of active inboxes; beyond that the jobs must be split across runs
+  or Workers. Check on the first
   deploy that R2 returns delimited prefixes as workerd does (the code accepts
   them with or without the trailing slash).
   The sweep also retries recent dead-lettered mail. The DLQ consumer keeps

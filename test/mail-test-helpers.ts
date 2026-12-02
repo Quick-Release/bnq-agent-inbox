@@ -1,6 +1,6 @@
 import { createExecutionContext, createMessageBatch, env, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
 import { expect } from "vitest";
-import type { Env, IngestMessage } from "../src/env.ts";
+import type { Env, IngestionLimits, IngestMessage } from "../src/env.ts";
 import worker from "../src/index.ts";
 
 const OUTSIDE_FROM = "From: Sender <sender@outside.test>";
@@ -92,3 +92,21 @@ export const deliver = async (to: string, raw: string) => {
   }
   return { rejected, retried: false };
 };
+
+export const withBudget = (base: Env, quarantineBudget: IngestionLimits["quarantineBudget"]): Env => ({
+  ...base,
+  INGESTION_LIMITS: { ...base.INGESTION_LIMITS, quarantineBudget },
+});
+
+export const mailWithAttachment = (to: string, subject: string, author: string, dmarc: "pass" | "fail") =>
+  mime(to, subject, [
+    "--b", "Content-Type: text/plain", "", "Message body.",
+    "--b", 'Content-Type: application/pdf', 'Content-Disposition: attachment; filename="invoice.pdf"',
+    "Content-Transfer-Encoding: base64", "", "eA==", "--b--",
+  ].join("\r\n"), [
+    cloudflareAuth(`mx.cloudflare.net; dmarc=${dmarc} header.from=outside.test`), `From: ${author}`,
+  ]).replace("Content-Type: text/plain; charset=utf-8", 'Content-Type: multipart/mixed; boundary="b"');
+export const withQuota = (base: Env, storageQuota: IngestionLimits["storageQuota"]): Env => ({
+  ...base,
+  INGESTION_LIMITS: { ...base.INGESTION_LIMITS, storageQuota },
+});

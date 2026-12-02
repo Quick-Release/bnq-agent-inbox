@@ -75,7 +75,7 @@ export const activeInboxIds = Effect.gen(function* () {
 export const overQuotaInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ id: string; quota_revision: number }>`
-    SELECT id, quota_revision FROM inboxes WHERE over_quota = 1`;
+    SELECT id, quota_revision FROM inboxes WHERE over_quota = 1 AND status != 'deleted'`;
 });
 
 export const reserveReconciliationAttempt = (r2Key: string, limit: number, now: number, spacingMs: number) =>

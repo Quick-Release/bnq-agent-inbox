@@ -3,26 +3,9 @@ import { activeInboxIds, ControlLayer, overQuotaInboxes, publishInboxQuota } fro
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log } from "./log.ts";
-import { deletePrefix } from "./mail-storage.ts";
 import { reconcileRawMail } from "./reconcile.ts";
 
-const expireQuarantine = async (now: number, env: Env): Promise<void> => {
-  const inboxIds = await Effect.runPromise(activeInboxIds.pipe(Effect.provide(ControlLayer(env.CONTROL))));
-  for (const inboxId of inboxIds) {
-    try {
-      const prefixes = await inboxStub(env, inboxId).expireQuarantine(now, env.INGESTION_LIMITS.quarantineExpirySeconds);
-      for (const prefix of prefixes) {
-        // The DO alarm retries failures and rechecks for late writes.
-        await deletePrefix(env.MAIL, prefix).catch((error) =>
-          log("quarantine.cleanup-failed", { inboxId, prefix, error: String(error) }),
-        );
-      }
-    } catch (error) {
-      log("quarantine.expiry-failed", { inboxId, error: String(error) });
-    }
-  }
-};
-
+/** Clears or keeps each over-quota state against the configured quota (ADR 0005, #11). */
 const refreshInboxQuotas = async (env: Env): Promise<void> => {
   const inboxes = await Effect.runPromise(overQuotaInboxes.pipe(Effect.provide(ControlLayer(env.CONTROL))));
   for (const { id, quota_revision } of inboxes) {
@@ -30,13 +13,29 @@ const refreshInboxQuotas = async (env: Env): Promise<void> => {
       const quota = await inboxStub(env, id).refreshQuota(env.INGESTION_LIMITS.storageQuota);
       await publishInboxQuota(env.CONTROL, id, quota_revision, quota);
     } catch (error) {
-      log("quota.refresh-failed", { inboxId: id, error: String(error) });
+      log("quota.refresh-inbox-failed", { inboxId: id, error: String(error) });
     }
   }
 };
 
+/** One DO call per active inbox; each inbox's alarm deletes the R2 content. */
+const expireQuarantine = async (now: number, env: Env): Promise<void> => {
+  const inboxIds = await Effect.runPromise(activeInboxIds.pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  for (const inboxId of inboxIds) {
+    try {
+      await inboxStub(env, inboxId).expireQuarantine(now, env.INGESTION_LIMITS.quarantineExpirySeconds);
+    } catch (error) {
+      log("quarantine.expiry-inbox-failed", { inboxId, error: String(error) });
+    }
+  }
+};
+
+/**
+ * The jobs share one run's subrequest budget, so the cheapest and most urgent
+ * goes first: the quota refresh is what lets a blocked inbox accept mail again.
+ */
 export const handleScheduled = async (now: number, env: Env): Promise<void> => {
+  await refreshInboxQuotas(env).catch((error) => log("quota.refresh-failed", { error: String(error) }));
   await reconcileRawMail(now, env).catch((error) => log("reconcile.failed", { error: String(error) }));
   await expireQuarantine(now, env).catch((error) => log("quarantine.expiry-failed", { error: String(error) }));
-  await refreshInboxQuotas(env).catch((error) => log("quota.refresh-failed", { error: String(error) }));
 };

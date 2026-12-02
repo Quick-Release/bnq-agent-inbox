@@ -6,12 +6,8 @@ import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { ProvisioningEntrypoint } from "../src/provisioning.ts";
 import {
   accept, acceptAndConsume, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail, inboxIdOf, mime,
+  withQuota,
 } from "./mail-test-helpers.ts";
-
-const withQuota = (base: Env, storageQuota: IngestionLimits["storageQuota"]): Env => ({
-  ...base,
-  INGESTION_LIMITS: { ...base.INGESTION_LIMITS, storageQuota },
-});
 
 describe("delivered storage quota", () => {
   it("stores the delivery that exceeds the message limit, then defers only that inbox before any write", async () => {
@@ -92,23 +88,6 @@ describe("delivered storage quota", () => {
     await acceptAndConsume(to, raw, smallEnv);
     await acceptAndConsume(to, raw, smallEnv);
     await expect(worker.email(fakeEmail(to, raw).message, smallEnv)).rejects.toThrow("Inbox storage quota exceeded");
-  });
-
-  it("resumes accepting mail after the scheduled job sees a higher configured quota", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-scheduled");
-    const to = "quota-scheduled@example.test";
-    const raw = authenticatedMime(to, "Stored", "Hello");
-    const smallEnv = withQuota(env, { bytes: 1024 ** 3, messages: 1 });
-    await acceptAndConsume(to, raw, smallEnv);
-    await acceptAndConsume(to, raw, smallEnv);
-
-    const raisedQuotaEnv = withQuota(env, { bytes: 1024 ** 3, messages: 3 });
-    const { testEnv } = captureEnqueuedMail(raisedQuotaEnv);
-    await expect(worker.email(fakeEmail(to, raw).message, testEnv)).rejects.toThrow("Inbox storage quota exceeded");
-
-    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() }), testEnv);
-
-    expect(await acceptAndConsume(to, raw, raisedQuotaEnv)).toMatchObject({ inboxId });
   });
 
   it("retries a failed quota publication after storing the delivery", async () => {

@@ -537,24 +537,34 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  /** Stubs one batch, oldest first, and returns the prefixes for immediate R2 cleanup. */
-  expireQuarantine(now: number, expirySeconds: number): Promise<string[]> {
+  /**
+   * Stubs one batch of expired quarantine, oldest first, and returns how many.
+   * R2 content is deleted by this object's cleanup alarm, through the same
+   * cleanup records as eviction (#12), not by the scheduled run: the budget is
+   * freed when the stub is written, and the scheduled run keeps its
+   * subrequests for the other jobs.
+   */
+  expireQuarantine(now: number, expirySeconds: number): Promise<number> {
     const storage = this.ctx.storage;
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
+        // Age is measured against the scheduled time; the cleanup time is real time.
         const cutoff = now - expirySeconds * 1000;
         const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
           WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
           ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
-        const recheckAt = Date.now() + QUARANTINE_CLEANUP_GRACE_MS;
-        const prefixes: string[] = [];
+        // Mail this old has no ingest still writing to it, so no grace period.
+        const recheckAt = Date.now();
+        let stubbed = 0;
         for (const { id } of candidates) {
+          // The cleanup record is keyed by the message's own id, so a replayed
+          // queue pointer for it also finds and finishes the cleanup.
           const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
-          if (prefix !== undefined) prefixes.push(prefix);
+          if (prefix !== undefined) stubbed++;
         }
-        if (prefixes.length > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
-        return prefixes;
+        if (stubbed > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        return stubbed;
       }));
     }));
   }
