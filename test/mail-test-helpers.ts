@@ -25,7 +25,7 @@ export const authenticatedMime = (to: string, subject: string, body: string) =>
 
 export const createAllowlistedInbox = async (client: typeof env.CLIENT_A, localPart: string) => {
   const inboxId = inboxIdOf(await client.createInbox({ localPart }));
-  expect(await client.addAllowlistEntries(inboxId, ["sender@outside.test"])).toEqual({ ok: true });
+  expect(await client.addAllowlistEntries(inboxId, ["sender@outside.test"], "user-a")).toEqual({ ok: true });
   return inboxId;
 };
 

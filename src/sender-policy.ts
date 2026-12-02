@@ -84,11 +84,13 @@ export const normaliseAllowlistEntry = (raw: string): string | undefined => {
   return `${mailbox.local}@${mailbox.domain}`;
 };
 
-const allowlisted = (mailbox: string, domain: string, allowlist: ReadonlyArray<string>): boolean =>
-  allowlist.some((raw) => {
+export const matchesAllowlist = (mailbox: string, allowlist: ReadonlyArray<string>): boolean => {
+  const domain = mailbox.slice(mailbox.lastIndexOf("@") + 1);
+  return allowlist.some((raw) => {
     const entry = normaliseAllowlistEntry(raw);
     return entry === mailbox || entry === domain;
   });
+};
 
 const spfDomain = (mailfrom: string): string | undefined =>
   normaliseDomain(mailfrom.slice(mailfrom.lastIndexOf("@") + 1));
@@ -116,6 +118,6 @@ export const decideSenderPolicy = ({ auth, fromFields, mode, allowlist }: Policy
   if (!author || mailbox === null) return quarantine("from_mailbox_count", verdict);
   if (author.domain !== headerFrom) return quarantine("from_domain_mismatch", verdict);
   if (author.domain === OWN_DOMAIN || author.domain.endsWith(`.${OWN_DOMAIN}`)) return quarantine("own_domain", verdict);
-  if (mode !== "any_authenticated" && !allowlisted(mailbox, author.domain, allowlist)) return quarantine("not_allowlisted", verdict);
+  if (mode !== "any_authenticated" && !matchesAllowlist(mailbox, allowlist)) return quarantine("not_allowlisted", verdict);
   return { action: "deliver", mailbox, authorDomain: author.domain, verdict };
 };

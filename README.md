@@ -42,8 +42,13 @@ confirms the platform behaviour they rely on.
   an RPC entrypoint reached only through Banquinha's service binding, with
   caller identity from `ctx.props` and ownership checks on every call.
   `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`, and
-  `removeAllowlistEntries` manage the inbox's sender policy. Policy changes
-  currently affect only newly ingested mail; they do not release quarantine.
+  `removeAllowlistEntries` manage the inbox's sender policy. Each mutation
+  requires `actingUserId` as its final argument for the audit record. Adding
+  allowlist entries or switching to `any_authenticated` releases matching
+  mail quarantined for `not_allowlisted`. `listQuarantine(inboxId, { limit,
+  cursor })` returns quarantine metadata newest first, with a `nextCursor`
+  for fetching the next page. The page options are optional and `limit`
+  defaults to 50, with a maximum of 100.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

@@ -15,7 +15,17 @@ const NOT_FOUND = { ok: false as const, error: "inbox not found" };
 const isString = Schema.is(Schema.String);
 const isPolicyMode = Schema.is(Schema.Literals(policyModes));
 const isStringArray = Schema.is(Schema.Array(Schema.String));
+const isActingUserId = Schema.is(Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1)));
+const QuarantinePageOptions = Schema.Struct({
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  cursor: Schema.optionalKey(Schema.Struct({
+    receivedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    id: Schema.NonEmptyString,
+  })),
+});
+const isQuarantinePageOptions = Schema.is(QuarantinePageOptions);
 const INVALID_ENTRY = { ok: false as const, error: "invalid allowlist entry" };
+const INVALID_ACTING_USER = { ok: false as const, error: "invalid acting user" };
 
 export interface CallerProps {
   readonly clientId: string;
@@ -80,34 +90,43 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
     return inbox ? { ok: true as const, ...await inbox.getSenderPolicy() } : NOT_FOUND;
   }
 
-  async setPolicyMode(inboxId: string, mode: PolicyMode) {
+  async listQuarantine(inboxId: string, page: typeof QuarantinePageOptions.Type = {}) {
+    const inbox = await this.ownedInbox(inboxId);
+    if (!inbox) return NOT_FOUND;
+    if (!isQuarantinePageOptions(page)) return { ok: false as const, error: "invalid quarantine page" };
+    return { ok: true as const, ...await inbox.listQuarantine(page.limit ?? 50, page.cursor) };
+  }
+
+  async setPolicyMode(inboxId: string, mode: PolicyMode, actingUserId: string) {
     const inbox = await this.ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isPolicyMode(mode)) return { ok: false as const, error: "invalid policy mode" };
-    await inbox.setPolicyMode(mode);
+    if (!isActingUserId(actingUserId)) return INVALID_ACTING_USER;
+    await inbox.setPolicyMode(mode, { clientId: this.clientId(), userId: actingUserId });
     return { ok: true as const };
   }
 
-  private async changeAllowlist(inboxId: string, change: "add" | "remove", entries: ReadonlyArray<string>) {
+  private async changeAllowlist(inboxId: string, change: "add" | "remove", entries: ReadonlyArray<string>, actingUserId: string) {
     const inbox = await this.ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isStringArray(entries)) return INVALID_ENTRY;
+    if (!isActingUserId(actingUserId)) return INVALID_ACTING_USER;
     const normalised: string[] = [];
     for (const raw of entries) {
       const entry = normaliseAllowlistEntry(raw);
       if (entry === undefined) return INVALID_ENTRY;
       normalised.push(entry);
     }
-    await inbox.changeAllowlist(change, normalised);
+    await inbox.changeAllowlist(change, normalised, { clientId: this.clientId(), userId: actingUserId });
     return { ok: true as const };
   }
 
-  addAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>) {
-    return this.changeAllowlist(inboxId, "add", entries);
+  addAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>, actingUserId: string) {
+    return this.changeAllowlist(inboxId, "add", entries, actingUserId);
   }
 
-  removeAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>) {
-    return this.changeAllowlist(inboxId, "remove", entries);
+  removeAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>, actingUserId: string) {
+    return this.changeAllowlist(inboxId, "remove", entries, actingUserId);
   }
 
   /** Skeleton-only diagnostics. */

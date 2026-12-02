@@ -9,7 +9,7 @@ import { Effect, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import type { Env } from "./env.ts";
-import { decideSenderPolicy, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
+import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 
 const migrations = SqliteMigrator.fromRecord({
   "1_init": Effect.gen(function* () {
@@ -54,6 +54,20 @@ const migrations = SqliteMigrator.fromRecord({
     yield* sql`INSERT INTO sender_policy (id, mode) VALUES (1, 'allowlist')`;
     yield* sql`CREATE TABLE sender_allowlist (entry TEXT NOT NULL PRIMARY KEY)`;
   }),
+  "3_policy_release": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE sender_policy_changes (
+      id INTEGER PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      changed_at INTEGER NOT NULL,
+      change TEXT NOT NULL
+    )`;
+    yield* sql`ALTER TABLE messages ADD body_text TEXT`;
+    yield* sql`ALTER TABLE messages ADD delivered_at INTEGER`;
+    yield* sql`ALTER TABLE messages ADD release_policy_change_id INTEGER REFERENCES sender_policy_changes(id)`;
+    yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
+  }),
 });
 
 export interface IngestInput {
@@ -89,12 +103,42 @@ export interface MessageRecord extends MessageSummary {
   readonly raw_size: number;
   /** Unset for mail that was never delivered (quarantine, spec #5). */
   readonly delivery_sequence: number | null;
+  readonly delivered_at: number | null;
+  readonly release: { readonly released_at: number; readonly policy_change: PolicyChangeRecord } | null;
   readonly state: "delivered" | "quarantined";
   readonly quarantine_reason: QuarantineReason | null;
   readonly author_mailbox: string | null;
   readonly authentication_verdict: AuthenticationVerdict | null;
   readonly auth_record: AuthRecord;
 }
+
+export interface PolicyActor {
+  readonly clientId: string;
+  readonly userId: string;
+}
+
+type AllowlistChange = "add" | "remove";
+
+type PolicyChange =
+  | { readonly kind: "set_mode"; readonly from: PolicyMode; readonly to: PolicyMode }
+  | { readonly kind: AllowlistChange; readonly entries: ReadonlyArray<string> };
+
+interface PolicyChangeRecord {
+  readonly id: number;
+  readonly client_id: string;
+  readonly user_id: string;
+  readonly changed_at: number;
+  readonly change: PolicyChange;
+}
+
+export interface QuarantineCursor {
+  readonly receivedAt: number;
+  readonly id: string;
+}
+
+type QuarantineMetadata = Pick<MessageRecord,
+  "author_mailbox" | "authentication_verdict" | "quarantine_reason" | "raw_size" | "received_at"
+>;
 
 interface AuthRecord {
   readonly dmarc?: { readonly result: string; readonly policy?: string | undefined; readonly headerFrom?: string | undefined } | undefined;
@@ -121,6 +165,58 @@ const readSenderPolicy = Effect.gen(function* () {
   const [policy] = yield* sql<{ mode: PolicyMode }>`SELECT mode FROM sender_policy WHERE id = 1`;
   const entries = yield* sql<{ entry: string }>`SELECT entry FROM sender_allowlist ORDER BY entry`;
   return { mode: policy!.mode, allowlist: entries.map(({ entry }) => entry) };
+});
+
+const recordPolicyChange = Effect.fnUntraced(function* (actor: PolicyActor, change: PolicyChange) {
+  const sql = yield* SqlClient.SqlClient;
+  const changedAt = Date.now();
+  const [record] = yield* sql<{ id: number }>`INSERT INTO sender_policy_changes (client_id, user_id, changed_at, change)
+    VALUES (${actor.clientId}, ${actor.userId}, ${changedAt}, ${JSON.stringify(change)}) RETURNING id`;
+  return { id: record!.id, changedAt };
+});
+
+// ADR 0005: a delivered message may reference only delivered mail.
+const findDuplicate = Effect.fnUntraced(function* (dupKey: string, deliveredOnly: boolean) {
+  const sql = yield* SqlClient.SqlClient;
+  const [duplicate] = yield* sql<{ id: string }>`
+    SELECT id FROM messages WHERE dup_key = ${dupKey} AND (${deliveredOnly ? 0 : 1} OR state = 'delivered')
+    ORDER BY received_at, id LIMIT 1`;
+  return duplicate?.id ?? null;
+});
+
+const nextDeliverySequence = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [counter] = yield* sql<{ last_value: number }>`
+    UPDATE delivery_counter SET last_value = last_value + 1 WHERE id = 1 RETURNING last_value`;
+  return counter!.last_value;
+});
+
+const indexMessage = Effect.fnUntraced(function* (id: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO messages_fts (id, subject, body)
+    SELECT id, coalesce(subject, ''), coalesce(body_text, '') FROM messages WHERE id = ${id}`;
+});
+
+/** Called inside the policy transaction. An omitted allowlist releases every eligible author. */
+const releaseMessages = Effect.fnUntraced(function* (
+  policyChange: { readonly id: number; readonly changedAt: number },
+  addedEntries?: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const candidates = yield* sql<{ id: string; author_mailbox: string; dup_key: string }>`
+    SELECT id, author_mailbox, dup_key FROM messages
+    WHERE state = 'quarantined' AND quarantine_reason = 'not_allowlisted' AND author_mailbox IS NOT NULL
+    ORDER BY received_at, id`;
+  for (const message of candidates) {
+    if (addedEntries && !matchesAllowlist(message.author_mailbox, addedEntries)) continue;
+    const duplicateOf = yield* findDuplicate(message.dup_key, true);
+    const sequence = yield* nextDeliverySequence;
+    yield* sql`UPDATE messages SET state = 'delivered', quarantine_reason = NULL,
+      delivery_sequence = ${sequence}, delivered_at = ${policyChange.changedAt},
+      release_policy_change_id = ${policyChange.id}, duplicate_of = ${duplicateOf}
+      WHERE id = ${message.id}`;
+    yield* indexMessage(message.id);
+  }
 });
 
 export class InboxDO extends DurableObject<Env> {
@@ -155,22 +251,34 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  setPolicyMode(mode: PolicyMode): Promise<void> {
+  setPolicyMode(mode: PolicyMode, actor: PolicyActor): Promise<void> {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE sender_policy SET mode = ${mode} WHERE id = 1`;
+      yield* sql.withTransaction(Effect.gen(function* () {
+        const [policy] = yield* sql<{ mode: PolicyMode }>`SELECT mode FROM sender_policy WHERE id = 1`;
+        if (policy!.mode === mode) return;
+        yield* sql`UPDATE sender_policy SET mode = ${mode} WHERE id = 1`;
+        const recorded = yield* recordPolicyChange(actor, { kind: "set_mode", from: policy!.mode, to: mode });
+        if (mode === "any_authenticated") yield* releaseMessages(recorded);
+      }));
     }));
   }
 
-  changeAllowlist(change: "add" | "remove", entries: ReadonlyArray<string>): Promise<void> {
+  changeAllowlist(change: AllowlistChange, entries: ReadonlyArray<string>, actor: PolicyActor): Promise<void> {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const values = JSON.stringify(entries);
-      if (change === "add") {
-        yield* sql`INSERT OR IGNORE INTO sender_allowlist (entry) SELECT value FROM json_each(${values})`;
-      } else {
-        yield* sql`DELETE FROM sender_allowlist WHERE entry IN (SELECT value FROM json_each(${values}))`;
-      }
+      yield* sql.withTransaction(Effect.gen(function* () {
+        const values = JSON.stringify(entries);
+        const changed = change === "add"
+          ? yield* sql<{ entry: string }>`INSERT OR IGNORE INTO sender_allowlist (entry)
+              SELECT value FROM json_each(${values}) RETURNING entry`
+          : yield* sql<{ entry: string }>`DELETE FROM sender_allowlist
+              WHERE entry IN (SELECT value FROM json_each(${values})) RETURNING entry`;
+        if (changed.length === 0) return;
+        const changedEntries = changed.map(({ entry }) => entry).sort();
+        const recorded = yield* recordPolicyChange(actor, { kind: change, entries: changedEntries });
+        if (change === "add") yield* releaseMessages(recorded, changedEntries);
+      }));
     }));
   }
 
@@ -186,19 +294,8 @@ export class InboxDO extends DurableObject<Env> {
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
-            // ADR 0005: a delivered message may only be flagged as a duplicate of
-            // delivered mail, so it never reveals a quarantined id; quarantined
-            // mail may match any message.
-            const dup = yield* sql<{ id: string }>`
-              SELECT id FROM messages WHERE dup_key = ${input.dupKey} AND (${delivered ? 0 : 1} OR state = 'delivered')
-              ORDER BY received_at, id LIMIT 1`;
-            const duplicateOf = dup[0]?.id ?? null;
-            let deliverySequence: number | null = null;
-            if (delivered) {
-              const counter = yield* sql<{ last_value: number }>`
-                UPDATE delivery_counter SET last_value = last_value + 1 WHERE id = 1 RETURNING last_value`;
-              deliverySequence = counter[0]!.last_value;
-            }
+            const duplicateOf = yield* findDuplicate(input.dupKey, delivered);
+            const deliverySequence = delivered ? yield* nextDeliverySequence : null;
             yield* sql`INSERT INTO messages ${sql.insert({
               id: input.id,
               r2_key: input.r2Key,
@@ -210,6 +307,8 @@ export class InboxDO extends DurableObject<Env> {
               raw_size: input.rawSize,
               received_at: input.receivedAt,
               delivery_sequence: deliverySequence,
+              delivered_at: delivered ? Date.now() : null,
+              body_text: input.bodyText,
               state: delivered ? "delivered" : "quarantined",
               quarantine_reason: decision.action === "quarantine" ? decision.reason : null,
               author_mailbox: decision.mailbox,
@@ -218,10 +317,7 @@ export class InboxDO extends DurableObject<Env> {
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
-            if (delivered) {
-              yield* sql`INSERT INTO messages_fts (id, subject, body)
-                VALUES (${input.id}, ${input.subject ?? ""}, ${input.bodyText})`;
-            }
+            if (delivered) yield* indexMessage(input.id);
             return { stored: true, duplicateOf };
           }),
         );
@@ -233,15 +329,45 @@ export class InboxDO extends DurableObject<Env> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql<Omit<MessageRecord, "auth_record"> & { auth_record: string }>`
+        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release"> & {
+          auth_record: string;
+          release_policy_change_id: number | null;
+        }>`
           SELECT id, r2_key, envelope_from, envelope_to, from_header, subject, message_id,
-                 raw_size, received_at, delivery_sequence, duplicate_of, state, quarantine_reason,
-                 author_mailbox, authentication_verdict, auth_record
+                 raw_size, received_at, delivery_sequence, delivered_at, duplicate_of, state, quarantine_reason,
+                 author_mailbox, authentication_verdict, auth_record, release_policy_change_id
           FROM messages WHERE id = ${id}`;
-        const message = rows[0];
-        return message ? { ...message, auth_record: JSON.parse(message.auth_record) as AuthRecord } : null;
+        if (!rows[0]) return null;
+        const { auth_record, release_policy_change_id, ...message } = rows[0];
+        let release: MessageRecord["release"] = null;
+        if (release_policy_change_id !== null) {
+          const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
+            SELECT id, client_id, user_id, changed_at, change FROM sender_policy_changes
+            WHERE id = ${release_policy_change_id}`;
+          release = {
+            released_at: message.delivered_at!,
+            policy_change: { ...policyChange!, change: JSON.parse(policyChange!.change) as PolicyChange },
+          };
+        }
+        return { ...message, auth_record: JSON.parse(auth_record) as AuthRecord, release };
       }),
     );
+  }
+
+  listQuarantine(limit: number, cursor?: QuarantineCursor) {
+    return this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const before = cursor ? sql`AND (received_at, id) < (${cursor.receivedAt}, ${cursor.id})` : sql``;
+      const rows = yield* sql<QuarantineMetadata & { id: string }>`
+        SELECT id, author_mailbox, authentication_verdict, quarantine_reason, raw_size, received_at
+        FROM messages WHERE state = 'quarantined' ${before}
+        ORDER BY received_at DESC, id DESC LIMIT ${limit + 1}`;
+      const last = rows.length > limit ? rows[limit - 1] : undefined;
+      return {
+        messages: rows.slice(0, limit).map(({ id: _id, ...metadata }) => metadata),
+        nextCursor: last ? { receivedAt: last.received_at, id: last.id } : null,
+      };
+    }));
   }
 
   list(): Promise<ReadonlyArray<MessageSummary>> {
