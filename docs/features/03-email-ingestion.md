@@ -34,7 +34,6 @@ messages per 60 s per inbox, quota 1 GiB or 50,000 messages, quarantine budget
 
 - A null sender (`MAIL FROM:<>`): what `message.from` holds. Needs an outside
   DSN; go-live check.
-- Storing attachments in R2 and HTML-derived text (not built yet).
 
 Settled in spike 0003: the duplicate key (ADR 0005), postal-mime limits and
 "unparsed" handling (`src/parse.ts`), 4xx vs 5xx (throw for quota and rate,
