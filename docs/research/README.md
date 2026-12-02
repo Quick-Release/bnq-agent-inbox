@@ -131,4 +131,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-01 | Spike 0001 (mail domain) on `quickcloud.dev`, torn down | `2ead977` |
 | 2026-12-02 | Spike 0002 (walking skeleton), torn down; skeleton code kept | `4237f62` |
 | 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
-| 2026-12-02 | This index | (this commit) |
+| 2026-12-02 | Research index | `4abf946` |
