@@ -17,8 +17,8 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 Either a research step or a spec unit that is ready to grill. Now:
 
 **Research step 5: identity and the provisioning contract** (features 05,
-01). The Ingestion unit shipped (PR
-[#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17)); step 5 is
+01). The Ingestion unit shipped (PR #17, kept in the
+private archive repository); step 5 is
 the only research left before the **Provisioning and identity** unit is ready
 to grill, and the Agent API unit needs it too. Bring the open items Ingestion
 left for unit 01 into that grilling:
@@ -39,7 +39,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 ([PR #17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17); not deployed) |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (PR #17 in the private archive; not deployed) |
 | Provisioning and identity | 01, 05 | 5 | research | — | — | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
@@ -185,17 +185,18 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 
 | Date | Work | Commit |
 | --- | --- | --- |
-| 2026-12-01 | Repo, skills, feature list, `agentic-inbox` and skills research, ADRs 0001–0007, Fable review | up to `f53b450` |
-| 2026-12-01 | Spike 0001 (mail domain) on `quickcloud.dev`, torn down | `2ead977` |
-| 2026-12-02 | Spike 0002 (walking skeleton), torn down; skeleton code kept | `4237f62` |
-| 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
-| 2026-12-02 | Research index | `4abf946` |
-| 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `e9d3c52` |
-| 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `6b5a653` |
-| 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | `dcd1d33` |
-| 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
-| 2026-12-02 | Spike 0004 planned | `c9754e4` |
-| 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `48f5482` |
-| 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `d3714b3` |
-| 2026-12-02 | Ingestion built on PR [#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17): tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `be53a3b` |
-| 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | (this commit) |
+| 2026-12-01 | Repo, skills, feature list, `agentic-inbox` and skills research, ADRs 0001–0007, Fable review | up to `06a8bc4` |
+| 2026-12-01 | Spike 0001 (mail domain) on `quickcloud.dev`, torn down | `abf0082` |
+| 2026-12-02 | Spike 0002 (walking skeleton), torn down; skeleton code kept | `444876c` |
+| 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `9e8923f` |
+| 2026-12-02 | Research index | `c4a18d2` |
+| 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `bd9ec6c` |
+| 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `e61f11b` |
+| 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | `24b4497` |
+| 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `b5816b9` |
+| 2026-12-02 | Spike 0004 planned | `40f83c2` |
+| 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `99de7b8` |
+| 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `9a96b61` |
+| 2026-12-02 | Ingestion built on PR #17 (private archive): tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `b25fa01` |
+| 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | `e2eb481` |
+| 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | (this commit) |
