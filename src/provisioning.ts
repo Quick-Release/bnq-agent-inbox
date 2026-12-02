@@ -15,7 +15,7 @@ const NOT_FOUND = { ok: false as const, error: "inbox not found" };
 const isString = Schema.is(Schema.String);
 const isPolicyMode = Schema.is(Schema.Literals(policyModes));
 const isStringArray = Schema.is(Schema.Array(Schema.String));
-const isActingUserId = Schema.is(Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1)));
+const isActingUserId = Schema.is(Schema.String.check(Schema.isTrimmed(), Schema.isMinLength(1), Schema.isMaxLength(256)));
 const QuarantinePageOptions = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   cursor: Schema.optionalKey(Schema.Struct({

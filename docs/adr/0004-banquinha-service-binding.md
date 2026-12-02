@@ -26,8 +26,9 @@ other through service bindings to named RPC entrypoints (for example
 - **Caller identity comes from `ctx.props`**, which the platform sets from the
   binding configuration and the caller cannot forge
   ([context](https://developers.cloudflare.com/workers/runtime-apis/context/)).
-  Per-call arguments name the acting Banquinha client and user for the audit
-  log, but are not trusted for authorization.
+  Per-call arguments name the acting Banquinha user for the audit log, but
+  are not trusted for authorization. (Amended 2026-12-02, #8: the acting
+  client is never a call argument; it is the client in `ctx.props`.)
 - **Every method checks ownership**: the inbox (or principal) must belong to
   the Banquinha client the call acts for, and "not yours" looks the same as
   "missing". Every input is validated with Effect Schema.

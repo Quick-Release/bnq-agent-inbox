@@ -11,9 +11,22 @@ import type { AuthResultsOutcome } from "./auth-results.ts";
 import type { Env } from "./env.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 
+/**
+ * No inbox Durable Object has been deployed yet, so the schema lives in one
+ * initial migration; add numbered migrations only once real data exists.
+ */
 const migrations = SqliteMigrator.fromRecord({
   "1_init": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // Every policy change is kept here, in the same object as the mail it
+    // releases, so a change and its release are one transaction (ADR 0007).
+    yield* sql`CREATE TABLE sender_policy_changes (
+      id INTEGER PRIMARY KEY,
+      client_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      changed_at INTEGER NOT NULL,
+      change TEXT NOT NULL
+    )`;
     yield* sql`CREATE TABLE messages (
       id TEXT PRIMARY KEY,
       r2_key TEXT NOT NULL,
@@ -26,47 +39,32 @@ const migrations = SqliteMigrator.fromRecord({
       received_at INTEGER NOT NULL,
       dup_key TEXT NOT NULL,
       duplicate_of TEXT,
-      -- Assigned at delivery; quarantined messages leave it unset until release.
-      delivery_sequence INTEGER UNIQUE
+      state TEXT NOT NULL CHECK (state IN ('delivered', 'quarantined')),
+      quarantine_reason TEXT,
+      author_mailbox TEXT,
+      authentication_verdict TEXT,
+      auth_record TEXT NOT NULL,
+      body_text TEXT NOT NULL,
+      -- Assigned at delivery or release; unset while quarantined.
+      delivery_sequence INTEGER UNIQUE,
+      delivered_at INTEGER,
+      release_policy_change_id INTEGER REFERENCES sender_policy_changes(id)
     )`;
+    yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
+    yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
     // Keeps the high-water mark even if delivered messages are later deleted.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       last_value INTEGER NOT NULL
     )`;
     yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
-    yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, subject, body)`;
-  }),
-  "2_sender_policy": Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`ALTER TABLE messages ADD state TEXT NOT NULL DEFAULT 'quarantined' CHECK (state IN ('delivered', 'quarantined'))`;
-    yield* sql`ALTER TABLE messages ADD quarantine_reason TEXT`;
-    yield* sql`ALTER TABLE messages ADD author_mailbox TEXT`;
-    yield* sql`ALTER TABLE messages ADD authentication_verdict TEXT`;
-    yield* sql`ALTER TABLE messages ADD auth_record TEXT NOT NULL DEFAULT '{"dkim":[],"spf":[]}'`;
-    yield* sql`UPDATE messages SET quarantine_reason = 'auth_unavailable', delivery_sequence = NULL`;
-    yield* sql`DELETE FROM messages_fts`;
     yield* sql`CREATE TABLE sender_policy (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mode TEXT NOT NULL CHECK (mode IN ('allowlist', 'any_authenticated'))
     )`;
     yield* sql`INSERT INTO sender_policy (id, mode) VALUES (1, 'allowlist')`;
     yield* sql`CREATE TABLE sender_allowlist (entry TEXT NOT NULL PRIMARY KEY)`;
-  }),
-  "3_policy_release": Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE sender_policy_changes (
-      id INTEGER PRIMARY KEY,
-      client_id TEXT NOT NULL,
-      user_id TEXT NOT NULL,
-      changed_at INTEGER NOT NULL,
-      change TEXT NOT NULL
-    )`;
-    yield* sql`ALTER TABLE messages ADD body_text TEXT`;
-    yield* sql`ALTER TABLE messages ADD delivered_at INTEGER`;
-    yield* sql`ALTER TABLE messages ADD release_policy_change_id INTEGER REFERENCES sender_policy_changes(id)`;
-    yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
   }),
 });
 
@@ -194,7 +192,7 @@ const nextDeliverySequence = Effect.gen(function* () {
 const indexMessage = Effect.fnUntraced(function* (id: string) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`INSERT INTO messages_fts (id, subject, body)
-    SELECT id, coalesce(subject, ''), coalesce(body_text, '') FROM messages WHERE id = ${id}`;
+    SELECT id, coalesce(subject, ''), body_text FROM messages WHERE id = ${id}`;
 });
 
 /** Called inside the policy transaction. An omitted allowlist releases every eligible author. */

@@ -127,7 +127,11 @@ allowlist), written only through provisioning RPCs (`getSenderPolicy`,
 release (policy change → re-check releasable mail → state, search index,
 counters) is then one atomic DO transaction, and ingestion cannot race a
 policy change. Considered: policy in D1, decided by the consumer (a release
-would span D1 and the DO). Removing an entry affects only later mail; it never
+would span D1 and the DO). Each policy change (acting client from
+`ctx.props`, acting user, time, what changed) is stored in the same DO, not
+in D1's control-plane audit (ADR 0002), so a change and the release it causes
+commit together and each released message points at its change (amended
+2026-12-02, #8). Removing an entry affects only later mail; it never
 re-quarantines delivered mail, which agents may already have acted on.
 
 **Two policy modes:** `allowlist` (default, empty list at creation) and
