@@ -63,18 +63,12 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
   log("email.accepted", { to: message.to, inboxId: address.inbox_id, r2Key, rawSize: message.rawSize, ms: Date.now() - started });
 };
 
-/** Local parts starting with `fail-consumer` make the consumer throw (spike 0002 DLQ test). */
-const FAIL_PREFIX = "fail-consumer";
-
-const consumeOne = async (body: IngestMessage, attempts: number, env: Env): Promise<void> => {
+const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
   const active = await Effect.runPromise(isInboxActive(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
   if (!active) {
     // In-flight mail must not repopulate a deleted inbox (ADR 0005).
     log("consume.inbox-inactive", { inboxId: body.inboxId, r2Key: body.r2Key });
     return;
-  }
-  if (body.localPart.startsWith(FAIL_PREFIX)) {
-    throw new Error(`deliberate consumer failure (attempt ${attempts})`);
   }
   const object = await env.MAIL.get(body.r2Key);
   if (!object) throw new Error(`raw message missing in R2: ${body.r2Key}`);
@@ -125,7 +119,7 @@ export const handleQueue = async (batch: MessageBatch<IngestMessage>, env: Env):
   // Batch size is 1 (ADR 0005); loop anyway so a misconfiguration stays correct.
   for (const msg of batch.messages) {
     try {
-      await consumeOne(msg.body, msg.attempts, env);
+      await consumeOne(msg.body, env);
       msg.ack();
     } catch (error) {
       log("consume.failed", { r2Key: msg.body.r2Key, attempts: msg.attempts, error: String(error) });

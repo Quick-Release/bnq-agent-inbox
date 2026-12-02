@@ -101,9 +101,42 @@ describe("walking skeleton (local)", () => {
     expect(await env.CLIENT_B.listMessages(inboxId)).toEqual({ ok: false, error: "inbox not found" });
   });
 
-  it("retries when the consumer fails", async () => {
-    await env.CLIENT_A.createInbox({ localPart: "fail-consumer-local" });
+  it("retries when the consumer fails (raw message missing from R2)", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "local-five" }));
+    const body: IngestMessage = {
+      inboxId,
+      localPart: "local-five",
+      r2Key: `${inboxId}/raw/missing.eml`,
+      envelopeFrom: "bounce@outside.test",
+      envelopeTo: "local-five@example.test",
+      rawSize: 1,
+      receivedAt: Date.now(),
+    };
+    const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
+    const ctx = createExecutionContext();
+    await worker.queue(batch, env);
+    await waitOnExecutionContext(ctx);
+    expect((await getQueueResult(batch, ctx)).retryMessages).toHaveLength(1);
+  });
+
+  it("has no test hook: a fail-consumer local part is stored like any other", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "fail-consumer-local" }));
     const { retried } = await deliver("fail-consumer-local@example.test", mime("fail-consumer-local@example.test", "f", "f"));
-    expect(retried).toBe(true);
+    expect(retried).toBe(false);
+    const list = await env.CLIENT_A.listMessages(inboxId);
+    if (!list.ok) throw new Error("list failed");
+    expect(list.messages).toHaveLength(1);
+  });
+
+  it("stores searchable text for HTML-only mail", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "local-six" }));
+    const raw = mime("local-six@example.test", "html", "<body><p>hello <b>heron</b></p></body>").replace(
+      "Content-Type: text/plain",
+      "Content-Type: text/html",
+    );
+    await deliver("local-six@example.test", raw);
+    const search = await env.CLIENT_A.searchMessages(inboxId, "heron");
+    if (!search.ok) throw new Error("search failed");
+    expect(search.hits.map((h) => h.subject)).toEqual(["html"]);
   });
 });
