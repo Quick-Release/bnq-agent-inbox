@@ -86,7 +86,7 @@ const consumeOne = async (body: IngestMessage, attempts: number, env: Env): Prom
   const dupKey = await duplicateKey(body.envelopeFrom, parsed);
   const outcome = await parseMessage(rawBuffer);
   const bodyText = outcome.ok
-    ? (outcome.email.text ?? "").slice(0, 64 * 1024)
+    ? (outcome.text ?? "").slice(0, 64 * 1024)
     : new TextDecoder().decode(parsed.body.subarray(0, 64 * 1024));
   log("consume.parsed", {
     rawSize: body.rawSize,
