@@ -16,20 +16,14 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Step 3 — ingestion idempotency and memory (feature 03).** Plan it as
-`docs/spikes/0003-…md` first (as spikes 0001 and 0002 were), then run it.
-Starting points:
+**Step 3 — ingestion idempotency and memory (feature 03).** The reading is
+done ([note](ingestion-idempotency-and-memory.md)) and the spike is planned in
+[spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md):
 
-- The skeleton already computes a duplicate key (`src/mime.ts`) and flags
-  duplicates in `InboxDO`; a local test covers redelivery with different
-  transit headers.
-- Self-sent mail cannot create a redelivery: Email Sending rewrites
-  `Message-ID` and uses a per-message envelope sender (spike 0002). Use local
-  tests and `send_raw` corpora instead.
-- `email()` buffers the whole message (`arrayBuffer()`); streaming with
-  `FixedLengthStream` and the consumer's memory with a 25 MiB message are the
-  open questions. `scripts/send-test-mail.mjs --mime-file` can send large
-  corpora (25 MiB total including base64 growth).
+- Local part (duplicate-key corpus, `postal-mime` on broken mail, local peak
+  memory) needs no Cloudflare: start it now.
+- Deployed part (`rawSize` vs bytes, streaming `email()` into R2, shared
+  isolates, DLQ, 4xx details, null sender) waits for a go-ahead.
 
 ## Build pipeline
 
@@ -57,7 +51,7 @@ specs build on it rather than starting over.
 | 1 | Mail domain behaviour (apex catch-all, rejects, retries, headers) | 02 | **done** 2026-12-01 | [Spike 0001](../spikes/0001-mail-domain.md); ADRs 0001, 0005 accepted |
 | 2 | Walking skeleton on the real stack | 14, 03, 04 | **done** 2026-12-02 | [Spike 0002](../spikes/0002-walking-skeleton.md); ADRs 0002, 0003 accepted, 0004 confirmed |
 | — | Runtime secrets (follow-up to step 2) | 14 | **done** 2026-12-02 | [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md), verified by probe |
-| 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **next** | — |
+| 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **in progress** | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) planned |
 | 4 | Threat model, before API design | 11 | not started | — |
 | 5 | Identity and the provisioning contract | 05, 01 | not started | — |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
@@ -105,6 +99,8 @@ specs build on it rather than starting over.
 | --- | --- | --- |
 | [Spike 0001](../spikes/0001-mail-domain.md) | Mail domain behaviour on `quickcloud.dev` | done, torn down |
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
+| [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | planned, waiting for go-ahead |
+| [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -178,3 +174,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
 | 2026-12-02 | Research index | `4abf946` |
 | 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `e9d3c52` |
+| 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | (this commit) |
