@@ -153,6 +153,20 @@ Considered: deferring all mail with a 4xx (would defer allowlisted mail too,
 since `email()` cannot tell them apart), rejecting (same problem, and
 permanent), plain drop-oldest (a spoofing flood evicts the releasable mail).
 
+(amended 2026-12-02, #12) A stub has `body_dropped` set and is ineligible for
+release, including when its reason is `not_allowlisted`. Only full quarantined
+messages count toward budget usage. `listQuarantine` reports that usage and
+cumulative counts of stubs and evictions for the inbox. Every eviction also
+counts as a stub.
+
+The inbox DO commits the stub and its R2 cleanup record together. After the
+commit, the queue consumer deletes the recorded prefixes and retries R2
+failures, even when an earlier attempt already removed the raw object. A replay
+checks for a stub before reading raw MIME or uploading attachments. A durable DO
+alarm rechecks the affected prefixes after 16 minutes, beyond the queue
+consumer's 15-minute invocation limit. This covers exhausted retries and any
+attachment write that started before the message became a stub.
+
 **Quarantine expiry:** after 30 days (config), a quarantined message becomes a
 stub and frees its budget; stubs follow the inbox's normal retention
 (feature 12). A scheduled job runs expiry through each inbox's DO.

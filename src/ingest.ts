@@ -109,6 +109,16 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     log("consume.inbox-inactive", { inboxId: body.inboxId, r2Key: body.r2Key });
     return;
   }
+  const stub = inboxStub(env, body.inboxId);
+  const result = await stub.replayQuarantineStub(id, env.INGESTION_LIMITS.storageQuota)
+    ?? await parseAndIngest(body, env, id, stub);
+  for (const prefix of result.cleanupPrefixes) await deletePrefix(env.MAIL, prefix);
+  await publishInboxQuota(env.CONTROL, body.inboxId, inbox.quota_revision, result.quota);
+  const { stored, duplicateOf, quota } = result;
+  log("consume.stored", { inboxId: body.inboxId, id, stored, duplicateOf, quota, lagMs: Date.now() - body.receivedAt });
+};
+
+const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: ReturnType<typeof inboxStub>) => {
   const object = await env.MAIL.get(body.r2Key);
   if (!object) throw new Error(`raw message missing in R2: ${body.r2Key}`);
   const started = Date.now();
@@ -141,7 +151,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     ms: Date.now() - started,
   });
   const attachments = outcome.ok ? await storeAttachments(env.MAIL, body.inboxId, id, outcome.email.attachments) : [];
-  const result = await inboxStub(env, body.inboxId).ingest({
+  return stub.ingest({
     id,
     r2Key: body.r2Key,
     envelopeFrom: body.envelopeFrom,
@@ -172,9 +182,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     textTruncated: text !== undefined && bodyText !== text,
     unparsedCode: outcome.ok ? null : outcome.unparsed,
     attachments,
-  }, env.INGESTION_LIMITS.storageQuota);
-  await publishInboxQuota(env.CONTROL, body.inboxId, inbox.quota_revision, result.quota);
-  log("consume.stored", { inboxId: body.inboxId, id, ...result, lagMs: Date.now() - body.receivedAt });
+  }, env.INGESTION_LIMITS);
 };
 
 export const handleQueue = async (batch: MessageBatch<IngestMessage>, env: Env): Promise<void> => {

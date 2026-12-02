@@ -80,6 +80,7 @@ describe("sender policy at ingestion", () => {
         quarantine_reason: "not_allowlisted", raw_size: newer.rawSize, received_at: newer.receivedAt,
       }],
       nextCursor: expect.anything(),
+      usage: { bytes: older.rawSize + newer.rawSize, messages: 2, evictions: 0, stubs: 0 },
     });
     if (!first.ok || !first.nextCursor) throw new Error("expected another page");
     expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
@@ -90,6 +91,7 @@ describe("sender policy at ingestion", () => {
         quarantine_reason: "auth_unavailable", raw_size: older.rawSize, received_at: older.receivedAt,
       }],
       nextCursor: null,
+      usage: { bytes: older.rawSize, messages: 1, evictions: 0, stubs: 0 },
     });
 
     const missing = { ok: false, error: "inbox not found" };

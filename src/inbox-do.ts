@@ -12,11 +12,18 @@ import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
+import { prefixFromRawKey } from "./mail-keys.ts";
+import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
+// Queue consumers have a 15-minute wall time limit. By this check any
+// consumer that saw a full message before it was stubbed has finished.
+const QUARANTINE_CLEANUP_GRACE_MS = 16 * 60_000;
+const QUARANTINE_CLEANUP_RETRY_MS = 60_000;
+const QUARANTINE_CLEANUP_BATCH_SIZE = 50;
 
 /**
  * No inbox Durable Object has been deployed yet, so the schema lives in one
@@ -61,6 +68,7 @@ const migrations = SqliteMigrator.fromRecord({
       authentication_verdict TEXT,
       auth_record TEXT NOT NULL,
       body_text TEXT,
+      body_dropped INTEGER NOT NULL DEFAULT 0 CHECK (body_dropped IN (0, 1) AND (body_dropped = 0 OR state = 'quarantined')),
       text_source TEXT NOT NULL CHECK (text_source IN ('text/plain', 'html_derived', 'none')),
       text_truncated INTEGER NOT NULL CHECK (text_truncated IN (0, 1)),
       unparsed_code TEXT,
@@ -73,6 +81,10 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
+    yield* sql`CREATE INDEX messages_quarantine_releasable ON messages(received_at, id)
+      WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason = 'not_allowlisted'`;
+    yield* sql`CREATE INDEX messages_quarantine_evictable ON messages(received_at, id)
+      WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted'`;
     yield* sql`CREATE TABLE attachments (
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       attachment_index INTEGER NOT NULL,
@@ -112,6 +124,37 @@ const migrations = SqliteMigrator.fromRecord({
       BEGIN
         UPDATE delivered_usage SET bytes = bytes - OLD.raw_size, messages = messages - 1 WHERE id = 1;
       END`;
+    yield* sql`CREATE TABLE quarantine_usage (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      bytes INTEGER NOT NULL,
+      messages INTEGER NOT NULL,
+      evictions INTEGER NOT NULL,
+      stubs INTEGER NOT NULL
+    )`;
+    yield* sql`INSERT INTO quarantine_usage (id, bytes, messages, evictions, stubs) VALUES (1, 0, 0, 0, 0)`;
+    yield* sql`CREATE TRIGGER count_quarantine_insert AFTER INSERT ON messages
+      WHEN NEW.state = 'quarantined' AND NEW.body_dropped = 0
+      BEGIN
+        UPDATE quarantine_usage SET bytes = bytes + NEW.raw_size, messages = messages + 1 WHERE id = 1;
+      END`;
+    yield* sql`CREATE TRIGGER count_quarantine_change AFTER UPDATE OF state, body_dropped ON messages
+      WHEN OLD.state = 'quarantined' AND OLD.body_dropped = 0 AND (NEW.state = 'delivered' OR NEW.body_dropped = 1)
+      BEGIN
+        UPDATE quarantine_usage
+        SET bytes = bytes - OLD.raw_size, messages = messages - 1, stubs = stubs + NEW.body_dropped WHERE id = 1;
+      END`;
+    yield* sql`CREATE TRIGGER count_quarantine_delete AFTER DELETE ON messages
+      WHEN OLD.state = 'quarantined' AND OLD.body_dropped = 0
+      BEGIN
+        UPDATE quarantine_usage SET bytes = bytes - OLD.raw_size, messages = messages - 1 WHERE id = 1;
+      END`;
+    yield* sql`CREATE TABLE quarantine_cleanup (
+      prefix TEXT PRIMARY KEY,
+      ingest_id TEXT NOT NULL,
+      recheck_at INTEGER NOT NULL
+    )`;
+    yield* sql`CREATE INDEX quarantine_cleanup_ingest ON quarantine_cleanup(ingest_id)`;
+    yield* sql`CREATE INDEX quarantine_cleanup_due ON quarantine_cleanup(recheck_at, prefix)`;
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(
       id UNINDEXED, subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
@@ -166,6 +209,20 @@ export interface QuotaState {
   readonly revision: number;
 }
 
+interface IngestResult {
+  readonly stored: boolean;
+  readonly duplicateOf: string | null;
+  readonly quota: QuotaState;
+  readonly cleanupPrefixes: ReadonlyArray<string>;
+}
+
+interface QuarantineUsage {
+  readonly bytes: number;
+  readonly messages: number;
+  readonly evictions: number;
+  readonly stubs: number;
+}
+
 export interface MessageSummary {
   readonly id: string;
   readonly subject: string | null;
@@ -189,6 +246,7 @@ export interface MessageRecord extends MessageSummary, MessageHeaders {
   readonly authentication_verdict: AuthenticationVerdict | null;
   readonly auth_record: AuthRecord;
   readonly body_text: string | null;
+  readonly body_dropped: boolean;
   readonly text_source: TextSource;
   readonly text_truncated: boolean;
   readonly unparsed_code: string | null;
@@ -287,6 +345,60 @@ const refreshQuotaState = Effect.fnUntraced(function* (quota: IngestionLimits["s
   return { overQuota, revision };
 });
 
+const readQuarantineUsage = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [usage] = yield* sql<QuarantineUsage>`SELECT bytes, messages, evictions, stubs FROM quarantine_usage WHERE id = 1`;
+  return usage!;
+});
+
+/** Converts a full quarantined message to a stub and records its R2 cleanup in the same transaction. */
+const stubQuarantinedMessage = Effect.fnUntraced(function* (
+  id: string, cleanup: { readonly ingestId: string; readonly recheckAt: number }, evicted: boolean,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [stub] = yield* sql<{ r2_key: string }>`UPDATE messages
+    SET body_dropped = 1, body_text = NULL, text_source = 'none', text_truncated = 0
+    WHERE id = ${id} AND state = 'quarantined' AND body_dropped = 0 RETURNING r2_key`;
+  if (!stub) return;
+  yield* sql`DELETE FROM attachments WHERE message_id = ${id}`;
+  yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
+    VALUES (${prefixFromRawKey(stub.r2_key)}, ${cleanup.ingestId}, ${cleanup.recheckAt})`;
+  if (evicted) yield* sql`UPDATE quarantine_usage SET evictions = evictions + 1 WHERE id = 1`;
+});
+
+const makeQuarantineRoom = Effect.fnUntraced(function* (
+  rawSize: number,
+  budget: IngestionLimits["quarantineBudget"],
+  cleanup: { readonly ingestId: string; readonly recheckAt: number },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const usage = yield* readQuarantineUsage;
+  let bytes = usage.bytes + rawSize;
+  let messages = usage.messages + 1;
+  if (bytes <= budget.bytes && messages <= budget.messages) return true;
+  const candidates = yield* sql<{ id: string; raw_size: number }>`SELECT id, raw_size FROM messages
+    WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted'
+    ORDER BY received_at, id`;
+  for (const candidate of candidates) {
+    yield* stubQuarantinedMessage(candidate.id, cleanup, true);
+    bytes -= candidate.raw_size;
+    messages--;
+    if (bytes <= budget.bytes && messages <= budget.messages) return true;
+  }
+  return false;
+});
+
+const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubKey?: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup WHERE ingest_id = ${ingestId}`;
+  const prefixes = rows.map(({ prefix }) => prefix);
+  if (stubKey) {
+    const prefix = prefixFromRawKey(stubKey);
+    if (!prefixes.includes(prefix)) prefixes.push(prefix);
+  }
+  return prefixes;
+});
+
 const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
 
 const indexMessage = Effect.fnUntraced(function* (id: string) {
@@ -318,7 +430,7 @@ const releaseMessages = Effect.fnUntraced(function* (
   const sql = yield* SqlClient.SqlClient;
   const candidates = yield* sql<{ id: string; author_mailbox: string; dup_key: string }>`
     SELECT id, author_mailbox, dup_key FROM messages
-    WHERE state = 'quarantined' AND quarantine_reason = 'not_allowlisted' AND author_mailbox IS NOT NULL
+    WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason = 'not_allowlisted' AND author_mailbox IS NOT NULL
     ORDER BY received_at, id`;
   for (const message of candidates) {
     if (addedEntries && !matchesAllowlist(message.author_mailbox, addedEntries)) continue;
@@ -404,22 +516,25 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  /** Stores one message, its attachments and its search row atomically. */
-  ingest(input: IngestInput, quota: IngestionLimits["storageQuota"]): Promise<{
-    readonly stored: boolean;
-    readonly duplicateOf: string | null;
-    readonly quota: QuotaState;
-  }> {
+  /** Stores one message, applies its budget and records any R2 cleanup atomically. */
+  ingest(input: IngestInput, limits: Pick<IngestionLimits, "storageQuota" | "quarantineBudget">): Promise<IngestResult> {
+    const { storageQuota, quarantineBudget } = limits;
+    const storage = this.ctx.storage;
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const existing = yield* sql<{ id: string }>`SELECT id FROM messages WHERE id = ${input.id}`;
-            if (existing.length > 0) return { stored: false, duplicateOf: null, quota: yield* refreshQuotaState(quota) };
+            const [existing] = yield* sql<{ body_dropped: 0 | 1 }>`SELECT body_dropped FROM messages WHERE id = ${input.id}`;
+            if (existing) return {
+              stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota),
+              cleanupPrefixes: yield* readCleanupPrefixes(input.id, existing.body_dropped ? input.r2Key : undefined),
+            };
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
+            const cleanup = { ingestId: input.id, recheckAt: Date.now() + QUARANTINE_CLEANUP_GRACE_MS };
+            const keepBody = delivered || (yield* makeQuarantineRoom(input.rawSize, quarantineBudget, cleanup));
             const duplicateOf = yield* findDuplicate(input.dupKey, delivered);
             const deliverySequence = delivered ? yield* nextDeliverySequence : null;
             yield* sql`INSERT INTO messages ${sql.insert({
@@ -433,9 +548,9 @@ export class InboxDO extends DurableObject<Env> {
               received_at: input.receivedAt,
               delivery_sequence: deliverySequence,
               delivered_at: delivered ? Date.now() : null,
-              body_text: input.bodyText,
-              text_source: input.textSource,
-              text_truncated: input.textTruncated ? 1 : 0,
+              body_text: keepBody ? input.bodyText : null,
+              text_source: keepBody ? input.textSource : "none",
+              text_truncated: keepBody && input.textTruncated ? 1 : 0,
               unparsed_code: input.unparsedCode,
               state: delivered ? "delivered" : "quarantined",
               quarantine_reason: decision.action === "quarantine" ? decision.reason : null,
@@ -445,7 +560,8 @@ export class InboxDO extends DurableObject<Env> {
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
-            for (const attachment of input.attachments) {
+            if (!keepBody) yield* stubQuarantinedMessage(input.id, cleanup, false);
+            for (const attachment of keepBody ? input.attachments : []) {
               yield* sql`INSERT INTO attachments ${sql.insert({
                 ...attachment,
                 message_id: input.id,
@@ -453,32 +569,96 @@ export class InboxDO extends DurableObject<Env> {
               })}`;
             }
             if (delivered) yield* indexMessage(input.id);
-            return { stored: true, duplicateOf, quota: yield* refreshQuotaState(quota) };
+            const cleanupPrefixes = delivered ? [] : yield* readCleanupPrefixes(input.id);
+            if (cleanupPrefixes.length > 0) {
+              const alarm = yield* Effect.promise(() => storage.getAlarm());
+              if (alarm === null || alarm > cleanup.recheckAt) {
+                yield* Effect.promise(() => storage.setAlarm(cleanup.recheckAt));
+              }
+            }
+            return {
+              stored: true, duplicateOf, quota: yield* refreshQuotaState(storageQuota),
+              cleanupPrefixes,
+            };
           }),
         );
       }),
     );
   }
 
+  /** A replay of a stub can finish cleanup even after its raw object is gone. */
+  replayQuarantineStub(id: string, quota: IngestionLimits["storageQuota"]): Promise<IngestResult | null> {
+    return this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [stub] = yield* sql<{ r2_key: string }>`SELECT r2_key FROM messages WHERE id = ${id} AND body_dropped = 1`;
+      if (!stub) return null;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        return {
+          stored: false, duplicateOf: null, quota: yield* refreshQuotaState(quota),
+          cleanupPrefixes: yield* readCleanupPrefixes(id, stub.r2_key),
+        };
+      }));
+    }));
+  }
+
+  /** Queue cleanup is immediate. The alarm also covers exhausted retries and late attachment writes. */
+  async alarm(): Promise<void> {
+    this.assertEu();
+    const storage = this.ctx.storage;
+    // Keep an alarm scheduled even if R2 stays unavailable beyond the platform's automatic retries.
+    await storage.setAlarm(Date.now() + QUARANTINE_CLEANUP_RETRY_MS);
+    const batch = await this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup
+        WHERE recheck_at <= ${Date.now()} ORDER BY recheck_at, prefix LIMIT ${QUARANTINE_CLEANUP_BATCH_SIZE}`;
+    }));
+    const deleted: string[] = [];
+    for (const { prefix } of batch) {
+      try {
+        await deletePrefix(this.env.MAIL, prefix);
+        deleted.push(prefix);
+      } catch (error) {
+        console.error(JSON.stringify({ event: "quarantine.cleanup-failed", prefix, error: String(error) }));
+        break;
+      }
+    }
+    await this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.withTransaction(Effect.gen(function* () {
+        if (deleted.length > 0) {
+          yield* sql`DELETE FROM quarantine_cleanup WHERE prefix IN (SELECT value FROM json_each(${JSON.stringify(deleted)}))`;
+        }
+        const [next] = yield* sql<{ recheck_at: number }>`SELECT recheck_at FROM quarantine_cleanup ORDER BY recheck_at LIMIT 1`;
+        if (!next) {
+          yield* Effect.promise(() => storage.deleteAlarm());
+          return;
+        }
+        const delay = deleted.length < batch.length ? QUARANTINE_CLEANUP_RETRY_MS : 1_000;
+        yield* Effect.promise(() => storage.setAlarm(Math.max(Date.now() + delay, next.recheck_at)));
+      }));
+    }));
+  }
+
   getMessage(id: string): Promise<MessageRecord | null> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated" | "headers_truncated" | "attachments"> & {
+        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "body_dropped" | "text_truncated" | "headers_truncated" | "attachments"> & {
           auth_record: string;
           headers_truncated: string;
           release_policy_change_id: number | null;
           text_truncated: 0 | 1;
+          body_dropped: 0 | 1;
         }>`
           SELECT id, r2_key, envelope_from, envelope_to,
                  from_header, to_header, cc_header, reply_to, subject, date_header, message_id, in_reply_to,
                  references_header, auto_submitted, list_id, content_type,
                  raw_size, received_at, delivery_sequence, delivered_at, duplicate_of, state, quarantine_reason,
                  author_mailbox, authentication_verdict, auth_record, body_text, text_source, text_truncated, unparsed_code,
-                 headers_truncated, release_policy_change_id
+                 headers_truncated, release_policy_change_id, body_dropped
           FROM messages WHERE id = ${id}`;
         if (!rows[0]) return null;
-        const { auth_record, release_policy_change_id, text_truncated, headers_truncated, ...message } = rows[0];
+        const { auth_record, release_policy_change_id, body_dropped, text_truncated, headers_truncated, ...message } = rows[0];
         const attachments = yield* sql<Omit<AttachmentRecord, "risky"> & { risky: 0 | 1 }>`
           SELECT attachment_index, r2_key, filename, declared_type, size, sha256, risky, scan_state
           FROM attachments WHERE message_id = ${id} ORDER BY attachment_index`;
@@ -495,6 +675,7 @@ export class InboxDO extends DurableObject<Env> {
         return {
           ...message,
           auth_record: JSON.parse(auth_record) as AuthRecord,
+          body_dropped: body_dropped === 1,
           text_truncated: text_truncated === 1,
           headers_truncated: JSON.parse(headers_truncated) as string[],
           attachments: attachments.map((attachment) => ({ ...attachment, risky: attachment.risky === 1 })),
@@ -507,16 +688,19 @@ export class InboxDO extends DurableObject<Env> {
   listQuarantine(limit: number, cursor?: QuarantineCursor) {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const before = cursor ? sql`AND (received_at, id) < (${cursor.receivedAt}, ${cursor.id})` : sql``;
-      const rows = yield* sql<QuarantineMetadata & { id: string }>`
-        SELECT id, author_mailbox, authentication_verdict, quarantine_reason, raw_size, received_at
-        FROM messages WHERE state = 'quarantined' ${before}
-        ORDER BY received_at DESC, id DESC LIMIT ${limit + 1}`;
-      const last = rows.length > limit ? rows[limit - 1] : undefined;
-      return {
-        messages: rows.slice(0, limit).map(({ id: _id, ...metadata }) => metadata),
-        nextCursor: last ? { receivedAt: last.received_at, id: last.id } : null,
-      };
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const before = cursor ? sql`AND (received_at, id) < (${cursor.receivedAt}, ${cursor.id})` : sql``;
+        const rows = yield* sql<QuarantineMetadata & { id: string }>`
+          SELECT id, author_mailbox, authentication_verdict, quarantine_reason, raw_size, received_at
+          FROM messages WHERE state = 'quarantined' ${before}
+          ORDER BY received_at DESC, id DESC LIMIT ${limit + 1}`;
+        const last = rows.length > limit ? rows[limit - 1] : undefined;
+        return {
+          messages: rows.slice(0, limit).map(({ id: _id, ...metadata }) => metadata),
+          nextCursor: last ? { receivedAt: last.received_at, id: last.id } : null,
+          usage: yield* readQuarantineUsage,
+        };
+      }));
     }));
   }
 
