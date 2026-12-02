@@ -4,13 +4,18 @@
  * binding configuration; every method checks the inbox belongs to that client.
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { isValidLocalPart } from "./address.ts";
 import { ControlLayer, createInbox, deadLetters, inboxOwner } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
+import { normaliseAllowlistEntry, policyModes, type PolicyMode } from "./sender-policy.ts";
 
 const NOT_FOUND = { ok: false as const, error: "inbox not found" };
+const isString = Schema.is(Schema.String);
+const isPolicyMode = Schema.is(Schema.Literals(policyModes));
+const isStringArray = Schema.is(Schema.Array(Schema.String));
+const INVALID_ENTRY = { ok: false as const, error: "invalid allowlist entry" };
 
 export interface CallerProps {
   readonly clientId: string;
@@ -31,6 +36,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
    */
   private async ownedInbox(inboxId: string) {
     const clientId = this.clientId();
+    if (!isString(inboxId)) return undefined;
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
     return owner && owner.client_id === clientId ? inboxStub(this.env, inboxId) : undefined;
   }
@@ -67,6 +73,41 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
   async searchMessages(inboxId: string, query: string) {
     const inbox = await this.ownedInbox(inboxId);
     return inbox ? { ok: true as const, hits: await inbox.search(query) } : NOT_FOUND;
+  }
+
+  async getSenderPolicy(inboxId: string) {
+    const inbox = await this.ownedInbox(inboxId);
+    return inbox ? { ok: true as const, ...await inbox.getSenderPolicy() } : NOT_FOUND;
+  }
+
+  async setPolicyMode(inboxId: string, mode: PolicyMode) {
+    const inbox = await this.ownedInbox(inboxId);
+    if (!inbox) return NOT_FOUND;
+    if (!isPolicyMode(mode)) return { ok: false as const, error: "invalid policy mode" };
+    await inbox.setPolicyMode(mode);
+    return { ok: true as const };
+  }
+
+  private async changeAllowlist(inboxId: string, change: "add" | "remove", entries: ReadonlyArray<string>) {
+    const inbox = await this.ownedInbox(inboxId);
+    if (!inbox) return NOT_FOUND;
+    if (!isStringArray(entries)) return INVALID_ENTRY;
+    const normalised: string[] = [];
+    for (const raw of entries) {
+      const entry = normaliseAllowlistEntry(raw);
+      if (entry === undefined) return INVALID_ENTRY;
+      normalised.push(entry);
+    }
+    await inbox.changeAllowlist(change, normalised);
+    return { ok: true as const };
+  }
+
+  addAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>) {
+    return this.changeAllowlist(inboxId, "add", entries);
+  }
+
+  removeAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>) {
+    return this.changeAllowlist(inboxId, "remove", entries);
   }
 
   /** Skeleton-only diagnostics. */

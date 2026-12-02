@@ -1,15 +1,9 @@
 /**
  * The sender policy rule (ADR 0007, research note §2, spike 0004 question 4).
- * Pure: no I/O. Not wired into ingestion yet.
- *
- * Deliver only if Cloudflare's result is available, `dmarc=pass`, there is
- * exactly one `From` field holding exactly one mailbox, that mailbox's domain
- * equals `header.from`, the domain is not `bnq.pt` or a subdomain of it, and
- * the mailbox matches the inbox allowlist. Anything else is quarantined, with
- * the first failing check as the reason.
+ * The rule uses only the top-level From fields and Cloudflare's results.
  */
 import { addressParser } from "postal-mime";
-import type { AuthResultsOutcome } from "./auth-results.ts";
+import type { AuthResults, AuthResultsOutcome } from "./auth-results.ts";
 
 /** Our own domain: client sites on `*.bnq.pt` could produce a relaxed-aligned pass for it (RFC 9989 §11.8). */
 const OWN_DOMAIN = "bnq.pt";
@@ -24,14 +18,19 @@ export type QuarantineReason =
   | "not_allowlisted";
 
 export type PolicyDecision =
-  | { readonly action: "deliver"; readonly mailbox: string; readonly authorDomain: string }
-  | { readonly action: "quarantine"; readonly reason: QuarantineReason };
+  | { readonly action: "deliver"; readonly mailbox: string; readonly authorDomain: string; readonly verdict: AuthenticationVerdict }
+  | { readonly action: "quarantine"; readonly reason: QuarantineReason; readonly mailbox: string | null; readonly verdict: AuthenticationVerdict | null };
+
+export type AuthenticationVerdict = "dmarc_pass" | "aligned_no_dmarc";
+export const policyModes = ["allowlist", "any_authenticated"] as const;
+export type PolicyMode = typeof policyModes[number];
 
 export interface PolicyInput {
   /** From `readCloudflareAuthResults` on the top-level header block. */
   readonly auth: AuthResultsOutcome;
   /** Every raw `From` field of the top-level header block (`headerFields(block, "from")`). */
   readonly fromFields: ReadonlyArray<string>;
+  readonly mode: PolicyMode;
   /**
    * Full addresses (`alice@corp.example`) or domains (`corp.example`,
    * `@corp.example`). A domain entry matches that exact domain, not its
@@ -45,7 +44,9 @@ const normaliseDomain = (domain: string): string | undefined => {
   const d = domain.trim().replace(/\.$/, "");
   if (d === "" || /[\s/?#@:\\[\]%]/.test(d)) return undefined;
   try {
-    return new URL(`http://${d}/`).hostname;
+    const hostname = new URL(`http://${d}/`).hostname;
+    if (hostname.length > 253 || /^(?:\d+\.){3}\d+$/.test(hostname)) return undefined;
+    return hostname.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? hostname : undefined;
   } catch {
     return undefined;
   }
@@ -72,26 +73,47 @@ const singleMailbox = (field: string): Mailbox | undefined => {
   return "address" in entry && entry.address ? splitAddress(entry.address) : undefined;
 };
 
-const allowlisted = (mailbox: Mailbox, allowlist: ReadonlyArray<string>): boolean =>
+export const normaliseAllowlistEntry = (raw: string): string | undefined => {
+  const entry = raw.trim();
+  if (/[\s\u0000-\u001f\u007f-\u009f]/.test(entry)) return undefined;
+  if (entry.startsWith("@") || !entry.includes("@")) return normaliseDomain(entry.replace(/^@/, ""));
+  const mailbox = splitAddress(entry);
+  if (!mailbox || !mailbox.local.split(".").every((atom) => /^[a-z0-9!#$%&'*+/=?^_`{|}~\u00a0-\u{10ffff}-]+$/u.test(atom))) {
+    return undefined;
+  }
+  return `${mailbox.local}@${mailbox.domain}`;
+};
+
+const allowlisted = (mailbox: string, domain: string, allowlist: ReadonlyArray<string>): boolean =>
   allowlist.some((raw) => {
-    const entry = raw.trim();
-    if (entry.startsWith("@") || !entry.includes("@")) return normaliseDomain(entry.replace(/^@/, "")) === mailbox.domain;
-    const allowed = splitAddress(entry);
-    return allowed !== undefined && allowed.domain === mailbox.domain && allowed.local === mailbox.local;
+    const entry = normaliseAllowlistEntry(raw);
+    return entry === mailbox || entry === domain;
   });
 
-const quarantine = (reason: QuarantineReason): PolicyDecision => ({ action: "quarantine", reason });
+const spfDomain = (mailfrom: string): string | undefined =>
+  normaliseDomain(mailfrom.slice(mailfrom.lastIndexOf("@") + 1));
 
-export const decideSenderPolicy = ({ auth, fromFields, allowlist }: PolicyInput): PolicyDecision => {
+const hasExactAlignment = (auth: AuthResults, domain: string): boolean =>
+  auth.dkim.some((result) => result.result === "pass" && result.domain !== undefined && normaliseDomain(result.domain) === domain) ||
+  auth.spf.some((result) => result.result === "pass" && result.mailfrom !== undefined && spfDomain(result.mailfrom) === domain);
+
+export const decideSenderPolicy = ({ auth, fromFields, mode, allowlist }: PolicyInput): PolicyDecision => {
+  const author = fromFields.length === 1 ? singleMailbox(fromFields[0]!) : undefined;
+  const mailbox = author ? `${author.local}@${author.domain}` : null;
+  const quarantine = (reason: QuarantineReason, verdict: AuthenticationVerdict | null = null): PolicyDecision =>
+    ({ action: "quarantine", reason, mailbox, verdict });
+
   if (!auth.ok) return quarantine("auth_unavailable");
   const dmarc = auth.results.dmarc;
   const headerFrom = dmarc?.headerFrom === undefined ? undefined : normaliseDomain(dmarc.headerFrom);
-  if (dmarc?.result !== "pass" || headerFrom === undefined) return quarantine("dmarc_not_pass");
-  if (fromFields.length !== 1) return quarantine("from_field_count");
-  const mailbox = singleMailbox(fromFields[0]!);
-  if (!mailbox) return quarantine("from_mailbox_count");
-  if (mailbox.domain !== headerFrom) return quarantine("from_domain_mismatch");
-  if (mailbox.domain === OWN_DOMAIN || mailbox.domain.endsWith(`.${OWN_DOMAIN}`)) return quarantine("own_domain");
-  if (!allowlisted(mailbox, allowlist)) return quarantine("not_allowlisted");
-  return { action: "deliver", mailbox: `${mailbox.local}@${mailbox.domain}`, authorDomain: mailbox.domain };
+  const aligned = dmarc?.result === "none" && headerFrom !== undefined && author !== undefined &&
+    hasExactAlignment(auth.results, author.domain);
+  const verdict = dmarc?.result === "pass" ? "dmarc_pass" : aligned ? "aligned_no_dmarc" : null;
+  if (headerFrom === undefined || verdict === null) return quarantine("dmarc_not_pass", verdict);
+  if (fromFields.length !== 1) return quarantine("from_field_count", verdict);
+  if (!author || mailbox === null) return quarantine("from_mailbox_count", verdict);
+  if (author.domain !== headerFrom) return quarantine("from_domain_mismatch", verdict);
+  if (author.domain === OWN_DOMAIN || author.domain.endsWith(`.${OWN_DOMAIN}`)) return quarantine("own_domain", verdict);
+  if (mode !== "any_authenticated" && !allowlisted(mailbox, author.domain, allowlist)) return quarantine("not_allowlisted", verdict);
+  return { action: "deliver", mailbox, authorDomain: author.domain, verdict };
 };

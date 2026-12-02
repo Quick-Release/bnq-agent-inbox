@@ -4,6 +4,7 @@
  */
 
 export interface SplitMessage {
+  readonly headerText: string;
   /** Top-level header fields in message order, unfolded (continuation lines joined with a space). */
   readonly headers: ReadonlyArray<readonly [name: string, value: string]>;
   /** A view into the raw bytes, never a copy. */
@@ -40,7 +41,7 @@ export const splitMessage = (raw: Uint8Array): SplitMessage => {
     const colon = line.indexOf(":");
     if (colon > 0) headers.push([line.slice(0, colon).trim(), line.slice(colon + 1).trim()]);
   }
-  return { headers, body };
+  return { headerText, headers, body };
 };
 
 export const header = (m: SplitMessage, name: string): string | undefined =>

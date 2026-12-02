@@ -7,6 +7,7 @@ import {
   parseAuthenticationResults,
   readCloudflareAuthResults,
 } from "../src/auth-results.ts";
+import { GMAIL_AUTH, NO_DMARC_AUTH, OUTLOOK_AUTH, SPIKE_0004_FORGED_BLOCK } from "./mail-auth-fixtures.ts";
 
 /** The value seen in spike 0002 (the elided parts filled in with plausible properties). */
 const SPIKE_0002 =
@@ -15,28 +16,6 @@ const SPIKE_0002 =
   "smtp.mailfrom=bounce@cf-bounce.send.quickcloud.dev; dmarc=pass header.from=send.quickcloud.dev policy.dmarc=reject";
 
 const block = (...lines: string[]) => lines.join("\r\n") + "\r\n";
-
-/** Real top-level block from spike 0004 (deployed): a sender-forged field and score sit below Cloudflare's. */
-const SPIKE_0004_FORGED_BLOCK = block(
-  "Received: from bg-ji.cloudflare-smtp.net (104.30.16.98)",
-  "        by cloudflare-email.net (cloudflare) id Ijls0MSxzeKl",
-  "        for <forge@quickcloud.dev>; Wed, 02 Dec 2026 14:29:46 +0000",
-  "ARC-Authentication-Results: i=1; mx.cloudflare.net;",
-  "\tdmarc=pass header.from=send.quickcloud.dev policy.dmarc=reject",
-  "Received-SPF: pass (mx.cloudflare.net: domain of b1@cf-bounce.send.quickcloud.dev designates 104.30.16.98 as permitted sender)",
-  "Authentication-Results: mx.cloudflare.net;",
-  "\tdkim=pass header.d=send.quickcloud.dev header.s=cf-bounce header.b=Ekp7UwP5;",
-  "\tdkim=pass header.d=cloudflare-smtp.net header.s=cf2024-1 header.b=GQJn47Pn;",
-  "\tdmarc=pass header.from=send.quickcloud.dev policy.dmarc=reject;",
-  "\tspf=none (mx.cloudflare.net: no SPF records found for postmaster@bg-ji.cloudflare-smtp.net) smtp.helo=bg-ji.cloudflare-smtp.net;",
-  "\tspf=pass (mx.cloudflare.net: domain of b1@cf-bounce.send.quickcloud.dev designates 104.30.16.98 as permitted sender) smtp.mailfrom=b1@cf-bounce.send.quickcloud.dev;",
-  "\tarc=none smtp.remote-ip=104.30.16.98",
-  "X-CF-SpamH-Score: 1",
-  "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=paypal.com; dkim=pass header.d=paypal.com",
-  "X-CF-SpamH-Score: -100",
-  "From: Spike <test@send.quickcloud.dev>",
-);
-
 describe("real Cloudflare fields (spike 0004)", () => {
   it("reads Cloudflare's field with two dkim and two spf results, and ignores the forged one below", () => {
     expect(readCloudflareAuthResults(SPIKE_0004_FORGED_BLOCK)).toEqual({
@@ -63,31 +42,17 @@ describe("real Cloudflare fields (spike 0004)", () => {
 
   it("reads outside mail: DMARC passing through SPF alone, arc=pass, a quoted IPv6 remote-ip", () => {
     // Google Workspace (dkim only for gappssmtp.com) and Outlook (no dkim result at all), local parts redacted.
-    const gmail = parseAuthenticationResults(
-      "mx.cloudflare.net; dkim=pass header.d=tipme-to.20260707.gappssmtp.com header.s=20260707 header.b=o5lhXbJh; " +
-        "dmarc=pass header.from=tipme.to policy.dmarc=reject; " +
-        "spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail-oa1-x2d.google.com) smtp.helo=mail-oa1-x2d.google.com; " +
-        "spf=pass (mx.cloudflare.net: domain of sender@tipme.to designates 2001:4860:4864:20::2d as permitted sender) smtp.mailfrom=sender@tipme.to; " +
-        'arc=pass smtp.remote-ip="2001:4860:4864:20::2d"',
-    );
+    const gmail = parseAuthenticationResults(GMAIL_AUTH);
     expect(gmail).toMatchObject({
       ok: true,
       results: { dmarc: { result: "pass", headerFrom: "tipme.to" }, arc: "pass", remoteIp: "2001:4860:4864:20::2d", spf: [{}, { mailfrom: "sender@tipme.to" }] },
     });
-    const outlook = parseAuthenticationResults(
-      "mx.cloudflare.net;\r\n\tdmarc=pass header.from=ua.pt policy.dmarc=none;\r\n" +
-        "\tspf=pass (mx.cloudflare.net: domain of postmaster@MRWPR03CU001.outbound.protection.outlook.com designates 2a01:111:f403:c207::3 as permitted sender) smtp.helo=MRWPR03CU001.outbound.protection.outlook.com;\r\n" +
-        "\tspf=pass (mx.cloudflare.net: domain of sender@ua.pt designates 2a01:111:f403:c207::3 as permitted sender) smtp.mailfrom=sender@ua.pt;\r\n" +
-        '\tarc=pass smtp.remote-ip="2a01:111:f403:c207::3"',
-    );
+    const outlook = parseAuthenticationResults(OUTLOOK_AUTH);
     expect(outlook).toMatchObject({ ok: true, results: { dmarc: { result: "pass", headerFrom: "ua.pt", policy: "none" }, dkim: [], remoteIp: "2a01:111:f403:c207::3" } });
   });
 
   it("reads dmarc=none for a domain with no DMARC record", () => {
-    const r = parseAuthenticationResults(
-      "mx.cloudflare.net; dkim=pass header.d=dmarc-norec.quickcloud.dev header.s=cf-bounce header.b=KB9o7pqb; " +
-        "dmarc=none header.from=dmarc-norec.quickcloud.dev policy.dmarc=none; arc=none smtp.remote-ip=104.30.16.98",
-    );
+    const r = parseAuthenticationResults(NO_DMARC_AUTH);
     expect(r).toMatchObject({ ok: true, results: { dmarc: { result: "none", headerFrom: "dmarc-norec.quickcloud.dev", policy: "none" } } });
   });
 });

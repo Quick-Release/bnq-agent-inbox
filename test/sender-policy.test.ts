@@ -2,7 +2,10 @@
 // as a pure function.
 import { describe, expect, it } from "vitest";
 import { headerFields, readCloudflareAuthResults, type AuthResultsOutcome } from "../src/auth-results.ts";
-import { decideSenderPolicy } from "../src/sender-policy.ts";
+import { decideSenderPolicy as decide, type PolicyInput } from "../src/sender-policy.ts";
+
+const decideSenderPolicy = (input: Omit<PolicyInput, "mode"> & Partial<Pick<PolicyInput, "mode">>) =>
+  decide({ mode: "allowlist", ...input });
 
 const auth = (dmarc: string, headerFrom?: string): AuthResultsOutcome =>
   readCloudflareAuthResults(
@@ -18,6 +21,32 @@ describe("decideSenderPolicy: deliver", () => {
       action: "deliver",
       mailbox: "alice@corp.example",
       authorDomain: "corp.example",
+      verdict: "dmarc_pass",
+    });
+  });
+
+  it("delivers an allowlisted author without DMARC when a passing DKIM domain matches exactly", () => {
+    expect(decideSenderPolicy({ auth: auth("none", "corp.example"), fromFields: [ALICE], allowlist: ["corp.example"] })).toEqual({
+      action: "deliver",
+      mailbox: "alice@corp.example",
+      authorDomain: "corp.example",
+      verdict: "aligned_no_dmarc",
+    });
+  });
+
+  it("delivers an allowlisted author without DMARC when a passing SPF mail-from domain matches in A-label form", () => {
+    const spf = readCloudflareAuthResults(
+      "Authentication-Results: mx.cloudflare.net; dmarc=none header.from=xn--mnchen-3ya.de; " +
+        "spf=pass smtp.helo=other.example; spf=pass smtp.mailfrom=mailer@XN--MNCHEN-3YA.DE\r\n",
+    );
+    expect(decideSenderPolicy({ auth: spf, fromFields: ["author@münchen.de"], allowlist: ["münchen.de"] })).toMatchObject({
+      action: "deliver", mailbox: "author@xn--mnchen-3ya.de", verdict: "aligned_no_dmarc",
+    });
+  });
+
+  it("delivers an unlisted but authenticated author in any_authenticated mode", () => {
+    expect(decideSenderPolicy({ auth: PASS, fromFields: [ALICE], mode: "any_authenticated", allowlist: [] })).toMatchObject({
+      action: "deliver", mailbox: "alice@corp.example", verdict: "dmarc_pass",
     });
   });
 
@@ -52,25 +81,40 @@ describe("decideSenderPolicy: quarantine", () => {
 
   it("auth_unavailable: no Cloudflare result, malformed, too long or a foreign authserv-id", () => {
     for (const reason of ["missing", "malformed", "too_long", "wrong_authserv_id", "unsupported_version"] as const) {
-      expect(q({ auth: { ok: false, reason } })).toEqual({ action: "quarantine", reason: "auth_unavailable" });
+      expect(q({ auth: { ok: false, reason }, mode: "any_authenticated" })).toEqual({
+        action: "quarantine", reason: "auth_unavailable", mailbox: "alice@corp.example", verdict: null,
+      });
     }
   });
 
-  it("dmarc_not_pass: fail, none, temperror, permerror, or no dmarc result at all", () => {
-    for (const r of ["fail", "none", "temperror", "permerror"]) {
-      expect(q({ auth: auth(r, "corp.example") })).toEqual({ action: "quarantine", reason: "dmarc_not_pass" });
+  it("does not use SPF HELO as an aligned mail-from identity", () => {
+    const spf = readCloudflareAuthResults(
+      "Authentication-Results: mx.cloudflare.net; dmarc=none header.from=corp.example; spf=pass smtp.helo=corp.example\r\n",
+    );
+    expect(q({ auth: spf, mode: "any_authenticated" })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass", verdict: null });
+  });
+
+  it("does not treat header.from as an author when no unique mailbox can be parsed", () => {
+    expect(q({ auth: auth("none", "corp.example"), fromFields: [ALICE, "other@corp.example"] })).toEqual({
+      action: "quarantine", reason: "dmarc_not_pass", mailbox: null, verdict: null,
+    });
+  });
+
+  it("dmarc_not_pass: fail, temperror, permerror, or no dmarc result at all", () => {
+    for (const r of ["fail", "temperror", "permerror"]) {
+      expect(q({ auth: auth(r, "corp.example") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
     }
     const noDmarc = readCloudflareAuthResults("Authentication-Results: mx.cloudflare.net; dkim=pass header.d=corp.example\r\n");
-    expect(q({ auth: noDmarc })).toEqual({ action: "quarantine", reason: "dmarc_not_pass" });
+    expect(q({ auth: noDmarc })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
   });
 
   it("dmarc_not_pass: a pass without header.from", () => {
-    expect(q({ auth: auth("pass") })).toEqual({ action: "quarantine", reason: "dmarc_not_pass" });
+    expect(q({ auth: auth("pass") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
   });
 
   it("from_field_count: no From field, or two", () => {
-    expect(q({ fromFields: [] })).toEqual({ action: "quarantine", reason: "from_field_count" });
-    expect(q({ fromFields: [ALICE, "x@evil.example"] })).toEqual({ action: "quarantine", reason: "from_field_count" });
+    expect(q({ fromFields: [] })).toMatchObject({ action: "quarantine", reason: "from_field_count" });
+    expect(q({ fromFields: [ALICE, "x@evil.example"] })).toMatchObject({ action: "quarantine", reason: "from_field_count" });
   });
 
   it("from_mailbox_count: two mailboxes, a group, a name with no address, or an empty field", () => {
@@ -82,24 +126,24 @@ describe("decideSenderPolicy: quarantine", () => {
       "alice",
       "",
     ]) {
-      expect(q({ fromFields: [f] }), f).toEqual({ action: "quarantine", reason: "from_mailbox_count" });
+      expect(q({ fromFields: [f] }), f).toMatchObject({ action: "quarantine", reason: "from_mailbox_count" });
     }
   });
 
   it("from_domain_mismatch: the mailbox's domain is not the domain Cloudflare evaluated", () => {
-    expect(q({ fromFields: ["x@evil.example"], allowlist: ["evil.example"] })).toEqual({
+    expect(q({ fromFields: ["x@evil.example"], allowlist: ["evil.example"] })).toMatchObject({
       action: "quarantine",
       reason: "from_domain_mismatch",
     });
     // A subdomain passes relaxed DMARC but is not header.from.
-    expect(q({ fromFields: ["x@sub.corp.example"], allowlist: ["sub.corp.example"] })).toEqual({
+    expect(q({ fromFields: ["x@sub.corp.example"], allowlist: ["sub.corp.example"] })).toMatchObject({
       action: "quarantine",
       reason: "from_domain_mismatch",
     });
   });
 
   it("from_domain_mismatch: a display name that looks like the allowlisted address does not count", () => {
-    expect(q({ fromFields: ['"alice@corp.example" <x@evil.example>'], allowlist: ["alice@corp.example"] })).toEqual({
+    expect(q({ fromFields: ['"alice@corp.example" <x@evil.example>'], allowlist: ["alice@corp.example"] })).toMatchObject({
       action: "quarantine",
       reason: "from_domain_mismatch",
     });
@@ -110,7 +154,7 @@ describe("decideSenderPolicy: quarantine", () => {
       const lower = domain.toLowerCase();
       expect(
         decideSenderPolicy({ auth: auth("pass", lower), fromFields: [`a@${domain}`], allowlist: [lower, `a@${lower}`] }),
-      ).toEqual({ action: "quarantine", reason: "own_domain" });
+      ).toMatchObject({ action: "quarantine", reason: "own_domain" });
     }
   });
 
@@ -121,11 +165,13 @@ describe("decideSenderPolicy: quarantine", () => {
   });
 
   it("not_allowlisted: another address in the domain, a parent-domain entry, or an empty list", () => {
-    expect(q({ allowlist: ["bob@corp.example"] })).toEqual({ action: "quarantine", reason: "not_allowlisted" });
+    expect(q({ allowlist: ["bob@corp.example"] })).toMatchObject({ action: "quarantine", reason: "not_allowlisted" });
     expect(
       decideSenderPolicy({ auth: auth("pass", "sub.corp.example"), fromFields: ["a@sub.corp.example"], allowlist: ["corp.example"] }),
-    ).toEqual({ action: "quarantine", reason: "not_allowlisted" });
-    expect(q({ allowlist: [] })).toEqual({ action: "quarantine", reason: "not_allowlisted" });
+    ).toMatchObject({ action: "quarantine", reason: "not_allowlisted" });
+    expect(q({ auth: auth("none", "corp.example"), allowlist: [] })).toEqual({
+      action: "quarantine", reason: "not_allowlisted", mailbox: "alice@corp.example", verdict: "aligned_no_dmarc",
+    });
   });
 
   it("checks in a fixed order: auth before From, From before allowlist", () => {

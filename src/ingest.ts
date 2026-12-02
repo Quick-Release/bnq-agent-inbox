@@ -5,6 +5,7 @@
 import { Effect } from "effect";
 import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
+import { headerFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
@@ -111,6 +112,9 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     envelopeFrom: body.envelopeFrom,
     envelopeTo: body.envelopeTo,
     fromHeader: header(parsed, "From"),
+    fromFields: headerFields(parsed.headerText, "From"),
+    auth: readCloudflareAuthResults(parsed.headerText),
+    spamScore: header(parsed, "X-CF-SpamH-Score"),
     subject: header(parsed, "Subject"),
     messageId: header(parsed, "Message-ID"),
     rawSize: body.rawSize,

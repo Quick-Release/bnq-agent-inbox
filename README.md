@@ -32,12 +32,18 @@ confirms the platform behaviour they rely on.
 - **Agents** ([ADR 0006](docs/adr/0006-agent-identity-and-credentials.md),
   [ADR 0007](docs/adr/0007-sender-policy-and-untrusted-content.md)): agent
   principals with (inbox, scope) grants and expiring opaque tokens. Sender
-  allowlist on by default with DMARC alignment; everything else is
-  quarantined. Attacker-controlled fields are marked untrusted. Access through
-  an Effect `HttpApi` (with OpenAPI) and an MCP server (`createMcpHandler`).
+  allowlist starts empty. Delivery requires a DMARC pass or exact DKIM/SPF
+  alignment when the author domain has no DMARC record; `bnq.pt` and its
+  subdomains are always quarantined. In `any_authenticated` mode the
+  allowlist check is skipped. Attacker-controlled fields are marked untrusted.
+  Access through an Effect `HttpApi` (with OpenAPI) and an MCP server
+  (`createMcpHandler`).
 - **Provisioning** ([ADR 0004](docs/adr/0004-banquinha-service-binding.md)):
   an RPC entrypoint reached only through Banquinha's service binding, with
   caller identity from `ctx.props` and ownership checks on every call.
+  `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`, and
+  `removeAllowlistEntries` manage the inbox's sender policy. Policy changes
+  currently affect only newly ingested mail; they do not release quarantine.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

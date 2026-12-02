@@ -1,0 +1,94 @@
+import { createExecutionContext, createMessageBatch, env, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
+import { expect } from "vitest";
+import type { IngestMessage } from "../src/env.ts";
+import worker from "../src/index.ts";
+
+const OUTSIDE_FROM = "From: Sender <sender@outside.test>";
+export const cloudflareAuth = (results: string): string => `Authentication-Results: ${results}`;
+const OUTSIDE_AUTH = cloudflareAuth("mx.cloudflare.net; dmarc=pass header.from=outside.test");
+
+export const mime = (to: string, subject: string, body: string, headers: ReadonlyArray<string> = [OUTSIDE_FROM]) =>
+  [
+    ...headers,
+    `To: ${to}`,
+    `Subject: ${subject}`,
+    "Date: Wed, 02 Dec 2026 01:00:00 +0000",
+    `Message-ID: <${crypto.randomUUID()}@outside.test>`,
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    body,
+    "",
+  ].join("\r\n");
+
+export const authenticatedMime = (to: string, subject: string, body: string) =>
+  mime(to, subject, body, [OUTSIDE_AUTH, OUTSIDE_FROM]);
+
+export const createAllowlistedInbox = async (client: typeof env.CLIENT_A, localPart: string) => {
+  const inboxId = inboxIdOf(await client.createInbox({ localPart }));
+  expect(await client.addAllowlistEntries(inboxId, ["sender@outside.test"])).toEqual({ ok: true });
+  return inboxId;
+};
+
+export const fakeEmail = (to: string, raw: string) => {
+  const bytes = new TextEncoder().encode(raw);
+  const rejected: string[] = [];
+  const message = {
+    from: "bounce@outside.test",
+    to,
+    raw: new Response(bytes).body!,
+    rawSize: bytes.length,
+    headers: new Headers(),
+    setReject: (reason: string) => void rejected.push(reason),
+    forward: async () => ({ messageId: "" }),
+    reply: async () => ({ messageId: "" }),
+  } as unknown as ForwardableEmailMessage;
+  return { message, rejected };
+};
+
+/** RPC return types lose union narrowing through the stub, so read the id explicitly. */
+export const inboxIdOf = (created: unknown): string => {
+  const r = created as { ok: boolean; inboxId?: string };
+  if (!r.ok || !r.inboxId) throw new Error("create failed");
+  return r.inboxId;
+};
+
+export const captureEnqueuedMail = () => {
+  const sent: IngestMessage[] = [];
+  const testEnv = { ...env, INGEST: { send: async (m: IngestMessage) => void sent.push(m) } as unknown as Queue<IngestMessage> };
+  return { sent, testEnv };
+};
+
+export const accept = async (to: string, raw: string) => {
+  const { sent, testEnv } = captureEnqueuedMail();
+  const { message, rejected } = fakeEmail(to, raw);
+  await worker.email(message, testEnv);
+  return { sent, rejected };
+};
+
+export const consume = async (body: IngestMessage) => {
+  const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
+  const ctx = createExecutionContext();
+  await worker.queue(batch, env);
+  await waitOnExecutionContext(ctx);
+  return getQueueResult(batch, ctx);
+};
+
+export const acceptAndConsume = async (to: string, raw: string) => {
+  const { sent, rejected } = await accept(to, raw);
+  expect(rejected).toEqual([]);
+  expect(sent).toHaveLength(1);
+  const pointer = sent[0]!;
+  expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+  return pointer;
+};
+
+/** Runs email(), then feeds what it enqueued to queue(), as Email Routing and Queues would. */
+export const deliver = async (to: string, raw: string) => {
+  const { sent, rejected } = await accept(to, raw);
+  for (const body of sent) {
+    const result = await consume(body);
+    expect(result.explicitAcks.length + result.retryMessages.length).toBe(1);
+    if (result.retryMessages.length > 0) return { rejected, retried: true };
+  }
+  return { rejected, retried: false };
+};
