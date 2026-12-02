@@ -40,8 +40,11 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   `To:` header, in the inbox registry, after lower-casing the local part and
   stripping any `+tag`. The spike showed `message.to` keeps both the `+tag` and
   the local part's case (the domain arrives lower-cased). Unknown, paused and deleted
-  addresses all get the **same generic** `setReject()` reason, so senders
-  cannot probe which addresses exist (ADR 0005). Senders see a permanent
+  addresses all get the **same generic** `setReject()` reason, which hides
+  *which* of those states applies. It does not hide that an address exists:
+  a known address is accepted, an unknown one rejected, and hiding that would
+  mean silently dropping mail (amended 2026-12-02, spike 0004). Address names
+  are therefore not secrets. Senders see a permanent
   `555 5.7.1 <reason>. <id>`, where `<id>` is Cloudflare's delivery id.
 - **Reserved addresses** can never be provisioned as inboxes:
   - `postmaster@` and `abuse@`, which mail standards expect to reach a human,
@@ -56,8 +59,12 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   (WordPress defaults to `wordpress@<site-domain>`) may send mail today:
   1. publish `p=none` with aggregate reports (`rua`) and watch who sends as
      `bnq.pt` and `*.bnq.pt` for a few weeks;
-  2. then set the apex to `p=reject` with an explicit subdomain policy (`sp=`)
-     that does not break legitimate subdomain senders.
+  2. then `p=quarantine` for a similar period, as RFC 9989 §7.4 recommends
+     (RFC 9989 replaced RFC 7489 in May 2026);
+  3. then set the apex to `p=reject` with an explicit subdomain policy (`sp=`)
+     that does not break legitimate subdomain senders. Consider strict
+     alignment (`adkim=s; aspf=s`) so client subdomains cannot pass for
+     `@bnq.pt` (research note, threat model §2).
 - **Least-privilege deploy token.** The zone also holds client-site DNS, so the
   token Alchemy deploys with gets only Email Routing and Workers permissions,
   never zone-wide DNS edit, and the `Email.Routing` resource is protected

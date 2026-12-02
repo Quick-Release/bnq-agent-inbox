@@ -1,0 +1,9 @@
+// Spike 0004 question 9: does the Rate Limiting binding work inside email()?
+{
+  "name": "bnq-agent-inbox-spike-ratelimit",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "ratelimits": [{ "name": "RL", "namespace_id": "4004", "simple": { "limit": 5, "period": 10 } }]
+}

@@ -1,7 +1,6 @@
 # Spike 0004 — Mail authentication and abuse
 
-**Status:** planned (2026-12-02); waiting for the go-ahead for the deployed
-part. Research order step 4 (feature 11). Settles the open details of
+**Status:** done (2026-12-02); changes undone (see Teardown). Research order step 4 (feature 11). Settles the open details of
 [ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md) and the
 threat-model proposals for ADRs 0001, 0005 and 0006.
 
@@ -163,3 +162,71 @@ grilling.
   (questions 1–5) needs no Cloudflare and can start right away.
 - Optional: one or two sends from an outside mailbox (question 10), and a
   Google Group or similar for ARC (question 12).
+
+## Findings (2026-12-02, deployed 14:26–15:10 UTC)
+
+Code kept on `main` (branch `feat/mail-auth-sanitization`, fast-forwarded):
+`src/auth-results.ts` (RFC 8601 parser, Cloudflare's first field only),
+`src/sender-policy.ts` (the ADR 0007 rule, pure, not wired in yet),
+`src/display.ts` (clean-up of display text, names and filenames), the
+`textSource` flag in `src/parse.ts`, HTML-only mail now gets text, and the
+`fail-consumer` hook removed. 166 tests pass. Tools kept in `spikes/auth/`
+(corpus generators, R2 reader, logs reader, the rate-limit probe Worker).
+
+What the Worker saw comes from the raw messages in R2 and Workers Logs; what
+the sender saw comes from the `send_raw` API.
+
+| # | Question | Answer | Evidence |
+| --- | --- | --- | --- |
+| 1 | Control characters from encoded words | postal-mime turns an encoded CR, LF or CRLF into one space (`=?utf-8?q?a=0D=0Ab?=` → `"a b"`) in Subject, display names, `Content-Description` and filenames. Everything else passes unchanged: NUL, ESC (ANSI sequences), DEL, C1 controls, bidi controls, tag characters, and filenames such as `../../etc/passwd`. A `From` made only of encoded words spelling `CEO <ceo@victim.example>` becomes a display name with no address. `cleanDisplayText`, `cleanDisplayName` and `cleanFilename` return `{ raw, value, flags }`: they strip C0/C1 controls except tab, bidi controls and invisible characters, then NFC-normalise. They flag `@` (also fullwidth) in names. Filenames keep the last path segment, lose leading dots, and are capped at 255 characters | `test/hostile-headers.test.ts` |
+| 2 | Hidden HTML | **Reaches `text`:** `display:none`, `font-size:0`, `hidden`, white-on-white, off-screen, `aria-hidden`, `<template>`, `<noscript>`, `<textarea>`, SVG `<text>`, link hrefs, `<title>` when there is no `<body>`. An **unclosed comment comes through raw**. Entities decode into tag-like text (`&lt;system&gt;` → `<system>`). **Dropped:** `alt`, `<script>`, `<style>`, `<title>`/`<meta>` with a `<body>`, text outside `<body>` | `test/hidden-html.test.ts` |
+| 3 | `text_source` | `parseMessage` returns `textSource`: `text/plain`, `html_derived` or `none`. It reads postal-mime's own per-part record, which is not in its typings; a test fails if that changes. **Found on the way:** postal-mime leaves `text` undefined when no `text/plain` part exists, so every HTML-only message was stored with an empty body. Fixed: we derive the text with postal-mime's converter | `test/text-source.test.ts`, `test/skeleton.test.ts` |
+| 4 | Parser and policy | The parser reads only the first `Authentication-Results` of the top-level block, caps it at 16 KiB, requires `mx.cloudflare.net`, and otherwise returns `missing`, `too_long`, `malformed`, `unsupported_version` or `wrong_authserv_id`. **Bug found with real mail:** it rejected a second `spf=` result, but every real Cloudflare field has two (HELO and MAIL FROM), so all mail would have been quarantined. Fixed; `spf` is a list, and `remoteIp` is read from `smtp.remote-ip`. `decideSenderPolicy` quarantines with `auth_unavailable`, `dmarc_not_pass`, `from_field_count`, `from_mailbox_count`, `from_domain_mismatch`, `own_domain` or `not_allowlisted` | `test/auth-results.test.ts` (real fields from this spike), `test/sender-policy.test.ts` |
+| 5 | `fail-consumer` hook | Removed. The retry test now uses a real failure (raw message missing from R2) | `test/skeleton.test.ts` |
+| 6 | Forged headers | **Cloudflare keeps them.** A sender's `Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=paypal.com`, `X-CF-SpamH-Score: -100`, `Received-SPF` and `ARC-Authentication-Results` all arrived unchanged, **below** Cloudflare's own block (`Received`, `ARC-*`, `Received-SPF`, `Authentication-Results`, `X-CF-SpamH-Score`). Cloudflare's fields stayed first. So reading by position is required: the first `Authentication-Results` and the first `X-CF-SpamH-Score` are Cloudflare's | raw message in R2 |
+| 7 | DMARC outcomes | **Partly.** A domain with no DMARC record anywhere in its tree gives `dmarc=none header.from=<domain> policy.dmarc=none`. Aligned mail from a `p=quarantine` domain gives `dmarc=pass ... policy.dmarc=quarantine`. Cloudflare's field always carried `header.d`/`header.s` per DKIM signature, `smtp.helo` and `smtp.mailfrom` SPF results, `arc=` and `smtp.remote-ip`. **Failing mail was not tested:** Email Sending requires the API sender, the MIME `From` and the signing domain to match (`email.sending.error.email.invalid` otherwise), the DKIM records of a sending domain cannot be deleted while it exists (`1046`, managed by Email Routing), and you chose not to use an outside raw sender. What reaches the Worker under `p=quarantine` failures and DNS errors stays open | raw messages, API errors |
+| 8 | Several authors | **Not tested**, for the same reason: Email Sending refuses two `From` fields and two `From` mailboxes. The policy quarantines both regardless (`from_field_count`, `from_mailbox_count`) | API errors |
+| 9 | Rate Limiting binding in `email()` | **Works**, under 1 ms per call, and is **approximate**: limit 5 per 10 s, sends about 1 s apart, 9 passed before the tenth was refused. The throw became a sender retry, accepted 13 s later. Use it as a cheap first gate only; exact counters belong in the DO | probe Worker logs |
+| 10 | Client IP | **`smtp.remote-ip` in Cloudflare's `Authentication-Results`** carries it, on the `arc` result, so no `Received` parsing is needed. IPv4 is bare (`104.30.16.98`); IPv6 is **quoted** (`"2001:4860:4864:20::2d"`). The top `Received` header also has it in brackets. Seen for Email Sending, Google Workspace and Outlook | raw messages |
+| 11 | Size cap under load | **No failures** at 10 or 15 MiB: 8 sequential messages of each, every first `email()` attempt `ok`, all 16 stored by the consumer. Spike 0003 saw 7 of 8 first attempts fail near 24 MiB. Evidence for a cap of 15 MiB or less, not proof under concurrent load | Workers Logs |
+| 12 | ARC | Skipped (no group relay). But both outside messages showed **`arc=pass`** in Cloudflare's result, so `arc=` does carry real verdicts. v1 ignores it for trust | raw messages |
+
+### Other observations
+
+- **Real outside mail passes DMARC through SPF alone.** The Google Workspace
+  message had DKIM only for `tipme-to.20260707.gappssmtp.com` (not aligned)
+  and passed DMARC through SPF; the Outlook message had no `dkim=` result at
+  all. A policy that required aligned DKIM would quarantine both.
+- `X-CF-SpamH-Score` was `1` for Email Sending and `0` for Gmail and Outlook.
+  Still undocumented; a label only.
+- Two more addresses from spike 0003 (`throw-email@`, `cpu-email@`) were still
+  being retried by Email Sending and were rejected as unknown.
+- A new literal routing rule took about a minute to apply; the first ten
+  messages went to the catch-all.
+
+## What changed
+
+- [ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md): the
+  authentication rule, the position rule, response shapes and clean-up rules,
+  ARC and spam-score stance.
+- [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md): policy failures
+  are always quarantined, quarantine budget, rate-limit mechanism, cap
+  evidence.
+- [ADR 0006](../adr/0006-agent-identity-and-credentials.md): no agent scope
+  changes sender policy; the scope table.
+- [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md): addresses are
+  discoverable; `p=quarantine` step in the DMARC rollout.
+
+## Teardown (2026-12-02, 15:08–15:12 UTC)
+
+- Literal rule and probe Worker deleted; the four extra sending subdomains
+  (`dmarc-none`, `dmarc-quarantine`, `dmarc-reject`, `dmarc-norec`) and the
+  three test DMARC records deleted.
+- R2 bucket emptied (22 objects), then `alchemy destroy` (9 resources).
+- Email Routing disabled; `MX 10 mail.quickcloud.dev` re-created; the leftover
+  `_dmarc.send.quickcloud.dev` deleted. DNS compared with the pre-spike export:
+  **24 records before, 24 after, identical**.
+- No `bnq-agent-inbox` Workers, D1 databases, queues or sending subdomains
+  remain; the catch-all is back to disabled, drop.
+- Token revoked; its Sigillo secrets deleted; local state and temporary files
+  deleted.

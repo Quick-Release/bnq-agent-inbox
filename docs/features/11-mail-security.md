@@ -1,8 +1,11 @@
 # 11 — Mail security and prompt-injection safety
 
-**Status:** policy decided in
-[ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md); threat model is
-step 4 of the research order, **before API design**.
+**Status:** research done (step 4, 2026-12-02). Policy and details in
+[ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md); threat model in
+the [research note](../research/threat-model-mail-security.md); measured in
+[spike 0004](../spikes/0004-mail-authentication-and-abuse.md). The parser,
+policy rule and clean-up functions are on `main`, not yet wired into ingestion
+or the API.
 
 ## What it must do
 
@@ -20,15 +23,25 @@ step 4 of the research order, **before API design**.
 - DMARC on `bnq.pt`: `p=none` with reports first, then `p=reject` with an
   explicit subdomain policy (ADR 0001).
 
-## Open questions
+## Settled
 
-- Threat model: attacker capabilities, assets, and which agent actions need
-  which scope.
-- Spam scoring: does Email Routing provide any signal to the Worker?
-- Current guidance on presenting untrusted content to LLM agents (primary
-  sources).
-- Quarantine review: who releases quarantined mail, given no human access
-  (Banquinha? operator path 15?).
+- Threat model, attacker classes and scopes: research note §1; ADR 0006.
+- Spam signal: none documented; `X-CF-SpamH-Score` is a label only.
+- Untrusted-content guidance and response shapes: ADR 0007.
+- Cloudflare keeps sender-forged authentication headers; only the first field
+  counts (spike 0004).
+
+## Open questions (Ingestion grilling)
+
+- Who releases quarantined mail, given no human access (Banquinha? operator
+  path 15?).
+- What happens when the quarantine budget is full.
+- Whether agents may see quarantine metadata, and which fields.
+- Whether to compute alignment ourselves for domains without DMARC.
+- Whether to call Banquinha's ClamAV over a service binding.
+- Untested (Email Sending cannot produce it): what reaches the Worker for
+  DMARC failures under `p=quarantine`, DNS errors and several `From`
+  addresses. Re-check on `bnq.pt` before go-live.
 
 ## Start from
 

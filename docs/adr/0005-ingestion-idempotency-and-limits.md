@@ -28,7 +28,16 @@ Inbound messages can be up to 25 MiB; an isolate has 128 MB of memory.
    SMTP outcomes (spike 0003): `setReject()` → permanent 5xx (`555 5.7.1`),
    and a throw or any kill → `421 4.3.0`. Oversize and policy →
    `setReject()`. Over storage quota or rate limit → throw, so the sender
-   retries.
+   retries. **Amended by spike 0004:** a sender-policy failure is never an
+   SMTP outcome. It is decided after storage, in the consumer, and the message
+   is **quarantined** (ADR 0007), so policy cannot be probed and legitimate
+   senders are not bounced. Only oversize and unknown addresses are rejected.
+   The rate limit is the Workers Rate Limiting binding, keyed by inbox, as a
+   cheap first gate (it works in `email()` but is approximate: 9 of 10 passed
+   a 5-per-10 s limit); exact counters live in the inbox's Durable Object.
+   **Quarantined mail has its own budget**, separate from the inbox quota, so
+   an anonymous sender cannot fill the quota and defer allowlisted mail. What
+   happens when that budget is full is open (Ingestion grilling).
 3. **Stream** the raw MIME to R2 (`message.raw` → `FixedLengthStream(rawSize)`
    → `put`; `rawSize` equalled the bytes read in every delivery measured),
    enqueue a pointer, return. No `waitUntil`. If the R2 write or enqueue fails,
@@ -84,3 +93,7 @@ provisioned again, so a new owner never receives a previous owner's mail.
   an R2 object with no queue message; the reconciliation sweep must flag such
   an object as a duplicate rather than store a second copy.
 - Tests: `test/duplicate-key.test.ts`, `test/parse.test.ts`.
+- **Size cap evidence (spike 0004):** 8 sequential messages each of 10 MiB and
+  15 MiB had no failed first attempts, against 7 of 8 near 24 MiB in spike
+  0003. A cap of 15 MiB or less looks safe for sequential mail; concurrent load
+  is untested. The value is still chosen before go-live.

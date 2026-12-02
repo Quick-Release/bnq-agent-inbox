@@ -16,25 +16,18 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Step 4, [spike 0004](../spikes/0004-mail-authentication-and-abuse.md) — the
-threat-model unknowns.** The reading is done
-([research note](threat-model-mail-security.md)) and the spike is planned. Its
-local part (questions 1–5) can start now; the deployed part waits for a
-go-ahead. It covers, among others:
+**Grill the Ingestion unit** (features 02, 03, 11): its research is done.
+Follow the build path below in one unbroken session: `/grill-with-docs`, then
+`/to-spec`, then `/to-tickets`. Start from ADRs 0005 and 0007 (both amended
+2026-12-02) and spikes 0003 and 0004. Decisions to settle in the grilling:
 
-- whether Cloudflare strips a forged `Authentication-Results: mx.cloudflare.net`
-  or `X-CF-SpamH-Score` sent in by the sender;
-- what reaches the Worker under `p=quarantine`, with no DMARC record, after DNS
-  errors, and with several `From` fields or mailboxes;
-- whether the Rate Limiting binding works inside `email()`.
-
-Locally: postal-mime control characters, hidden HTML text, `text_source`, and
-the `Authentication-Results` parser and policy rule. Then fold the proposed ADR
-changes (0001, 0005, 0006, 0007) into the ADRs. Five open decisions (who
-releases quarantine, what happens when the quarantine budget is full, whether
-agents see quarantine metadata, alignment for domains with no DMARC record,
-ClamAV scanning) go to the Ingestion grilling. When the spike is done, step 4 is
-done and **Ingestion** is ready to grill.
+- who releases quarantined mail, and what happens when the quarantine budget
+  is full;
+- whether agents see quarantine metadata;
+- alignment for domains without DMARC; ClamAV scanning;
+- the global size cap (15 MiB or less looks safe, spike 0004);
+- wiring `src/auth-results.ts`, `src/sender-policy.ts`, `src/display.ts` and
+  `textSource` into the consumer and the inbox Durable Object.
 
 ## Build pipeline
 
@@ -47,9 +40,9 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 | research | — | — | — |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **ready to grill** | — | — | — |
 | Provisioning and identity | 01, 05 | 5 | research | — | — | — |
-| Agent API | 06, 07, 08, 10 | 4, 5, 7, 8, 9 | research | — | — | — |
+| Agent API | 06, 07, 08, 10 | 4 ✓, 5, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -63,7 +56,7 @@ specs build on it rather than starting over.
 | 2 | Walking skeleton on the real stack | 14, 03, 04 | **done** 2026-12-02 | [Spike 0002](../spikes/0002-walking-skeleton.md); ADRs 0002, 0003 accepted, 0004 confirmed |
 | — | Runtime secrets (follow-up to step 2) | 14 | **done** 2026-12-02 | [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md), verified by probe |
 | 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **done** 2026-12-02 | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md); ADR 0005 amended |
-| 4 | Threat model, before API design | 11 | **in progress**: reading done 2026-12-02; spike 0004 planned | [Research note](threat-model-mail-security.md) |
+| 4 | Threat model, before API design | 11 | **done** 2026-12-02 | [Research note](threat-model-mail-security.md); [spike 0004](../spikes/0004-mail-authentication-and-abuse.md); ADRs 0001, 0005, 0006, 0007 amended |
 | 5 | Identity and the provisioning contract | 05, 01 | not started | — |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
 | 7 | Agent read API | 06 | not started | — |
@@ -85,7 +78,7 @@ specs build on it rather than starting over.
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
-| 11 | [Mail security](../features/11-mail-security.md) | in progress (step 4) | Policy decided (ADR 0007); threat model read; spike 0004 and ADR updates next |
+| 11 | [Mail security](../features/11-mail-security.md) | research done (step 4) | Parser, sender policy and clean-up on `main`, not wired in; quarantine decisions open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
@@ -111,9 +104,9 @@ specs build on it rather than starting over.
 | [Spike 0001](../spikes/0001-mail-domain.md) | Mail domain behaviour on `quickcloud.dev` | done, torn down |
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
-| [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | planned, waiting for go-ahead |
+| [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | done, torn down |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
-| [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (reading); spike items open |
+| [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (spike 0004 answered the open items) |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -133,12 +126,13 @@ specs build on it rather than starting over.
 - [ ] Re-check spike 0001 findings on `bnq.pt` itself.
 - [ ] Null sender (`MAIL FROM:<>`): what `message.from` holds, from a real
       outside DSN (spike 0003, question 9).
-- [ ] Choose the global size cap; alert on `email` outcome rates
+- [ ] Choose the global size cap (15 MiB or less, spike 0004); alert on `email` outcome rates
       (`exceededCpu`, `exceededMemory`, `canceled`) (spike 0003).
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision (step 6) before any real mail is stored.
 - [ ] Production state store and deploy token (14).
-- [ ] Remove the `fail-consumer` test hook from `src/ingest.ts` (threat-model note).
+- [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
+      addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs, Analytics Engine and Workflows state (ADR 0002).
 
 ## Deferred (reminder issues)
@@ -195,4 +189,5 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `6b5a653` |
 | 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | `dcd1d33` |
 | 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
-| 2026-12-02 | Spike 0004 planned | (this commit) |
+| 2026-12-02 | Spike 0004 planned | `c9754e4` |
+| 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | (this commit) |
