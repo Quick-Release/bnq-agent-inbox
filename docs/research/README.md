@@ -1,13 +1,20 @@
 # Research index
 
-The single place to see where the research stands and what to do next. Start
-every research session here; update it at the end of the session (status,
+The single place to see where the work stands, from research to shipped, and
+what to do next. Start every session here; update it at the end (statuses,
 **Next up**, and a line in the session log).
+
+Work follows the main flow of the skills: **research → `/grill-with-docs` →
+`/to-spec` → `/to-tickets` → `/implement`**. Research (and spikes, our version
+of the prototype detour) happens per step below; building happens per **spec
+unit** in the build pipeline.
 
 Status legend: **done** · **in progress** · **next** · **not started** ·
 **deferred**.
 
 ## Next up
+
+Either a research step or a spec unit that is ready to grill. Now:
 
 **Step 3 — ingestion idempotency and memory (feature 03).** Plan it as
 `docs/spikes/0003-…md` first (as spikes 0001 and 0002 were), then run it.
@@ -23,6 +30,25 @@ Starting points:
   `FixedLengthStream` and the consumer's memory with a 25 MiB message are the
   open questions. `scripts/send-test-mail.mjs --mime-file` can send large
   corpora (25 MiB total including base64 growth).
+
+## Build pipeline
+
+One row per **spec unit**: the features grilled, specified and ticketed
+together. A unit is **ready to grill** when every research step it needs is
+done. Ticket status lives on GitHub (the spec issue's sub-issues and blocking
+links); this table only links the spec.
+
+Stages: research → **ready to grill** → grilled → spec → tickets → shipped.
+
+| Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3, 4 | research | — | — | — |
+| Provisioning and identity | 01, 05 | 5 | research | — | — | — |
+| Agent API | 06, 07, 08, 10 | 4, 5, 7, 8, 9 | research | — | — | — |
+| Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
+
+The skeleton code on `main` (spike 0002) is the starting point for every unit;
+specs build on it rather than starting over.
 
 ## Research order
 
@@ -109,19 +135,38 @@ claims and leases [#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3
 operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 `gh issue list --label deferred`.
 
-## How to run a research step
+## How to work
+
+### Research path (a research step)
 
 1. Read this file, the step's feature files and the ADRs they cite.
-2. Write the plan as `docs/spikes/NNNN-<topic>.md` (questions, what it changes
-   and how to undo it, credentials, done-when), commit it, and get a go-ahead
-   before touching Cloudflare.
-3. For Cloudflare work, follow `docs/agents/cloudflare-credentials.md`: mint
-   a narrow, expiring token; run test mail yourself
-   (`scripts/send-test-mail.mjs`); undo everything and compare DNS with a
-   snapshot.
-4. Record findings with evidence in the spike file; update or add ADRs and the
-   feature files.
-5. Update this index: the step's status, **Next up**, and the session log.
+2. Reading-only questions: `/research` runs a background agent that writes a
+   cited note to `docs/research/`. **When the note lands, add a row for it to
+   "Spikes and research notes" below**: the agent does not.
+3. Questions that need running code or Cloudflare: write a spike plan as
+   `docs/spikes/NNNN-<topic>.md` (questions, what it changes and how to undo
+   it, credentials, done-when), commit it, and get a go-ahead before touching
+   Cloudflare. Follow `docs/agents/cloudflare-credentials.md`: mint a narrow,
+   expiring token; send test mail yourself (`scripts/send-test-mail.mjs`);
+   undo everything and compare DNS with a snapshot.
+4. Record findings with evidence; update or add ADRs and the feature files.
+5. Update this index: the step's status, any spec unit that became **ready to
+   grill**, **Next up**, and the session log.
+
+### Build path (a spec unit)
+
+1. Pick a unit whose stage is **ready to grill**. Read its feature files, the
+   ADRs they cite and the spikes behind them.
+2. In **one unbroken session** (no `/compact` or `/clear` until the tickets
+   exist): `/grill-with-docs` (it creates and updates `GLOSSARY.md` and ADRs),
+   then `/to-spec` (a GitHub issue labelled `ready-for-agent`; link the spikes
+   and ADRs it rests on), then `/to-tickets` (sub-issues with native blocking
+   links).
+3. Before ending that session, update the pipeline row: stage **tickets**,
+   grilled date, spec issue link; and the session log.
+4. Build: `/implement` one ticket per fresh session (or `/implement-spec` for
+   the whole spec). Ticket progress lives on GitHub. When the spec issue's
+   tickets are all closed, set the row to **shipped** with the date.
 
 ## Session log
 
@@ -132,3 +177,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Spike 0002 (walking skeleton), torn down; skeleton code kept | `4237f62` |
 | 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
 | 2026-12-02 | Research index | `4abf946` |
+| 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | (this commit) |
