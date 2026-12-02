@@ -16,14 +16,20 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Step 3 — ingestion idempotency and memory (feature 03).** The reading is
-done ([note](ingestion-idempotency-and-memory.md)) and the spike is planned in
-[spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md):
+**Step 4 — threat model, before API design (feature 11).** Read feature 11,
+ADR 0007 and the security notes in spike 0003 first. Starting points:
 
-- Local part (duplicate-key corpus, `postal-mime` on broken mail, local peak
-  memory) needs no Cloudflare: start it now.
-- Deployed part (`rawSize` vs bytes, streaming `email()` into R2, shared
-  isolates, DLQ, 4xx details, null sender) waits for a go-ahead.
+- Untrusted content: postal-mime values are decoded but not sanitised; nested
+  `message/rfc822` beyond depth 3 is a flagged attachment whose content stays
+  hidden from `text` (spike 0003).
+- One large message can fail other `email()` invocations in the same isolate
+  (spike 0003): a denial-of-service angle for the size cap and rate limit.
+- Classification headers (`Auto-Submitted`, `List-Id`, DSNs) are
+  sender-controlled: labels only, never trust
+  ([research note](ingestion-idempotency-and-memory.md) §7).
+
+Step 4 finishes the research for the **Ingestion** unit (it then becomes
+ready to grill).
 
 ## Build pipeline
 
@@ -36,7 +42,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3, 4 | research | — | — | — |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 | research | — | — | — |
 | Provisioning and identity | 01, 05 | 5 | research | — | — | — |
 | Agent API | 06, 07, 08, 10 | 4, 5, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
@@ -51,8 +57,8 @@ specs build on it rather than starting over.
 | 1 | Mail domain behaviour (apex catch-all, rejects, retries, headers) | 02 | **done** 2026-12-01 | [Spike 0001](../spikes/0001-mail-domain.md); ADRs 0001, 0005 accepted |
 | 2 | Walking skeleton on the real stack | 14, 03, 04 | **done** 2026-12-02 | [Spike 0002](../spikes/0002-walking-skeleton.md); ADRs 0002, 0003 accepted, 0004 confirmed |
 | — | Runtime secrets (follow-up to step 2) | 14 | **done** 2026-12-02 | [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md), verified by probe |
-| 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **in progress** | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) planned |
-| 4 | Threat model, before API design | 11 | not started | — |
+| 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **done** 2026-12-02 | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md); ADR 0005 amended |
+| 4 | Threat model, before API design | 11 | **next** | — |
 | 5 | Identity and the provisioning contract | 05, 01 | not started | — |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
 | 7 | Agent read API | 06 | not started | — |
@@ -66,7 +72,7 @@ specs build on it rather than starting over.
 | --- | --- | --- | --- |
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | not started (step 5) | Transport decided (ADR 0004); skeleton has `createInbox`, `listMessages`, `searchMessages` |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
-| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **next** (step 3) | Pipeline works end to end (skeleton); duplicate key and memory open |
+| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | research done (step 3) | Streaming `email()`, duplicate key and parser limits on `main`; size cap value and null sender open |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Split accepted (ADR 0002); skeleton schemas only; FTS tokenizer, IDs, R2 layout open |
 | 05 | [Authentication and authorization](../features/05-auth.md) | not started (step 5) | Model decided (ADR 0006) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
@@ -74,7 +80,7 @@ specs build on it rather than starting over.
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
-| 11 | [Mail security](../features/11-mail-security.md) | not started (step 4) | Policy decided (ADR 0007); DMARC verdict available in `Authentication-Results` |
+| 11 | [Mail security](../features/11-mail-security.md) | **next** (step 4) | Policy decided (ADR 0007); DMARC verdict available in `Authentication-Results` |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
@@ -88,7 +94,7 @@ specs build on it rather than starting over.
 | [0002](../adr/0002-storage-split-d1-do-r2.md) | D1 control plane, a Durable Object per inbox, R2; EU storage | accepted, confirmed by spike 0002 |
 | [0003](../adr/0003-alchemy-and-effect.md) | Alchemy for infrastructure; Effect for HTTP, SQL, schemas | accepted, friction list checked in spike 0002 |
 | [0004](../adr/0004-banquinha-service-binding.md) | Banquinha provisions through a service binding | accepted, confirmed by spike 0002 |
-| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted for redelivery; memory limits pending step 3 |
+| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spike 0003 (size cap value open) |
 | [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details in step 5 |
 | [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content | accepted; details in step 4 |
 | [0008](../adr/0008-runtime-secrets-in-secrets-store.md) | Runtime secrets in Secrets Store, bound by reference | accepted, verified by probe |
@@ -99,7 +105,7 @@ specs build on it rather than starting over.
 | --- | --- | --- |
 | [Spike 0001](../spikes/0001-mail-domain.md) | Mail domain behaviour on `quickcloud.dev` | done, torn down |
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
-| [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | planned, waiting for go-ahead |
+| [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
@@ -118,6 +124,10 @@ specs build on it rather than starting over.
 ## Before go-live
 
 - [ ] Re-check spike 0001 findings on `bnq.pt` itself.
+- [ ] Null sender (`MAIL FROM:<>`): what `message.from` holds, from a real
+      outside DSN (spike 0003, question 9).
+- [ ] Choose the global size cap; alert on `email` outcome rates
+      (`exceededCpu`, `exceededMemory`, `canceled`) (spike 0003).
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision (step 6) before any real mail is stored.
 - [ ] Production state store and deploy token (14).
@@ -174,4 +184,5 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Secrets options compared; ADR 0008 with Secrets Store probe | `eff2cfc` |
 | 2026-12-02 | Research index | `4abf946` |
 | 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `e9d3c52` |
-| 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | (this commit) |
+| 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `6b5a653` |
+| 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | (this commit) |

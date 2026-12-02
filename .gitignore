@@ -12,3 +12,4 @@ coverage/
 .dev.vars.*
 *.log
 .DS_Store
+spikes/ingestion/corpus/

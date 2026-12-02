@@ -23,7 +23,7 @@ const groups = await call("GET", `/accounts/${ACCOUNT}/tokens/permission_groups`
 const ids = (names) => names.map((n) => { const g = groups.find((x) => x.name === n); if (!g) throw Error(`missing group ${n}`); return { id: g.id }; });
 const expires = new Date(Date.now() + LIFETIME_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
 const minted = await call("POST", `/accounts/${ACCOUNT}/tokens`, {
-  name: `bnq-agent-inbox spike 0002 (walking skeleton) quickcloud.dev (${new Date().toISOString().slice(0, 16)}Z)`,
+  name: `bnq-agent-inbox ${process.env.SPIKE_LABEL ?? "spike 0002 (walking skeleton)"} quickcloud.dev (${new Date().toISOString().slice(0, 16)}Z)`,
   expires_on: expires,
   policies: [
     { effect: "allow", resources: { [`com.cloudflare.api.account.zone.${ZONE}`]: "*" }, permission_groups: ids(ZONE_GROUPS) },

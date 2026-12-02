@@ -8,6 +8,7 @@ import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
+import { parseMessage } from "./parse.ts";
 
 /** One generic reason for every refusal, so senders cannot probe addresses (ADR 0007). */
 const REJECT_REASON = "Address not accepted";
@@ -30,15 +31,25 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
   const receivedAt = Date.now();
   const id = crypto.randomUUID();
   const r2Key = `${address.inbox_id}/raw/${id}.eml`;
-  // Any failure below throws, so Email Routing answers with a temporary error
-  // and the sender retries (spike 0001). Never `waitUntil` here.
-  // Buffered: R2 needs a known length, and spike 0001 read 22.7 MiB in 180 ms.
-  // Streaming through FixedLengthStream is a step-3 memory question.
-  const raw = await new Response(message.raw).arrayBuffer();
-  await env.MAIL.put(r2Key, raw, {
-    httpMetadata: { contentType: "message/rfc822" },
-    customMetadata: { envelopeFrom: message.from, envelopeTo: message.to },
-  });
+  // Any failure below throws, so Email Routing answers `421 4.3.0` and the
+  // sender retries (spikes 0001, 0003). Never `waitUntil` here.
+  // Streamed, not buffered (spike 0003): R2 needs a known length, and
+  // FixedLengthStream errors if `raw` yields more or fewer than `rawSize` bytes
+  // (equal in every delivery measured). Avoids holding the whole message in
+  // isolate memory, which concurrent invocations share.
+  try {
+    const fixed = new FixedLengthStream(message.rawSize);
+    await Promise.all([
+      env.MAIL.put(r2Key, fixed.readable, {
+        httpMetadata: { contentType: "message/rfc822" },
+        customMetadata: { envelopeFrom: message.from, envelopeTo: message.to },
+      }),
+      message.raw.pipeTo(fixed.writable),
+    ]);
+  } catch (error) {
+    log("email.deferred", { to: message.to, rawSize: message.rawSize, error: String(error) });
+    throw error;
+  }
   const pointer: IngestMessage = {
     inboxId: address.inbox_id,
     localPart: recipient.localPart,
@@ -67,9 +78,22 @@ const consumeOne = async (body: IngestMessage, attempts: number, env: Env): Prom
   }
   const object = await env.MAIL.get(body.r2Key);
   if (!object) throw new Error(`raw message missing in R2: ${body.r2Key}`);
-  const raw = new Uint8Array(await object.arrayBuffer());
-  const parsed = splitMessage(raw);
+  const started = Date.now();
+  // One buffer for both: the header split and the key read views of it, and
+  // postal-mime uses an ArrayBuffer as is (spike 0003).
+  const rawBuffer = await object.arrayBuffer();
+  const parsed = splitMessage(new Uint8Array(rawBuffer));
   const dupKey = await duplicateKey(body.envelopeFrom, parsed);
+  const outcome = await parseMessage(rawBuffer);
+  const bodyText = outcome.ok
+    ? (outcome.email.text ?? "").slice(0, 64 * 1024)
+    : new TextDecoder().decode(parsed.body.subarray(0, 64 * 1024));
+  log("consume.parsed", {
+    rawSize: body.rawSize,
+    unparsed: outcome.ok ? null : outcome.unparsed,
+    attachments: outcome.ok ? outcome.email.attachments.length : null,
+    ms: Date.now() - started,
+  });
   const id = body.r2Key.slice(body.r2Key.lastIndexOf("/") + 1, -".eml".length);
   const result = await inboxStub(env, body.inboxId).ingest({
     id,
@@ -82,7 +106,7 @@ const consumeOne = async (body: IngestMessage, attempts: number, env: Env): Prom
     rawSize: body.rawSize,
     receivedAt: body.receivedAt,
     dupKey,
-    bodyText: new TextDecoder().decode(parsed.body.subarray(0, 64 * 1024)),
+    bodyText,
   });
   log("consume.stored", { inboxId: body.inboxId, id, ...result, lagMs: Date.now() - body.receivedAt });
 };

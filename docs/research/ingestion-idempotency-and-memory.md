@@ -1,5 +1,12 @@
 # Research: ingestion idempotency and memory (step 3, feature 03)
 
+> **Corrections from [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md):**
+> peak memory for a 24 MiB parse is higher than the 45–65 MiB estimated in §4
+> (46–190 MiB of peak RSS locally, though only 18–51 MiB live after GC). The
+> unconfirmed points are now measured: `rawSize` equals the bytes read; a throw
+> gives `421 4.3.0`; `email()` has about 2 s of CPU and is cancelled after
+> 219–311 s of wall time; `email()` and `queue()` did not share isolates.
+
 - **Question:** the reading-only part of research step 3. This covers the Email Worker contract, memory in `email()` and the queue consumer, streaming to R2, Queues settings, `postal-mime`, the canonical duplicate key, 4xx vs 5xx, and how to classify bounces, auto-replies and list mail.
 - **Date researched:** 2026-12-02
 - **Method:** I read primary sources only, and nothing was run on Cloudflare.
