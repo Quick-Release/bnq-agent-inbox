@@ -16,11 +16,17 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Build the Ingestion unit**: spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5),
-ten tickets as its sub-issues with native blocking links, built on draft PR
-[#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17). Ticket
-progress lives on GitHub. In parallel, research step 5 (identity and the
-provisioning contract) unblocks the next unit.
+**Research step 5: identity and the provisioning contract** (features 05,
+01). The Ingestion unit shipped (PR
+[#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17)); step 5 is
+the only research left before the **Provisioning and identity** unit is ready
+to grill, and the Agent API unit needs it too. Bring the open items Ingestion
+left for unit 01 into that grilling:
+- inbox pause, resume and deletion (deletion must sweep the inbox's R2 prefix
+  after marking it inactive, ADR 0005);
+- the acting-user argument on policy RPCs (ADR 0004) and what Banquinha shows
+  from `listQuarantine`;
+- replacing the skeleton `listMessages` and `searchMessages` diagnostics.
 
 ## Build pipeline
 
@@ -33,7 +39,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **tickets** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | — |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 ([PR #17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17); not deployed) |
 | Provisioning and identity | 01, 05 | 5 | research | — | — | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
@@ -63,15 +69,15 @@ specs build on it rather than starting over.
 | --- | --- | --- | --- |
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | not started (step 5) | Transport decided (ADR 0004); skeleton has `createInbox`, `listMessages`, `searchMessages` |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
-| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | grilled, spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | Size cap 15 MiB, quota state, policy in the inbox DO, attachments; null sender is a go-live check |
-| 04 | [Storage model](../features/04-storage-model.md) | in progress | Split accepted (ADR 0002); ids, R2 layout, text and FTS settled in the Ingestion grilling (spec #5) |
+| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
+| 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
 | 05 | [Authentication and authorization](../features/05-auth.md) | not started (step 5) | Model decided (ADR 0006) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
-| 11 | [Mail security](../features/11-mail-security.md) | grilled, spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | Release by widening the policy, budget eviction and stubs, `aligned_no_dmarc`, no scanning in v1 (#16) |
+| 11 | [Mail security](../features/11-mail-security.md) | **shipped** (PR #17, not deployed) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
@@ -127,6 +133,11 @@ specs build on it rather than starting over.
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs, Analytics Engine and Workflows state (ADR 0002).
+- [ ] First deploy of the Ingestion code (PR #17): a fresh stack only (the
+      inbox DO reuses migration `1_init`); confirm the sweep finds messages
+      (R2 `delimitedPrefixes` format); rate limit, cron and DO alarms on the
+      real platform; measure the CPU of a full-budget release (2,000 messages
+      in one DO transaction).
 
 ## Deferred (reminder issues)
 
@@ -186,4 +197,5 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Spike 0004 planned | `c9754e4` |
 | 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `48f5482` |
 | 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `d3714b3` |
-| 2026-12-02 | Ingestion built on draft PR [#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17): tickets #6–#15 implemented and each reviewed; ADRs 0004, 0005, 0007 amended along the way | `bd5942c` and the commit after it |
+| 2026-12-02 | Ingestion built on PR [#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17): tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `be53a3b` |
+| 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | (this commit) |
