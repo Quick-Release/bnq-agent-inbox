@@ -111,10 +111,16 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     throw new Error(`invalid raw message key for inbox ${body.inboxId}: ${body.r2Key}`);
   }
   const inbox = await Effect.runPromise(inboxOwner(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
-  if (inbox?.status !== "active") {
+  if (!inbox || inbox.status === "deleted") {
     // In-flight mail must not repopulate a deleted inbox (ADR 0005).
     await deletePrefix(env.MAIL, messagePrefix(body.inboxId, id));
-    log("consume.inbox-inactive", { inboxId: body.inboxId, r2Key: body.r2Key });
+    log("consume.inbox-deleted", { inboxId: body.inboxId, r2Key: body.r2Key });
+    return;
+  }
+  if (inbox.status !== "active") {
+    // A paused inbox keeps accepted mail: the raw object stays in R2 and the
+    // reconciliation sweep stores it once the inbox is active again.
+    log("consume.inbox-inactive", { inboxId: body.inboxId, status: inbox.status, r2Key: body.r2Key });
     return;
   }
   const stub = inboxStub(env, body.inboxId);

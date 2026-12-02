@@ -295,8 +295,7 @@ describe("scheduled reconciliation", () => {
     expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({
       ok: true, messages: [{ id: messageIdFromRawKey(r2Key) }],
     });
-    expect(await env.CLIENT_A.deadLetters()).toContainEqual(expect.objectContaining({
-      queue, body: JSON.stringify(pointer), attempts: 4,
-    }));
+    const { results } = await env.CONTROL.prepare("SELECT queue, body, attempts FROM dead_letters").all();
+    expect(results).toContainEqual(expect.objectContaining({ queue, body: JSON.stringify(pointer), attempts: 4 }));
   });
 });

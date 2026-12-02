@@ -138,8 +138,12 @@ provisioned again, so a new owner never receives a previous owner's mail.
 - **Probable duplicates across states:** for delivered mail, `duplicate_of`
   points only at delivered messages, so it never reveals a quarantined id;
   quarantined mail may point at any message; a release recomputes it.
-- **Inbox inactive in flight:** the consumer deletes the raw object (and any
-  attachment objects) and acks, so a deleted inbox keeps no orphans. The
+- **Inbox inactive in flight:** for a deleted (or missing) inbox the consumer
+  deletes the raw object (and any attachment objects) and acks, so a deleted
+  inbox keeps no orphans. For a paused inbox it acks without deleting: the
+  mail was accepted, so it stays in R2 and the reconciliation sweep stores it
+  within seven days of the inbox becoming active again (amended 2026-12-02,
+  PR #17 review). The
   consumer checks once, before parsing, so mail already past that check can
   still write objects; deleting an inbox (unit 01) must therefore sweep the
   inbox's whole R2 prefix after marking it inactive (amended 2026-12-02,

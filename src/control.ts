@@ -142,9 +142,3 @@ export const recordDeadLetter = (queue: string, body: unknown, attempts: number)
     yield* sql`INSERT INTO dead_letters (queue, body, attempts, received_at)
       VALUES (${queue}, ${JSON.stringify(body)}, ${attempts}, ${Date.now()})`;
   });
-
-export const deadLetters = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  return yield* sql<{ id: number; queue: string; body: string; attempts: number; received_at: number }>`
-    SELECT * FROM dead_letters ORDER BY id DESC LIMIT 20`;
-});

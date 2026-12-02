@@ -323,10 +323,17 @@ const recordPolicyChange = Effect.fnUntraced(function* (actor: PolicyActor, chan
 });
 
 // ADR 0005: a delivered message may reference only delivered mail.
-const findDuplicate = Effect.fnUntraced(function* (dupKey: string, deliveredOnly: boolean) {
+/**
+ * The earliest matching message. `before` limits it to mail received earlier,
+ * so a released original is never flagged as a copy of a later message.
+ */
+const findDuplicate = Effect.fnUntraced(function* (
+  dupKey: string, deliveredOnly: boolean, before?: { readonly receivedAt: number; readonly id: string },
+) {
   const sql = yield* SqlClient.SqlClient;
+  const earlier = before ? sql`AND (received_at, id) < (${before.receivedAt}, ${before.id})` : sql``;
   const [duplicate] = yield* sql<{ id: string }>`
-    SELECT id FROM messages WHERE dup_key = ${dupKey} AND (${deliveredOnly ? 0 : 1} OR state = 'delivered')
+    SELECT id FROM messages WHERE dup_key = ${dupKey} AND (${deliveredOnly ? 0 : 1} OR state = 'delivered') ${earlier}
     ORDER BY received_at, id LIMIT 1`;
   return duplicate?.id ?? null;
 });
@@ -449,13 +456,13 @@ const releaseMessages = Effect.fnUntraced(function* (
   addedEntries?: ReadonlyArray<string>,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const candidates = yield* sql<{ id: string; author_mailbox: string; dup_key: string }>`
-    SELECT id, author_mailbox, dup_key FROM messages
+  const candidates = yield* sql<{ id: string; author_mailbox: string; dup_key: string; received_at: number }>`
+    SELECT id, author_mailbox, dup_key, received_at FROM messages
     WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason = 'not_allowlisted' AND author_mailbox IS NOT NULL
     ORDER BY received_at, id`;
   for (const message of candidates) {
     if (addedEntries && !matchesAllowlist(message.author_mailbox, addedEntries)) continue;
-    const duplicateOf = yield* findDuplicate(message.dup_key, true);
+    const duplicateOf = yield* findDuplicate(message.dup_key, true, { receivedAt: message.received_at, id: message.id });
     const sequence = yield* nextDeliverySequence;
     yield* sql`UPDATE messages SET state = 'delivered', quarantine_reason = NULL,
       delivery_sequence = ${sequence}, delivered_at = ${policyChange.changedAt},
@@ -793,13 +800,14 @@ export class InboxDO extends DurableObject<Env> {
     );
   }
 
-  search(query: string): Promise<ReadonlyArray<{ readonly id: string; readonly subject: string }>> {
+  /** Null when the query is not valid FTS5 syntax (an expected failure, ADR 0004). */
+  search(query: string): Promise<ReadonlyArray<{ readonly id: string; readonly subject: string }> | null> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<{ id: string; subject: string }>`
           SELECT id, subject FROM messages_fts WHERE messages_fts MATCH ${query} ORDER BY rank LIMIT 20`;
-      }),
+      }).pipe(Effect.catchTag("SqlError", () => Effect.succeed(null))),
     );
   }
 

@@ -146,6 +146,24 @@ describe("attachments at ingestion", () => {
     expect((await consume(pointer)).explicitAcks).toHaveLength(1);
   });
 
+  it("keeps accepted mail in R2 for a paused inbox and stores it once the inbox is active again", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-paused");
+    const to = "attachment-paused@example.test";
+    const pointer = (await accept(to, authenticatedMime(to, "Accepted before pause", "Message body."))).sent[0]!;
+    const id = messageIdFromRawKey(pointer.r2Key)!;
+    // There is no lifecycle RPC yet. Set the state the consumer reads.
+    await env.CONTROL.prepare("UPDATE inboxes SET status = 'paused' WHERE id = ?").bind(inboxId).run();
+
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(await env.MAIL.head(pointer.r2Key)).not.toBeNull();
+    expect(await inboxStub(env, inboxId).getMessage(id)).toBeNull();
+
+    // After resume, the reconciliation sweep re-enqueues the same pointer.
+    await env.CONTROL.prepare("UPDATE inboxes SET status = 'active' WHERE id = ?").bind(inboxId).run();
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(await inboxStub(env, inboxId).getMessage(id)).toMatchObject({ state: "delivered", subject: "Accepted before pause" });
+  });
+
   it("overwrites the same attachment objects and preserves one set of metadata on replay", async () => {
     const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-replay");
     const inbox = inboxStub(env, inboxId);

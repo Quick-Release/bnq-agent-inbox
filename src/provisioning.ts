@@ -6,7 +6,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import { isValidLocalPart } from "./address.ts";
-import { ControlLayer, createInbox, deadLetters, inboxOwner, publishInboxQuota } from "./control.ts";
+import { ControlLayer, createInbox, inboxOwner, publishInboxQuota } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { normaliseAllowlistEntry, policyModes, type PolicyMode } from "./sender-policy.ts";
@@ -84,7 +84,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
 
   async searchMessages(inboxId: string, query: string) {
     const inbox = await this.ownedInbox(inboxId);
-    return inbox ? { ok: true as const, hits: await inbox.stub.search(query) } : NOT_FOUND;
+    if (!inbox) return NOT_FOUND;
+    const hits = await inbox.stub.search(String(query));
+    return hits ? { ok: true as const, hits } : { ok: false as const, error: "invalid query" };
   }
 
   async getSenderPolicy(inboxId: string) {
@@ -133,11 +135,5 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
 
   removeAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>, actingUserId: string) {
     return this.changeAllowlist(inboxId, "remove", entries, actingUserId);
-  }
-
-  /** Skeleton-only diagnostics. */
-  async deadLetters() {
-    this.clientId();
-    return Effect.runPromise(deadLetters.pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
   }
 }
