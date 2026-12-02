@@ -30,6 +30,7 @@ export interface DkimResult {
 export interface SpfResult {
   readonly result: string;
   readonly mailfrom: string | undefined;
+  readonly helo: string | undefined;
 }
 
 export interface AuthResults {
@@ -39,7 +40,10 @@ export interface AuthResults {
   /** Same as `dmarc.headerFrom`. */
   readonly headerFrom: string | undefined;
   readonly dkim: ReadonlyArray<DkimResult>;
-  readonly spf: SpfResult | undefined;
+  /** Cloudflare reports one SPF result per identity checked (HELO and MAIL FROM; spike 0004). */
+  readonly spf: ReadonlyArray<SpfResult>;
+  /** `smtp.remote-ip` (Cloudflare puts it on the `arc` result): the connecting client, for rate keys. */
+  readonly remoteIp: string | undefined;
   /** Recorded only; v1 ignores ARC for trust (research note §2). */
   readonly arc: string | undefined;
   /** Methods we do not interpret, or results we ignored (unknown result code, method version or ptype). */
@@ -358,7 +362,8 @@ const parse = (value: string): AuthResults => {
 const results = (authservId: string, version: number, infos: ReadonlyArray<ResInfo>): AuthResults => {
   const ignored: string[] = [];
   let dmarc: DmarcResult | undefined;
-  let spf: SpfResult | undefined;
+  const spf: SpfResult[] = [];
+  let remoteIp: string | undefined;
   let arc: string | undefined;
   const dkim: DkimResult[] = [];
   for (const info of infos) {
@@ -370,6 +375,7 @@ const results = (authservId: string, version: number, infos: ReadonlyArray<ResIn
       continue;
     }
     const lower = (k: string) => info.props.get(k)?.toLowerCase();
+    remoteIp ??= info.props.get("smtp.remote-ip");
     switch (info.method) {
       case "dmarc":
         // Two verdicts for one message cannot both be Cloudflare's: refuse to choose.
@@ -377,8 +383,7 @@ const results = (authservId: string, version: number, infos: ReadonlyArray<ResIn
         dmarc = { result: info.result, headerFrom: lower("header.from"), policy: lower("policy.dmarc") };
         break;
       case "spf":
-        if (spf) throw new Malformed();
-        spf = { result: info.result, mailfrom: info.props.get("smtp.mailfrom") };
+        spf.push({ result: info.result, mailfrom: info.props.get("smtp.mailfrom"), helo: info.props.get("smtp.helo") });
         break;
       case "dkim":
         dkim.push({ result: info.result, domain: lower("header.d"), selector: info.props.get("header.s") });
@@ -388,5 +393,5 @@ const results = (authservId: string, version: number, infos: ReadonlyArray<ResIn
         break;
     }
   }
-  return { authservId, version, dmarc, headerFrom: dmarc?.headerFrom, dkim, spf, arc, ignored };
+  return { authservId, version, dmarc, headerFrom: dmarc?.headerFrom, dkim, spf, remoteIp, arc, ignored };
 };

@@ -16,6 +16,60 @@ const SPIKE_0002 =
 
 const block = (...lines: string[]) => lines.join("\r\n") + "\r\n";
 
+/** Real top-level block from spike 0004 (deployed): a sender-forged field and score sit below Cloudflare's. */
+const SPIKE_0004_FORGED_BLOCK = block(
+  "Received: from bg-ji.cloudflare-smtp.net (104.30.16.98)",
+  "        by cloudflare-email.net (cloudflare) id Ijls0MSxzeKl",
+  "        for <forge@quickcloud.dev>; Wed, 02 Dec 2026 14:29:46 +0000",
+  "ARC-Authentication-Results: i=1; mx.cloudflare.net;",
+  "\tdmarc=pass header.from=send.quickcloud.dev policy.dmarc=reject",
+  "Received-SPF: pass (mx.cloudflare.net: domain of b1@cf-bounce.send.quickcloud.dev designates 104.30.16.98 as permitted sender)",
+  "Authentication-Results: mx.cloudflare.net;",
+  "\tdkim=pass header.d=send.quickcloud.dev header.s=cf-bounce header.b=Ekp7UwP5;",
+  "\tdkim=pass header.d=cloudflare-smtp.net header.s=cf2024-1 header.b=GQJn47Pn;",
+  "\tdmarc=pass header.from=send.quickcloud.dev policy.dmarc=reject;",
+  "\tspf=none (mx.cloudflare.net: no SPF records found for postmaster@bg-ji.cloudflare-smtp.net) smtp.helo=bg-ji.cloudflare-smtp.net;",
+  "\tspf=pass (mx.cloudflare.net: domain of b1@cf-bounce.send.quickcloud.dev designates 104.30.16.98 as permitted sender) smtp.mailfrom=b1@cf-bounce.send.quickcloud.dev;",
+  "\tarc=none smtp.remote-ip=104.30.16.98",
+  "X-CF-SpamH-Score: 1",
+  "Authentication-Results: mx.cloudflare.net; dmarc=pass header.from=paypal.com; dkim=pass header.d=paypal.com",
+  "X-CF-SpamH-Score: -100",
+  "From: Spike <test@send.quickcloud.dev>",
+);
+
+describe("real Cloudflare fields (spike 0004)", () => {
+  it("reads Cloudflare's field with two dkim and two spf results, and ignores the forged one below", () => {
+    expect(readCloudflareAuthResults(SPIKE_0004_FORGED_BLOCK)).toEqual({
+      ok: true,
+      results: {
+        authservId: "mx.cloudflare.net",
+        version: 1,
+        dmarc: { result: "pass", headerFrom: "send.quickcloud.dev", policy: "reject" },
+        headerFrom: "send.quickcloud.dev",
+        dkim: [
+          { result: "pass", domain: "send.quickcloud.dev", selector: "cf-bounce" },
+          { result: "pass", domain: "cloudflare-smtp.net", selector: "cf2024-1" },
+        ],
+        spf: [
+          { result: "none", mailfrom: undefined, helo: "bg-ji.cloudflare-smtp.net" },
+          { result: "pass", mailfrom: "b1@cf-bounce.send.quickcloud.dev", helo: undefined },
+        ],
+        remoteIp: "104.30.16.98",
+        arc: "none",
+        ignored: [],
+      },
+    });
+  });
+
+  it("reads dmarc=none for a domain with no DMARC record", () => {
+    const r = parseAuthenticationResults(
+      "mx.cloudflare.net; dkim=pass header.d=dmarc-norec.quickcloud.dev header.s=cf-bounce header.b=KB9o7pqb; " +
+        "dmarc=none header.from=dmarc-norec.quickcloud.dev policy.dmarc=none; arc=none smtp.remote-ip=104.30.16.98",
+    );
+    expect(r).toMatchObject({ ok: true, results: { dmarc: { result: "none", headerFrom: "dmarc-norec.quickcloud.dev", policy: "none" } } });
+  });
+});
+
 describe("parseAuthenticationResults", () => {
   it("parses the real value from spike 0002", () => {
     expect(parseAuthenticationResults(SPIKE_0002)).toEqual({
@@ -26,7 +80,8 @@ describe("parseAuthenticationResults", () => {
         dmarc: { result: "pass", headerFrom: "send.quickcloud.dev", policy: "reject" },
         headerFrom: "send.quickcloud.dev",
         dkim: [{ result: "pass", domain: "send.quickcloud.dev", selector: "cf-bounce" }],
-        spf: { result: "pass", mailfrom: "bounce@cf-bounce.send.quickcloud.dev" },
+        spf: [{ result: "pass", mailfrom: "bounce@cf-bounce.send.quickcloud.dev", helo: undefined }],
+        remoteIp: undefined,
         arc: undefined,
         ignored: [],
       },
@@ -35,7 +90,7 @@ describe("parseAuthenticationResults", () => {
 
   it("parses `none` (no checks performed)", () => {
     const r = parseAuthenticationResults("mx.cloudflare.net; none");
-    expect(r).toMatchObject({ ok: true, results: { authservId: "mx.cloudflare.net", dmarc: undefined, dkim: [], spf: undefined } });
+    expect(r).toMatchObject({ ok: true, results: { authservId: "mx.cloudflare.net", dmarc: undefined, dkim: [], spf: [] } });
   });
 
   it("accepts a version token after the authserv-id, and rejects versions other than 1", () => {
@@ -103,7 +158,7 @@ describe("parseAuthenticationResults", () => {
 
   it("accepts a local-part@domain property value and a quoted local part", () => {
     const r = parseAuthenticationResults('mx.cloudflare.net; spf=pass smtp.mailfrom="a b"@x.example; dkim=pass header.i=@x.example');
-    expect(r).toMatchObject({ ok: true, results: { spf: { result: "pass", mailfrom: '"a b"@x.example' }, dkim: [{ result: "pass" }] } });
+    expect(r).toMatchObject({ ok: true, results: { spf: [{ result: "pass", mailfrom: '"a b"@x.example' }], dkim: [{ result: "pass" }] } });
   });
 
   it("accepts a trailing semicolon and surrounding whitespace", () => {
