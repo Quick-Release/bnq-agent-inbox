@@ -653,6 +653,14 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
+  hasMessage(id: string): Promise<boolean> {
+    return this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* sql`SELECT 1 FROM messages WHERE id = ${id}`;
+      return rows.length > 0;
+    }));
+  }
+
   getMessage(id: string): Promise<MessageRecord | null> {
     return this.run(
       Effect.gen(function* () {

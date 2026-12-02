@@ -76,7 +76,7 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     await Promise.all([
       env.MAIL.put(r2Key, fixed.readable, {
         httpMetadata: { contentType: "message/rfc822" },
-        customMetadata: { envelopeFrom: message.from, envelopeTo: message.to },
+        customMetadata: { envelopeFrom: message.from, envelopeTo: message.to, receivedAt: String(receivedAt) },
       }),
       message.raw.pipeTo(fixed.writable),
     ]);

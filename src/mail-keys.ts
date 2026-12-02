@@ -16,8 +16,10 @@ export const prefixFromRawKey = (key: string): string => key.slice(0, -"raw.eml"
 export const attachmentKey = (inboxId: string, messageId: string, index: number): string =>
   `${messagePrefix(inboxId, messageId)}att/${index}`;
 
-/** The message id named by a raw key, or undefined if the key is not one. */
-export const messageIdFromRawKey = (key: string): string | undefined => {
-  const parts = key.split("/");
-  return parts.length === 3 && parts[0] && parts[1] && parts[2] === "raw.eml" ? parts[1] : undefined;
+/** The inbox and message named by a raw key, or undefined for other objects. */
+export const parseRawKey = (key: string): { inboxId: string; id: string } | undefined => {
+  const [inboxId, id, filename, ...rest] = key.split("/");
+  return inboxId && id && filename === "raw.eml" && rest.length === 0 ? { inboxId, id } : undefined;
 };
+
+export const messageIdFromRawKey = (key: string): string | undefined => parseRawKey(key)?.id;

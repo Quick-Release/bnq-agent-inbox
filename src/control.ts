@@ -66,6 +66,19 @@ export const inboxOwner = (inboxId: string) =>
     return rows[0];
   });
 
+export const reconciliationCursor = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ cursor: string | null }>`SELECT cursor FROM reconciliation_sweep WHERE id = 1`;
+  return row!.cursor;
+});
+
+export const advanceReconciliationCursor = (previous: string | null, next: string | null) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // An overlapping run must not overwrite progress made since it listed its page.
+    yield* sql`UPDATE reconciliation_sweep SET cursor = ${next} WHERE id = 1 AND cursor IS ${previous}`;
+  });
+
 export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRevision: number, quota: QuotaState) => {
   if (quota.revision <= knownRevision) return;
   await Effect.runPromise(Effect.gen(function* () {
