@@ -7,9 +7,17 @@ import * as SqliteMigrator from "@effect/sql-sqlite-do/SqliteMigrator";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { addressParser, decodeWords } from "postal-mime";
 import type { AuthResultsOutcome } from "./auth-results.ts";
+import { cleanDisplayName, cleanDisplayText } from "./display.ts";
 import type { Env } from "./env.ts";
+import type { TextSource } from "./parse.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
+import { utf8Prefix } from "./text.ts";
+
+const MAX_INDEXED_BODY_BYTES = 256 * 1024;
+// Twelve inline headers at this size plus the 1 MiB body fit in an 8 MB SQLite row.
+const MAX_INLINE_HEADER_BYTES = 512 * 1024;
 
 /**
  * No inbox Durable Object has been deployed yet, so the schema lives in one
@@ -33,8 +41,17 @@ const migrations = SqliteMigrator.fromRecord({
       envelope_from TEXT NOT NULL,
       envelope_to TEXT NOT NULL,
       from_header TEXT,
+      to_header TEXT,
+      cc_header TEXT,
+      reply_to TEXT,
       subject TEXT,
+      date_header TEXT,
       message_id TEXT,
+      in_reply_to TEXT,
+      references_header TEXT,
+      auto_submitted TEXT,
+      list_id TEXT,
+      content_type TEXT,
       raw_size INTEGER NOT NULL,
       received_at INTEGER NOT NULL,
       dup_key TEXT NOT NULL,
@@ -44,7 +61,10 @@ const migrations = SqliteMigrator.fromRecord({
       author_mailbox TEXT,
       authentication_verdict TEXT,
       auth_record TEXT NOT NULL,
-      body_text TEXT NOT NULL,
+      body_text TEXT,
+      text_source TEXT NOT NULL CHECK (text_source IN ('text/plain', 'html_derived', 'none')),
+      text_truncated INTEGER NOT NULL CHECK (text_truncated IN (0, 1)),
+      unparsed_code TEXT,
       -- Assigned at delivery or release; unset while quarantined.
       delivery_sequence INTEGER UNIQUE,
       delivered_at INTEGER,
@@ -52,13 +72,22 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
+    yield* sql`CREATE TABLE message_header_chunks (
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      header_name TEXT NOT NULL,
+      chunk_offset INTEGER NOT NULL,
+      value TEXT NOT NULL,
+      PRIMARY KEY (message_id, header_name, chunk_offset)
+    )`;
     // Keeps the high-water mark even if delivered messages are later deleted.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       last_value INTEGER NOT NULL
     )`;
     yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
-    yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, subject, body)`;
+    yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(
+      id UNINDEXED, subject, body, author_address, author_name, tokenize = 'unicode61 remove_diacritics 2'
+    )`;
     yield* sql`CREATE TABLE sender_policy (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mode TEXT NOT NULL CHECK (mode IN ('allowlist', 'any_authenticated'))
@@ -68,21 +97,37 @@ const migrations = SqliteMigrator.fromRecord({
   }),
 });
 
+interface MessageHeaders {
+  readonly from_header: string | null;
+  readonly to_header: string | null;
+  readonly cc_header: string | null;
+  readonly reply_to: string | null;
+  readonly subject: string | null;
+  readonly date_header: string | null;
+  readonly message_id: string | null;
+  readonly in_reply_to: string | null;
+  readonly references_header: string | null;
+  readonly auto_submitted: string | null;
+  readonly list_id: string | null;
+  readonly content_type: string | null;
+}
+
 export interface IngestInput {
   readonly id: string;
   readonly r2Key: string;
   readonly envelopeFrom: string;
   readonly envelopeTo: string;
-  readonly fromHeader: string | undefined;
+  readonly headers: MessageHeaders;
   readonly fromFields: ReadonlyArray<string>;
   readonly auth: AuthResultsOutcome;
   readonly spamScore: string | undefined;
-  readonly subject: string | undefined;
-  readonly messageId: string | undefined;
   readonly rawSize: number;
   readonly receivedAt: number;
   readonly dupKey: string;
-  readonly bodyText: string;
+  readonly bodyText: string | null;
+  readonly textSource: TextSource;
+  readonly textTruncated: boolean;
+  readonly unparsedCode: string | null;
 }
 
 export interface MessageSummary {
@@ -94,10 +139,9 @@ export interface MessageSummary {
   readonly duplicate_of: string | null;
 }
 
-export interface MessageRecord extends MessageSummary {
+export interface MessageRecord extends MessageSummary, MessageHeaders {
   readonly r2_key: string;
   readonly envelope_from: string;
-  readonly message_id: string | null;
   readonly raw_size: number;
   /** Unset for mail that was never delivered (quarantine, spec #5). */
   readonly delivery_sequence: number | null;
@@ -108,6 +152,10 @@ export interface MessageRecord extends MessageSummary {
   readonly author_mailbox: string | null;
   readonly authentication_verdict: AuthenticationVerdict | null;
   readonly auth_record: AuthRecord;
+  readonly body_text: string | null;
+  readonly text_source: TextSource;
+  readonly text_truncated: boolean;
+  readonly unparsed_code: string | null;
 }
 
 export interface PolicyActor {
@@ -189,10 +237,40 @@ const nextDeliverySequence = Effect.gen(function* () {
   return counter!.last_value;
 });
 
+/** Partition large header values without dropping any of the original text. */
+const splitStoredHeaders = (headers: MessageHeaders) => {
+  const inline = { ...headers };
+  const overflow: Array<{ header_name: keyof MessageHeaders; chunk_offset: number; value: string }> = [];
+  for (const name of Object.keys(inline) as Array<keyof MessageHeaders>) {
+    const raw = inline[name];
+    if (raw === null) continue;
+    const prefix = utf8Prefix(raw, MAX_INLINE_HEADER_BYTES);
+    inline[name] = prefix;
+    for (let offset = prefix.length; offset < raw.length;) {
+      const value = utf8Prefix(raw.slice(offset), MAX_INLINE_HEADER_BYTES);
+      overflow.push({ header_name: name, chunk_offset: offset, value });
+      offset += value.length;
+    }
+  }
+  return { inline, overflow };
+};
+
+const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
+
 const indexMessage = Effect.fnUntraced(function* (id: string) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO messages_fts (id, subject, body)
-    SELECT id, coalesce(subject, ''), body_text FROM messages WHERE id = ${id}`;
+  const [message] = yield* sql<Pick<MessageRecord, "from_header" | "subject" | "body_text" | "author_mailbox">>`
+    SELECT from_header, subject, body_text, author_mailbox FROM messages WHERE id = ${id} AND state = 'delivered'`;
+  if (!message) return;
+  const [author] = addressParser(unfoldHeader(message.from_header ?? ""));
+  const subject = cleanDisplayText(decodeWords(unfoldHeader(message.subject ?? ""))).value;
+  // Keep line breaks as word boundaries when the display clean-up strips controls.
+  const bodyPrefix = utf8Prefix(message.body_text ?? "", MAX_INDEXED_BODY_BYTES);
+  const body = cleanDisplayText(bodyPrefix.replace(/\r\n?|\n/g, " ")).value;
+  const authorAddress = cleanDisplayText(author?.address || message.author_mailbox || "").value;
+  const authorName = cleanDisplayName(author?.name ?? "").value;
+  yield* sql`INSERT INTO messages_fts (id, subject, body, author_address, author_name)
+    VALUES (${id}, ${subject}, ${body}, ${authorAddress}, ${authorName})`;
 });
 
 /** Called inside the policy transaction. An omitted allowlist releases every eligible author. */
@@ -294,19 +372,21 @@ export class InboxDO extends DurableObject<Env> {
             const delivered = decision.action === "deliver";
             const duplicateOf = yield* findDuplicate(input.dupKey, delivered);
             const deliverySequence = delivered ? yield* nextDeliverySequence : null;
+            const { inline, overflow } = splitStoredHeaders(input.headers);
             yield* sql`INSERT INTO messages ${sql.insert({
               id: input.id,
               r2_key: input.r2Key,
               envelope_from: input.envelopeFrom,
               envelope_to: input.envelopeTo,
-              from_header: input.fromHeader ?? null,
-              subject: input.subject ?? null,
-              message_id: input.messageId ?? null,
+              ...inline,
               raw_size: input.rawSize,
               received_at: input.receivedAt,
               delivery_sequence: deliverySequence,
               delivered_at: delivered ? Date.now() : null,
               body_text: input.bodyText,
+              text_source: input.textSource,
+              text_truncated: input.textTruncated ? 1 : 0,
+              unparsed_code: input.unparsedCode,
               state: delivered ? "delivered" : "quarantined",
               quarantine_reason: decision.action === "quarantine" ? decision.reason : null,
               author_mailbox: decision.mailbox,
@@ -315,6 +395,9 @@ export class InboxDO extends DurableObject<Env> {
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
+            for (const chunk of overflow) {
+              yield* sql`INSERT INTO message_header_chunks ${sql.insert({ message_id: input.id, ...chunk })}`;
+            }
             if (delivered) yield* indexMessage(input.id);
             return { stored: true, duplicateOf };
           }),
@@ -327,16 +410,24 @@ export class InboxDO extends DurableObject<Env> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release"> & {
+        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated"> & {
           auth_record: string;
           release_policy_change_id: number | null;
+          text_truncated: 0 | 1;
         }>`
-          SELECT id, r2_key, envelope_from, envelope_to, from_header, subject, message_id,
+          SELECT id, r2_key, envelope_from, envelope_to,
+                 from_header, to_header, cc_header, reply_to, subject, date_header, message_id, in_reply_to,
+                 references_header, auto_submitted, list_id, content_type,
                  raw_size, received_at, delivery_sequence, delivered_at, duplicate_of, state, quarantine_reason,
-                 author_mailbox, authentication_verdict, auth_record, release_policy_change_id
+                 author_mailbox, authentication_verdict, auth_record, body_text, text_source, text_truncated, unparsed_code,
+                 release_policy_change_id
           FROM messages WHERE id = ${id}`;
         if (!rows[0]) return null;
-        const { auth_record, release_policy_change_id, ...message } = rows[0];
+        const { auth_record, release_policy_change_id, text_truncated, ...message } = rows[0];
+        const overflow = yield* sql<{ header_name: keyof MessageHeaders; value: string }>`
+          SELECT header_name, value FROM message_header_chunks WHERE message_id = ${id}
+          ORDER BY header_name, chunk_offset`;
+        for (const { header_name, value } of overflow) message[header_name] = (message[header_name] ?? "") + value;
         let release: MessageRecord["release"] = null;
         if (release_policy_change_id !== null) {
           const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
@@ -347,7 +438,7 @@ export class InboxDO extends DurableObject<Env> {
             policy_change: { ...policyChange!, change: JSON.parse(policyChange!.change) as PolicyChange },
           };
         }
-        return { ...message, auth_record: JSON.parse(auth_record) as AuthRecord, release };
+        return { ...message, auth_record: JSON.parse(auth_record) as AuthRecord, text_truncated: text_truncated === 1, release };
       }),
     );
   }

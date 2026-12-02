@@ -5,16 +5,23 @@
 import { Effect } from "effect";
 import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
-import { headerFields, readCloudflareAuthResults } from "./auth-results.ts";
+import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { messageIdFromRawKey, rawKey } from "./mail-keys.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
+import { utf8Prefix } from "./text.ts";
 
 /** One generic reason for address refusals, so senders cannot probe addresses (ADR 0007). */
 const ADDRESS_REJECT_REASON = "Address not accepted";
+const MAX_STORED_TEXT_BYTES = 1024 * 1024;
+
+const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
+  "from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to",
+  "references", "auto-submitted", "list-id", "content-type",
+]);
 
 const log = (event: string, fields: Record<string, unknown>) =>
   console.log(JSON.stringify({ event, ...fields }));
@@ -92,12 +99,18 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
   // One buffer for both: the header split and the key read views of it, and
   // postal-mime uses an ArrayBuffer as is (spike 0003).
   const rawBuffer = await object.arrayBuffer();
-  const parsed = splitMessage(new Uint8Array(rawBuffer));
-  const dupKey = await duplicateKey(body.envelopeFrom, parsed);
+  const raw = splitMessage(new Uint8Array(rawBuffer));
+  const dupKey = await duplicateKey(body.envelopeFrom, raw);
+  const fromFields: string[] = [];
+  const headers = new Map<string, string>();
+  for (const { name, value } of rawHeaderFields(raw.headerText)) {
+    if (name === "from") fromFields.push(value);
+    if (MESSAGE_HEADER_NAMES.has(name) && !headers.has(name)) headers.set(name, value);
+  }
+  const rawHeader = (name: string) => headers.get(name) ?? null;
   const outcome = await parseMessage(rawBuffer);
-  const bodyText = outcome.ok
-    ? (outcome.text ?? "").slice(0, 64 * 1024)
-    : new TextDecoder().decode(parsed.body.subarray(0, 64 * 1024));
+  const text = outcome.ok ? outcome.text : undefined;
+  const bodyText = text === undefined ? null : utf8Prefix(text, MAX_STORED_TEXT_BYTES);
   log("consume.parsed", {
     rawSize: body.rawSize,
     unparsed: outcome.ok ? null : outcome.unparsed,
@@ -111,16 +124,30 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     r2Key: body.r2Key,
     envelopeFrom: body.envelopeFrom,
     envelopeTo: body.envelopeTo,
-    fromHeader: header(parsed, "From"),
-    fromFields: headerFields(parsed.headerText, "From"),
-    auth: readCloudflareAuthResults(parsed.headerText),
-    spamScore: header(parsed, "X-CF-SpamH-Score"),
-    subject: header(parsed, "Subject"),
-    messageId: header(parsed, "Message-ID"),
+    headers: {
+      from_header: rawHeader("from"),
+      to_header: rawHeader("to"),
+      cc_header: rawHeader("cc"),
+      reply_to: rawHeader("reply-to"),
+      subject: rawHeader("subject"),
+      date_header: rawHeader("date"),
+      message_id: rawHeader("message-id"),
+      in_reply_to: rawHeader("in-reply-to"),
+      references_header: rawHeader("references"),
+      auto_submitted: rawHeader("auto-submitted"),
+      list_id: rawHeader("list-id"),
+      content_type: rawHeader("content-type"),
+    },
+    fromFields,
+    auth: readCloudflareAuthResults(raw.headerText),
+    spamScore: header(raw, "X-CF-SpamH-Score"),
     rawSize: body.rawSize,
     receivedAt: body.receivedAt,
     dupKey,
     bodyText,
+    textSource: outcome.ok ? outcome.textSource : "none",
+    textTruncated: text !== undefined && bodyText !== text,
+    unparsedCode: outcome.ok ? null : outcome.unparsed,
   });
   log("consume.stored", { inboxId: body.inboxId, id, ...result, lagMs: Date.now() - body.receivedAt });
 };

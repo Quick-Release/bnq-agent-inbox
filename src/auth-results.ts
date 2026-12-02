@@ -69,7 +69,7 @@ interface RawField {
  * first empty line (CRLF or LF). A value keeps its folding (line breaks and
  * the whitespace after them); leading whitespace after the colon is dropped.
  */
-function* fieldsOf(block: string): Generator<RawField> {
+export function* rawHeaderFields(block: string): Generator<RawField> {
   let pos = 0;
   let current: { name: string; start: number; end: number } | undefined;
   while (pos < block.length) {
@@ -95,7 +95,7 @@ function* fieldsOf(block: string): Generator<RawField> {
 export const headerFields = (block: string, name: string): string[] => {
   const wanted = name.toLowerCase();
   const out: string[] = [];
-  for (const f of fieldsOf(block)) if (f.name === wanted) out.push(f.value);
+  for (const f of rawHeaderFields(block)) if (f.name === wanted) out.push(f.value);
   return out;
 };
 
@@ -104,7 +104,7 @@ export const headerFields = (block: string, name: string): string[] => {
  * the first empty line; text after it is ignored).
  */
 export const readCloudflareAuthResults = (block: string): AuthResultsOutcome => {
-  for (const f of fieldsOf(block)) {
+  for (const f of rawHeaderFields(block)) {
     if (f.name !== "authentication-results") continue;
     if ("authentication-results:".length + f.value.length > AUTH_RESULTS_MAX_LENGTH) return { ok: false, reason: "too_long" };
     const parsed = parseAuthenticationResults(f.value);
