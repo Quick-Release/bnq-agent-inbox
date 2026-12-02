@@ -127,7 +127,11 @@ provisioned again, so a new owner never receives a previous owner's mail.
   points only at delivered messages, so it never reveals a quarantined id;
   quarantined mail may point at any message; a release recomputes it.
 - **Inbox inactive in flight:** the consumer deletes the raw object (and any
-  attachment objects) and acks, so a deleted inbox keeps no orphans.
+  attachment objects) and acks, so a deleted inbox keeps no orphans. The
+  consumer checks once, before parsing, so mail already past that check can
+  still write objects; deleting an inbox (unit 01) must therefore sweep the
+  inbox's whole R2 prefix after marking it inactive (amended 2026-12-02,
+  #10).
 - **Safety nets are in the Ingestion unit:** a scheduled sweep re-enqueues raw
   objects older than one hour with no DO row (idempotent: the message id comes
   from the R2 key), which also retries dead-lettered mail; the DLQ consumer

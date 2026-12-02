@@ -23,6 +23,10 @@ Stored in the EU (D1, R2, DO and Queues); processing is not restricted
 - **R2 layout:** `<inboxId>/<messageId>/raw.eml` and
   `<inboxId>/<messageId>/att/<n>`; a message and an inbox are each one prefix.
   Encryption stays a step 6 decision.
+- **Attachments** are one R2 object each under `att/<n>`, written before
+  the DO row. Size and SHA-256 describe the stored bytes, which are the
+  decoded part, except calendar parts: postal-mime stores those as UTF-8 with
+  LF line endings, so their hash does not match the original part (#10).
 - **Body text** lives in the DO as derived text (raw values, cleaned when
   read) up to 1 MiB, with a `text_truncated` flag; HTML is not stored apart
   from the raw MIME.

@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { isRiskyAttachment } from "../src/attachments.ts";
 import { describe, expect, it } from "vitest";
 import { inboxStub } from "../src/inbox-do.ts";
 import { attachmentKey, messageIdFromRawKey, messagePrefix } from "../src/mail-keys.ts";
@@ -202,5 +203,15 @@ describe("attachments at ingestion", () => {
     });
     const stored = await env.MAIL.list({ prefix: messagePrefix(inboxId, id) });
     expect(stored.objects.map(({ key }) => key)).toEqual([r2Key]);
+  });
+});
+
+describe("risky attachment label (pure)", () => {
+  it("is not bypassed by what Windows drops when saving a file", () => {
+    for (const name of ["invoice.exe.", "invoice.EXE ", "invoice.exe. . ", "x.exe::$DATA", "x.exe:stream", "pay.msix", "disk.vhdx"]) {
+      expect(isRiskyAttachment(name, "application/octet-stream"), name).toBe(true);
+    }
+    expect(isRiskyAttachment("report.pdf.", "application/pdf")).toBe(false);
+    expect(isRiskyAttachment(null, "application/x-zip")).toBe(true);
   });
 });
