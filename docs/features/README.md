@@ -73,7 +73,8 @@ From the 2026-12-01 design review:
    (ADRs 0001 and 0005 accepted). Was: reject text
    senders see, retries and duplicates, raw bytes across attempts, auth
    headers, apex catch-all with literal reserved rules.
-2. **Walking skeleton on the real stack (14, 03, 04):** Alchemy Worker with
+2. **Walking skeleton on the real stack (14, 03, 04)** — plan in
+   [spike 0002](../spikes/0002-walking-skeleton.md): Alchemy Worker with
    `email()`, EU Queue, R2, D1 and a SQLite DO with Effect inside, plus a
    Wrangler Worker calling the provisioning entrypoint, deployed to staging.
 3. **Ingestion idempotency and memory (03):** canonical duplicate key, corpus
