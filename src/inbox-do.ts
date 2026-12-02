@@ -186,6 +186,9 @@ export class InboxDO extends DurableObject<Env> {
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
+            // ADR 0005: a delivered message may only be flagged as a duplicate of
+            // delivered mail, so it never reveals a quarantined id; quarantined
+            // mail may match any message.
             const dup = yield* sql<{ id: string }>`
               SELECT id FROM messages WHERE dup_key = ${input.dupKey} AND (${delivered ? 0 : 1} OR state = 'delivered')
               ORDER BY received_at, id LIMIT 1`;

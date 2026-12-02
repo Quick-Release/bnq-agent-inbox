@@ -102,14 +102,14 @@ describe("decideSenderPolicy: quarantine", () => {
 
   it("dmarc_not_pass: fail, temperror, permerror, or no dmarc result at all", () => {
     for (const r of ["fail", "temperror", "permerror"]) {
-      expect(q({ auth: auth(r, "corp.example") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
+      expect(q({ auth: auth(r, "corp.example") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass", verdict: null });
     }
     const noDmarc = readCloudflareAuthResults("Authentication-Results: mx.cloudflare.net; dkim=pass header.d=corp.example\r\n");
     expect(q({ auth: noDmarc })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
   });
 
   it("dmarc_not_pass: a pass without header.from", () => {
-    expect(q({ auth: auth("pass") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass" });
+    expect(q({ auth: auth("pass") })).toMatchObject({ action: "quarantine", reason: "dmarc_not_pass", verdict: null });
   });
 
   it("from_field_count: no From field, or two", () => {

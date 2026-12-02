@@ -108,7 +108,9 @@ export const decideSenderPolicy = ({ auth, fromFields, mode, allowlist }: Policy
   const headerFrom = dmarc?.headerFrom === undefined ? undefined : normaliseDomain(dmarc.headerFrom);
   const aligned = dmarc?.result === "none" && headerFrom !== undefined && author !== undefined &&
     hasExactAlignment(auth.results, author.domain);
-  const verdict = dmarc?.result === "pass" ? "dmarc_pass" : aligned ? "aligned_no_dmarc" : null;
+  // A verdict says what the mail proved about its author domain, so without
+  // `header.from` there is none, whatever the dmarc result.
+  const verdict = headerFrom === undefined ? null : dmarc?.result === "pass" ? "dmarc_pass" : aligned ? "aligned_no_dmarc" : null;
   if (headerFrom === undefined || verdict === null) return quarantine("dmarc_not_pass", verdict);
   if (fromFields.length !== 1) return quarantine("from_field_count", verdict);
   if (!author || mailbox === null) return quarantine("from_mailbox_count", verdict);
