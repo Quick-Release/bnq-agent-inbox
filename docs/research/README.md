@@ -191,4 +191,4 @@ operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4).
 | 2026-12-02 | Index extended with the build pipeline (four spec units) and the build path | `e9d3c52` |
 | 2026-12-02 | Step 3 reading (ingestion note); spike 0003 planned | `6b5a653` |
 | 2026-12-02 | Spike 0003 run and torn down; streaming `email()`, duplicate key, postal-mime limits on `main`; ADR 0005 amended | `dcd1d33` |
-| 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | (uncommitted) |
+| 2026-12-02 | Step 4 reading: threat-model note; spike 0004 next | `5739759` |
