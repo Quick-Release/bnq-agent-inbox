@@ -60,7 +60,7 @@ _Avoid_: Spam, junk, rejected (rejection is an SMTP refusal; quarantine is accep
 The first check a **quarantined** message failed, such as `not_allowlisted` or `dmarc_not_pass`.
 
 **Releasable**:
-A **quarantined** message whose only failure was `not_allowlisted`: it authenticated, but its author was not trusted yet. No other quarantine reason is ever releasable.
+A **quarantined** message, not a **quarantine stub**, whose only failure was `not_allowlisted`: it authenticated, but its author was not trusted yet. No other quarantine reason, and no stub, is ever releasable.
 
 **Release**:
 Moving a **releasable** message to **delivered** because Banquinha widened the **sender policy** (added its author to the **allowlist**, or switched the **policy mode**). It happens only as a side effect of a policy change, never per message and never by an agent; to agents a released message is new mail.
@@ -90,7 +90,10 @@ The largest raw message any **inbox** accepts; bigger mail is refused before the
 How much **delivered** mail one **inbox** may hold; over it, new mail is deferred, so senders retry later. **Quarantined** mail counts against the **quarantine budget** instead.
 
 **Quarantine budget**:
-A separate, smaller allowance for **quarantined** mail in one **inbox**, so unwanted senders cannot use up its **storage quota**. When it is full, non-**releasable** mail gives way first; what still does not fit becomes a **quarantine stub**.
+A separate, smaller allowance for **quarantined** mail in one **inbox**, so unwanted senders cannot use up its **storage quota**. When it is full, non-**releasable** mail gives way first (**eviction**); what still does not fit becomes a **quarantine stub**. Stubs do not count against it.
+
+**Eviction**:
+Turning an older non-**releasable** **quarantined** message into a **quarantine stub** to make room in the **quarantine budget** for a new one; done only when it actually makes room. Every eviction is also a stub.
 
 ## Agents
 

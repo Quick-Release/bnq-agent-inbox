@@ -157,7 +157,12 @@ permanent), plain drop-oldest (a spoofing flood evicts the releasable mail).
 release, including when its reason is `not_allowlisted`. Only full quarantined
 messages count toward budget usage. `listQuarantine` reports that usage and
 cumulative counts of stubs and evictions for the inbox. Every eviction also
-counts as a stub.
+counts as a stub. Eviction is all or nothing: if evicting every non-releasable
+message would still not make room (or the message is bigger than the whole
+budget), nothing is evicted and the new message becomes the stub, so content
+is never dropped without admitting the new message. `listQuarantine` marks
+each stub (`body_dropped`), so Banquinha can tell what an allowlist change
+would release.
 
 The inbox DO commits the stub and its R2 cleanup record together. After the
 commit, the queue consumer deletes the recorded prefixes and retries R2

@@ -24,6 +24,8 @@ const MAX_INDEXED_BODY_BYTES = 256 * 1024;
 const QUARANTINE_CLEANUP_GRACE_MS = 16 * 60_000;
 const QUARANTINE_CLEANUP_RETRY_MS = 60_000;
 const QUARANTINE_CLEANUP_BATCH_SIZE = 50;
+/** Delay before the alarm takes the next batch when the last one fully succeeded. */
+const QUARANTINE_CLEANUP_NEXT_BATCH_MS = 1_000;
 
 /**
  * No inbox Durable Object has been deployed yet, so the schema lives in one
@@ -279,7 +281,7 @@ export interface QuarantineCursor {
 }
 
 type QuarantineMetadata = Pick<MessageRecord,
-  "author_mailbox" | "authentication_verdict" | "quarantine_reason" | "raw_size" | "received_at"
+  "author_mailbox" | "authentication_verdict" | "quarantine_reason" | "raw_size" | "received_at" | "body_dropped"
 >;
 
 interface AuthRecord {
@@ -376,16 +378,23 @@ const makeQuarantineRoom = Effect.fnUntraced(function* (
   let bytes = usage.bytes + rawSize;
   let messages = usage.messages + 1;
   if (bytes <= budget.bytes && messages <= budget.messages) return true;
+  // A message bigger than the whole budget can never fit: evict nothing.
+  if (rawSize > budget.bytes) return false;
   const candidates = yield* sql<{ id: string; raw_size: number }>`SELECT id, raw_size FROM messages
     WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted'
     ORDER BY received_at, id`;
-  for (const candidate of candidates) {
-    yield* stubQuarantinedMessage(candidate.id, cleanup, true);
-    bytes -= candidate.raw_size;
+  // Find the shortest run of oldest candidates that makes room before
+  // touching any of them, so eviction never drops content without admitting
+  // the new message (ADR 0007).
+  let needed = 0;
+  while (needed < candidates.length && (bytes > budget.bytes || messages > budget.messages)) {
+    bytes -= candidates[needed]!.raw_size;
     messages--;
-    if (bytes <= budget.bytes && messages <= budget.messages) return true;
+    needed++;
   }
-  return false;
+  if (bytes > budget.bytes || messages > budget.messages) return false;
+  for (const candidate of candidates.slice(0, needed)) yield* stubQuarantinedMessage(candidate.id, cleanup, true);
+  return true;
 });
 
 const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubKey?: string) {
@@ -613,13 +622,15 @@ export class InboxDO extends DurableObject<Env> {
         WHERE recheck_at <= ${Date.now()} ORDER BY recheck_at, prefix LIMIT ${QUARANTINE_CLEANUP_BATCH_SIZE}`;
     }));
     const deleted: string[] = [];
+    const failed: string[] = [];
     for (const { prefix } of batch) {
       try {
         await deletePrefix(this.env.MAIL, prefix);
         deleted.push(prefix);
       } catch (error) {
+        // Push only this prefix back, so one failing prefix cannot block the rest.
         console.error(JSON.stringify({ event: "quarantine.cleanup-failed", prefix, error: String(error) }));
-        break;
+        failed.push(prefix);
       }
     }
     await this.run(Effect.gen(function* () {
@@ -628,13 +639,16 @@ export class InboxDO extends DurableObject<Env> {
         if (deleted.length > 0) {
           yield* sql`DELETE FROM quarantine_cleanup WHERE prefix IN (SELECT value FROM json_each(${JSON.stringify(deleted)}))`;
         }
+        if (failed.length > 0) {
+          yield* sql`UPDATE quarantine_cleanup SET recheck_at = ${Date.now() + QUARANTINE_CLEANUP_RETRY_MS}
+            WHERE prefix IN (SELECT value FROM json_each(${JSON.stringify(failed)}))`;
+        }
         const [next] = yield* sql<{ recheck_at: number }>`SELECT recheck_at FROM quarantine_cleanup ORDER BY recheck_at LIMIT 1`;
         if (!next) {
           yield* Effect.promise(() => storage.deleteAlarm());
           return;
         }
-        const delay = deleted.length < batch.length ? QUARANTINE_CLEANUP_RETRY_MS : 1_000;
-        yield* Effect.promise(() => storage.setAlarm(Math.max(Date.now() + delay, next.recheck_at)));
+        yield* Effect.promise(() => storage.setAlarm(Math.max(Date.now() + QUARANTINE_CLEANUP_NEXT_BATCH_MS, next.recheck_at)));
       }));
     }));
   }
@@ -690,13 +704,14 @@ export class InboxDO extends DurableObject<Env> {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const before = cursor ? sql`AND (received_at, id) < (${cursor.receivedAt}, ${cursor.id})` : sql``;
-        const rows = yield* sql<QuarantineMetadata & { id: string }>`
-          SELECT id, author_mailbox, authentication_verdict, quarantine_reason, raw_size, received_at
+        const rows = yield* sql<Omit<QuarantineMetadata, "body_dropped"> & { id: string; body_dropped: 0 | 1 }>`
+          SELECT id, author_mailbox, authentication_verdict, quarantine_reason, raw_size, received_at, body_dropped
           FROM messages WHERE state = 'quarantined' ${before}
           ORDER BY received_at DESC, id DESC LIMIT ${limit + 1}`;
         const last = rows.length > limit ? rows[limit - 1] : undefined;
         return {
-          messages: rows.slice(0, limit).map(({ id: _id, ...metadata }) => metadata),
+          messages: rows.slice(0, limit).map(({ id: _id, body_dropped, ...metadata }): QuarantineMetadata =>
+            ({ ...metadata, body_dropped: body_dropped === 1 })),
           nextCursor: last ? { receivedAt: last.received_at, id: last.id } : null,
           usage: yield* readQuarantineUsage,
         };

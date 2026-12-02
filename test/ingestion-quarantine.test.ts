@@ -55,6 +55,30 @@ describe("quarantine budget", () => {
     });
   });
 
+  it("evicts nothing when evicting every non-releasable message would still not make room", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-futile" }));
+    const to = "budget-futile@example.test";
+    const spoofed = mailWithAttachment(to, "spoofed", "spoofed@outside.test", "fail");
+    const smallEnv = withBudget(env, { bytes: 8192, messages: 3 });
+    const supplierA = await acceptAndConsume(to, authenticatedMime(to, "supplier a", "invoice a"), smallEnv);
+    const supplierB = await acceptAndConsume(to, authenticatedMime(to, "supplier b", "invoice b"), smallEnv);
+    const spoof = await acceptAndConsume(to, spoofed, smallEnv);
+
+    // Releasable mail fills most of the budget: evicting the one spoofed message
+    // frees a slot, but not enough bytes for this large releasable message.
+    const big = await acceptAndConsume(to, authenticatedMime(to, "big supplier", "x".repeat(7500)), smallEnv);
+
+    expect(await env.MAIL.head(spoof.r2Key)).not.toBeNull();
+    expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(spoof.r2Key)!)).toMatchObject({ body_dropped: false });
+    expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(big.r2Key)!)).toMatchObject({ body_dropped: true });
+    const listed = await env.CLIENT_A.listQuarantine(inboxId);
+    expect(listed).toMatchObject({ usage: { evictions: 0, stubs: 1 } });
+    const { messages } = listed as unknown as { messages: ReadonlyArray<{ body_dropped: boolean }> };
+    expect(messages.map((m) => m.body_dropped).sort()).toEqual([false, false, false, true]);
+    expect(await env.MAIL.head(supplierA.r2Key)).not.toBeNull();
+    expect(await env.MAIL.head(supplierB.r2Key)).not.toBeNull();
+  });
+
   it("evicts as many messages as a new message needs under the byte budget", async () => {
     const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-bytes" }));
     const to = "budget-bytes@example.test";
@@ -95,11 +119,11 @@ describe("quarantine budget", () => {
       messages: [
         {
           author_mailbox: "other@outside.test", authentication_verdict: "dmarc_pass", quarantine_reason: "not_allowlisted",
-          raw_size: dropped.rawSize, received_at: dropped.receivedAt,
+          raw_size: dropped.rawSize, received_at: dropped.receivedAt, body_dropped: true,
         },
         {
           author_mailbox: "sender@outside.test", authentication_verdict: "dmarc_pass", quarantine_reason: "not_allowlisted",
-          raw_size: kept.rawSize, received_at: kept.receivedAt,
+          raw_size: kept.rawSize, received_at: kept.receivedAt, body_dropped: false,
         },
       ],
     });
