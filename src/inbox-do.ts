@@ -19,6 +19,7 @@ import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type 
 import { utf8Prefix } from "./text.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
+const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
 // Queue consumers have a 15-minute wall time limit. By this check any
 // consumer that saw a full message before it was stubbed has finished.
 const QUARANTINE_CLEANUP_GRACE_MS = 16 * 60_000;
@@ -83,6 +84,8 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
+    yield* sql`CREATE INDEX messages_quarantine_full_arrival ON messages(received_at, id)
+      WHERE state = 'quarantined' AND body_dropped = 0`;
     yield* sql`CREATE INDEX messages_quarantine_releasable ON messages(received_at, id)
       WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason = 'not_allowlisted'`;
     yield* sql`CREATE INDEX messages_quarantine_evictable ON messages(received_at, id)
@@ -363,9 +366,18 @@ const stubQuarantinedMessage = Effect.fnUntraced(function* (
     WHERE id = ${id} AND state = 'quarantined' AND body_dropped = 0 RETURNING r2_key`;
   if (!stub) return;
   yield* sql`DELETE FROM attachments WHERE message_id = ${id}`;
+  const prefix = prefixFromRawKey(stub.r2_key);
   yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
-    VALUES (${prefixFromRawKey(stub.r2_key)}, ${cleanup.ingestId}, ${cleanup.recheckAt})`;
+    VALUES (${prefix}, ${cleanup.ingestId}, ${cleanup.recheckAt})`;
   if (evicted) yield* sql`UPDATE quarantine_usage SET evictions = evictions + 1 WHERE id = 1`;
+  return prefix;
+});
+
+const scheduleQuarantineCleanup = Effect.fnUntraced(function* (storage: DurableObjectStorage, recheckAt: number) {
+  const alarm = yield* Effect.promise(() => storage.getAlarm());
+  if (alarm === null || alarm > recheckAt) {
+    yield* Effect.promise(() => storage.setAlarm(recheckAt));
+  }
 });
 
 const makeQuarantineRoom = Effect.fnUntraced(function* (
@@ -525,6 +537,35 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
+  /** Stubs one batch, oldest first, and returns the prefixes for immediate R2 cleanup. */
+  expireQuarantine(now: number, expirySeconds: number): Promise<string[]> {
+    const storage = this.ctx.storage;
+    return this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const cutoff = now - expirySeconds * 1000;
+        const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
+          WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
+          ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
+        const recheckAt = Date.now() + QUARANTINE_CLEANUP_GRACE_MS;
+        const prefixes: string[] = [];
+        for (const { id } of candidates) {
+          const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
+          if (prefix !== undefined) prefixes.push(prefix);
+        }
+        if (prefixes.length > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        return prefixes;
+      }));
+    }));
+  }
+
+  refreshQuota(quota: IngestionLimits["storageQuota"]): Promise<QuotaState> {
+    return this.run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(refreshQuotaState(quota));
+    }));
+  }
+
   /** Stores one message, applies its budget and records any R2 cleanup atomically. */
   ingest(input: IngestInput, limits: Pick<IngestionLimits, "storageQuota" | "quarantineBudget">): Promise<IngestResult> {
     const { storageQuota, quarantineBudget } = limits;
@@ -579,12 +620,7 @@ export class InboxDO extends DurableObject<Env> {
             }
             if (delivered) yield* indexMessage(input.id);
             const cleanupPrefixes = delivered ? [] : yield* readCleanupPrefixes(input.id);
-            if (cleanupPrefixes.length > 0) {
-              const alarm = yield* Effect.promise(() => storage.getAlarm());
-              if (alarm === null || alarm > cleanup.recheckAt) {
-                yield* Effect.promise(() => storage.setAlarm(cleanup.recheckAt));
-              }
-            }
+            if (cleanupPrefixes.length > 0) yield* scheduleQuarantineCleanup(storage, cleanup.recheckAt);
             return {
               stored: true, duplicateOf, quota: yield* refreshQuotaState(storageQuota),
               cleanupPrefixes,

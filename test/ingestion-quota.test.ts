@@ -1,4 +1,4 @@
-import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, createScheduledController, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env, IngestionLimits } from "../src/env.ts";
 import worker from "../src/index.ts";
@@ -92,6 +92,23 @@ describe("delivered storage quota", () => {
     await acceptAndConsume(to, raw, smallEnv);
     await acceptAndConsume(to, raw, smallEnv);
     await expect(worker.email(fakeEmail(to, raw).message, smallEnv)).rejects.toThrow("Inbox storage quota exceeded");
+  });
+
+  it("resumes accepting mail after the scheduled job sees a higher configured quota", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-scheduled");
+    const to = "quota-scheduled@example.test";
+    const raw = authenticatedMime(to, "Stored", "Hello");
+    const smallEnv = withQuota(env, { bytes: 1024 ** 3, messages: 1 });
+    await acceptAndConsume(to, raw, smallEnv);
+    await acceptAndConsume(to, raw, smallEnv);
+
+    const raisedQuotaEnv = withQuota(env, { bytes: 1024 ** 3, messages: 3 });
+    const { testEnv } = captureEnqueuedMail(raisedQuotaEnv);
+    await expect(worker.email(fakeEmail(to, raw).message, testEnv)).rejects.toThrow("Inbox storage quota exceeded");
+
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() }), testEnv);
+
+    expect(await acceptAndConsume(to, raw, raisedQuotaEnv)).toMatchObject({ inboxId });
   });
 
   it("retries a failed quota publication after storing the delivery", async () => {

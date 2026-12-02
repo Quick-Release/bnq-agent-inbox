@@ -72,6 +72,12 @@ export const activeInboxIds = Effect.gen(function* () {
   return rows.map(({ id }) => id);
 });
 
+export const overQuotaInboxes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{ id: string; quota_revision: number }>`
+    SELECT id, quota_revision FROM inboxes WHERE over_quota = 1`;
+});
+
 export const reserveReconciliationAttempt = (r2Key: string, limit: number, now: number, spacingMs: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -124,7 +130,7 @@ export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRe
   if (quota.revision <= knownRevision) return;
   await Effect.runPromise(Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    // Both the consumer and provisioning can publish. An older response can arrive last.
+    // An older response can arrive last when different callers publish.
     yield* sql`UPDATE inboxes SET over_quota = ${quota.overQuota ? 1 : 0}, quota_revision = ${quota.revision}
       WHERE id = ${inboxId} AND quota_revision < ${quota.revision}`;
   }).pipe(Effect.provide(ControlLayer(db))));
