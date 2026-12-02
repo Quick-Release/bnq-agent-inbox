@@ -89,7 +89,7 @@ provisioned again, so a new owner never receives a previous owner's mail.
   `exceededCpu` at about 10 ms CPU), and one out-of-memory kill took other
   invocations in the same isolate with it. Every message was stored on a retry
   (within 2 minutes). Monitor `email` outcomes by rate.
-- A kill can leave an R2 object with no queue pointer. The reconciliation sweep
+- (Amended 2026-12-02, #15.) A kill can leave an R2 object with no queue pointer. The reconciliation sweep
   can enqueue that object with the same id. If an SMTP retry creates a second
   raw object, it has its own id and can be flagged as a probable duplicate.
 - Tests: `test/duplicate-key.test.ts`, `test/parse.test.ts`.

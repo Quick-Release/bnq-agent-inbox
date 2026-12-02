@@ -73,6 +73,10 @@ _Avoid_: Tombstone (that is a deleted **address**)
 **Unparsed**:
 A stored message too malformed or too large in structure to parse; it still goes through the **sender policy** and, if delivered, shows agents its metadata and authentication but no body or attachments.
 
+**Delivery sequence**:
+The order in which mail became **delivered** in one **inbox**, counting **release** as delivery; agents follow new mail by it, never by arrival time.
+_Avoid_: Arrival order, received order
+
 **Probable duplicate**:
 A message whose content and originator headers match an earlier one in the same **inbox**; flagged, never dropped.
 _Avoid_: Duplicate (it may be a deliberate resend)

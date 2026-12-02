@@ -23,26 +23,18 @@ const migrations = SqliteMigrator.fromRecord({
       raw_size INTEGER NOT NULL,
       received_at INTEGER NOT NULL,
       dup_key TEXT NOT NULL,
-      duplicate_of TEXT
+      duplicate_of TEXT,
+      -- Assigned at delivery; quarantined messages leave it unset until release.
+      delivery_sequence INTEGER UNIQUE
     )`;
-    yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
-    yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, subject, body)`;
-  }),
-  "2_delivery_sequence": Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    // Future quarantined messages can leave the sequence unset until release.
-    yield* sql`ALTER TABLE messages ADD COLUMN delivery_sequence INTEGER`;
-    yield* sql`WITH ordered AS (
-      SELECT id, ROW_NUMBER() OVER (ORDER BY received_at, id) AS sequence FROM messages
-    )
-    UPDATE messages SET delivery_sequence = ordered.sequence FROM ordered WHERE messages.id = ordered.id`;
-    yield* sql`CREATE UNIQUE INDEX messages_delivery_sequence ON messages(delivery_sequence)`;
-    // Keep the high-water mark even if delivered messages are later deleted.
+    // Keeps the high-water mark even if delivered messages are later deleted.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       last_value INTEGER NOT NULL
     )`;
-    yield* sql`INSERT INTO delivery_counter (id, last_value) SELECT 1, COUNT(*) FROM messages`;
+    yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
+    yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
+    yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, subject, body)`;
   }),
 });
 
@@ -74,7 +66,8 @@ export interface MessageRecord extends MessageSummary {
   readonly envelope_from: string;
   readonly message_id: string | null;
   readonly raw_size: number;
-  readonly delivery_sequence: number;
+  /** Unset for mail that was never delivered (quarantine, spec #5). */
+  readonly delivery_sequence: number | null;
 }
 
 export class InboxDO extends DurableObject<Env> {
@@ -112,7 +105,7 @@ export class InboxDO extends DurableObject<Env> {
             const existing = yield* sql<{ id: string }>`SELECT id FROM messages WHERE id = ${input.id}`;
             if (existing.length > 0) return { stored: false, duplicateOf: null };
             const dup = yield* sql<{ id: string }>`
-              SELECT id FROM messages WHERE dup_key = ${input.dupKey} ORDER BY received_at LIMIT 1`;
+              SELECT id FROM messages WHERE dup_key = ${input.dupKey} ORDER BY received_at, id LIMIT 1`;
             const duplicateOf = dup[0]?.id ?? null;
             const counter = yield* sql<{ last_value: number }>`
               UPDATE delivery_counter SET last_value = last_value + 1 WHERE id = 1 RETURNING last_value`;

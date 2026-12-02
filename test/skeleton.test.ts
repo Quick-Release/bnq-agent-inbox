@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { IngestMessage } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
+import { messageIdFromRawKey } from "../src/mail-keys.ts";
 
 const mime = (to: string, subject: string, body: string) =>
   [
@@ -100,7 +101,7 @@ describe("walking skeleton (local)", () => {
         expect(rejected).toEqual([]);
         expect(sent).toHaveLength(1);
         const key = sent[0]!.r2Key;
-        const id = key.split("/")[1]!;
+        const id = messageIdFromRawKey(key)!;
         expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         expect(Number.parseInt(id.slice(0, 13).replace("-", ""), 16)).toBe(receivedAt);
         expect(key).toBe(`${inboxId}/${id}/raw.eml`);
@@ -131,8 +132,8 @@ describe("walking skeleton (local)", () => {
     ].join("\r\n");
     const first = (await accept(to, raw)).sent[0]!;
     const second = (await accept(to, raw)).sent[0]!;
-    const firstId = first.r2Key.split("/")[1]!;
-    const secondId = second.r2Key.split("/")[1]!;
+    const firstId = messageIdFromRawKey(first.r2Key)!;
+    const secondId = messageIdFromRawKey(second.r2Key)!;
 
     expect(await inbox.getMessage(firstId)).toBeNull();
     expect((await consume(second)).explicitAcks).toHaveLength(1);
@@ -163,14 +164,14 @@ describe("walking skeleton (local)", () => {
     const inbox = inboxStub(env, inboxId);
     const to = "queue-replay@example.test";
     const pointer = (await accept(to, mime(to, "replayed message", "hello kestrel"))).sent[0]!;
-    const id = pointer.r2Key.split("/")[1]!;
+    const id = messageIdFromRawKey(pointer.r2Key)!;
 
     expect((await consume(pointer)).explicitAcks).toHaveLength(1);
     expect((await consume(pointer)).explicitAcks).toHaveLength(1);
     expect(await inbox.getMessage(id)).toMatchObject({ delivery_sequence: 1, duplicate_of: null });
 
     const next = (await accept(to, mime(to, "next message", "hello heron"))).sent[0]!;
-    const nextId = next.r2Key.split("/")[1]!;
+    const nextId = messageIdFromRawKey(next.r2Key)!;
     expect((await consume(next)).explicitAcks).toHaveLength(1);
     expect(await inbox.getMessage(nextId)).toMatchObject({ delivery_sequence: 2 });
     const list = await env.CLIENT_A.listMessages(inboxId);

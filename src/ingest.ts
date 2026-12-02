@@ -8,6 +8,7 @@ import { normaliseRecipient } from "./address.ts";
 import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
+import { messageIdFromRawKey, rawKey } from "./mail-keys.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
 
@@ -31,7 +32,7 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
 
   const receivedAt = Date.now();
   const id = uuidv7();
-  const r2Key = `${address.inbox_id}/${id}/raw.eml`;
+  const r2Key = rawKey(address.inbox_id, id);
   // Any failure below throws, so Email Routing answers `421 4.3.0` and the
   // sender retries (spikes 0001, 0003). Never `waitUntil` here.
   // Streamed, not buffered (spike 0003): R2 needs a known length, and
@@ -89,9 +90,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     attachments: outcome.ok ? outcome.email.attachments.length : null,
     ms: Date.now() - started,
   });
-  const [, prefix, filename] = body.r2Key.split("/");
-  // A queued skeleton message still uses <inboxId>/raw/<messageId>.eml.
-  const id = prefix === "raw" ? filename?.slice(0, -".eml".length) : prefix;
+  const id = messageIdFromRawKey(body.r2Key);
   if (!id) throw new Error(`message id missing from R2 key: ${body.r2Key}`);
   const result = await inboxStub(env, body.inboxId).ingest({
     id,

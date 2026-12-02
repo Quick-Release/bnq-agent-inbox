@@ -16,14 +16,11 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Build the Ingestion unit.** The message ids, R2 layout, delivery sequence
-and read method are implemented locally and ready for review. The next ticket
-adds the size cap and rate limit. Use `/implement` one ticket per fresh
-session or `/implement-spec` for the whole spec. In parallel, research step 5
-(identity and the provisioning contract) unblocks the next unit.
-[Spec #5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) ·
-[Implemented #15](https://github.com/Quick-Release/bnq-agent-inbox/issues/15) ·
-[Next #6](https://github.com/Quick-Release/bnq-agent-inbox/issues/6)
+**Build the Ingestion unit**: spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5),
+ten tickets as its sub-issues with native blocking links, built on draft PR
+[#17](https://github.com/Quick-Release/bnq-agent-inbox/pull/17). Ticket
+progress lives on GitHub. In parallel, research step 5 (identity and the
+provisioning contract) unblocks the next unit.
 
 ## Build pipeline
 
@@ -67,7 +64,7 @@ specs build on it rather than starting over.
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | not started (step 5) | Transport decided (ADR 0004); skeleton has `createInbox`, `listMessages`, `searchMessages` |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | grilled, spec [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | Size cap 15 MiB, quota state, policy in the inbox DO, attachments; null sender is a go-live check |
-| 04 | [Storage model](../features/04-storage-model.md) | in progress | Split accepted (ADR 0002); UUIDv7, R2 layout and delivery sequence implemented locally in #15; FTS tokenizer planned in #9 |
+| 04 | [Storage model](../features/04-storage-model.md) | in progress | Split accepted (ADR 0002); ids, R2 layout, text and FTS settled in the Ingestion grilling (spec #5) |
 | 05 | [Authentication and authorization](../features/05-auth.md) | not started (step 5) | Model decided (ADR 0006) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
@@ -189,4 +186,3 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Spike 0004 planned | `c9754e4` |
 | 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `48f5482` |
 | 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `d3714b3` |
-| 2026-12-02 | Implemented UUIDv7, R2 prefixes, delivery sequence, `getMessage` and ingestion limit configuration in #15 | This commit |
