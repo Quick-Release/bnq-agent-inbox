@@ -7,12 +7,26 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import { localState } from "alchemy/State/LocalState";
-import { Effect } from "effect";
+import { Config, Effect, Redacted } from "effect";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
 const MAIL_DOMAIN = "quickcloud.dev";
 const ZONE_ID = "<MAIL_ZONE_ID>";
 const PREFIX = "bnq-agent-inbox-skeleton";
+
+/**
+ * ADR 0008: secret values never enter Alchemy, because Alchemy writes them in
+ * plaintext to its state. Secrets live in Secrets Store and are bound with
+ * `Cloudflare.SecretsStore.Secret.lookup(...)`, which carries no value.
+ */
+const assertNoSecretValues = (env: Record<string, unknown>) => {
+  const offending = Object.entries(env)
+    .filter(([, value]) => Config.isConfig(value) || Redacted.isRedacted(value))
+    .map(([name]) => name);
+  return offending.length === 0
+    ? Effect.void
+    : Effect.die(`Secret values in Worker env (${offending.join(", ")}); bind them from Secrets Store instead (ADR 0008)`);
+};
 
 export default Stack(
   "bnq-agent-inbox",
@@ -35,25 +49,28 @@ export default Stack(
       jurisdiction: "eu",
     });
 
+    const workerEnv = {
+      CONTROL: control,
+      MAIL: mail,
+      INGEST: ingest,
+      INBOX: {
+        kind: "Cloudflare.DurableObject" as const,
+        name: "InboxDO",
+        className: "InboxDO",
+        storage: "sqlite" as const,
+      },
+      MAIL_DOMAIN,
+      DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
+    };
+    yield* assertNoSecretValues(workerEnv);
+
     const worker = yield* Cloudflare.Worker("Inbox", {
       name: PREFIX,
       main: "./src/index.ts",
       compatibility: { date: "2026-11-25", flags: ["nodejs_compat"] },
       workersDev: false,
       observability: { logs: { enabled: true, invocationLogs: true } },
-      env: {
-        CONTROL: control,
-        MAIL: mail,
-        INGEST: ingest,
-        INBOX: {
-          kind: "Cloudflare.DurableObject" as const,
-          name: "InboxDO",
-          className: "InboxDO",
-          storage: "sqlite" as const,
-        },
-        MAIL_DOMAIN,
-        DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
-      },
+      env: workerEnv,
     });
 
     yield* Cloudflare.Queues.Consumer("IngestConsumer", {

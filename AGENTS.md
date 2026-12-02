@@ -9,6 +9,7 @@ Decisions live in `docs/adr/`; read the relevant ADR before changing an area, an
 - `npm run typecheck` and `npm test` (local Workers tests through `wrangler.test.jsonc`, which is never deployed).
 - Deploy only with Alchemy (`alchemy.run.ts`); it refuses stages it does not know. Zone-wide Email Routing stays outside the stack (ADR 0003).
 - Provisioning RPC methods return expected failures as values, not thrown errors (ADR 0004).
+- Runtime secrets come from Secrets Store, bound by reference; never put a secret value in `alchemy.run.ts` (ADR 0008).
 
 ## Secrets and Cloudflare access
 

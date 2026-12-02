@@ -12,8 +12,7 @@ feature's file (or a linked note), with every claim cited.
   [ADR 0001](../adr/0001-catch-all-on-bnq-pt-apex.md) (proposed until the
   mail-domain spike).
 - **Storage:** D1 control plane, one Durable Object per inbox, R2 for bytes,
-  stored in the EU. [ADR 0002](../adr/0002-storage-split-d1-do-r2.md)
-  (proposed until the skeleton spike).
+  stored in the EU. [ADR 0002](../adr/0002-storage-split-d1-do-r2.md).
 - **Stack:** TypeScript; Alchemy for infrastructure; Effect for HTTP
   (`HttpApi`), services, SQL (`@effect/sql-d1`, `@effect/sql-sqlite-do`) and
   schemas (Effect Schema). [ADR 0003](../adr/0003-alchemy-and-effect.md).
@@ -21,11 +20,13 @@ feature's file (or a linked note), with every claim cited.
   `ctx.props` and ownership checks. [ADR 0004](../adr/0004-banquinha-service-binding.md).
 - **Ingestion:** gate in `email()`, hand off to R2 + Queue, flag duplicates,
   limits before writes. [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md)
-  (proposed until the ingestion spike).
+  (memory limits pending the ingestion spike).
 - **Agent principals with (inbox, scope) grants** and expiring opaque tokens.
   [ADR 0006](../adr/0006-agent-identity-and-credentials.md).
 - **Sender allowlist on by default, quarantine, untrusted-field marking.**
   [ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md).
+- **Runtime secrets in Secrets Store, bound by reference;** never in Alchemy.
+  [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.
 - Use Cloudflare services wherever they make the inbox more robust, secure or

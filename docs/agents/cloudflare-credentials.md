@@ -38,14 +38,24 @@ If the token manager is rotated, update both copies.
 
 ## How to mint
 
-Example: `spikes/mail-domain/scripts/mint-spike-token.mjs` (zone-scoped token
-for `quickcloud.dev`, 24 h). Pattern:
+Use `scripts/mint-token.mjs` (any permission groups, 72 h at most). Pattern:
 
 ```sh
 sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
-  | node path/to/mint-script.mjs \
+  | node scripts/mint-token.mjs --name "my task" --hours 4 \
+      --account "Workers Scripts Write" [--zone <zoneId> --zone-group "DNS Write"] \
   | sigillo secrets set MY_TASK_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
 ```
+
+The token's id goes to stderr; keep it (for example as `MY_TASK_CLOUDFLARE_API_TOKEN_ID`)
+so you can revoke the token afterwards.
+
+## Runtime secrets (ADR 0008)
+
+Runtime secrets live in the account's Secrets Store (`default_secrets_store`,
+id `<SECRETS_STORE_ID>`), copied from Sigillo with
+`scripts/put-store-secret.mjs` (needs `Secrets Store Read`/`Write`). The Worker
+binds them by reference; never pass a secret value to Alchemy.
 
 Use a minted token by injecting it, for example with Wrangler:
 

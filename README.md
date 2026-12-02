@@ -38,6 +38,9 @@ confirms the platform behaviour they rely on.
 - **Provisioning** ([ADR 0004](docs/adr/0004-banquinha-service-binding.md)):
   an RPC entrypoint reached only through Banquinha's service binding, with
   caller identity from `ctx.props` and ownership checks on every call.
+- **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
+  runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
+  are bound by reference; secret values never enter Alchemy.
 - **Deferred** (documented, with reminder issues labelled `deferred`):
   outbound mail, webhooks, claims and leases, operator path. See
   [`docs/features/`](docs/features/README.md#deferred-not-in-v1).

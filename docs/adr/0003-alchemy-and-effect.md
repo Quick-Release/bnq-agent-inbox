@@ -35,8 +35,9 @@ second system.
   written in plaintext, twice, to `.alchemy/state/…/<Worker>.json` (mode 664).
   Removing the binding removes it from state. Before production: either a
   protected state store, or keep runtime secrets out of Alchemy entirely
-  (`wrangler secret put` or Secrets Store bindings). Decide before the first
-  secret is needed.
+  (`wrangler secret put` or Secrets Store bindings). **Decided in
+  [ADR 0008](0008-runtime-secrets-in-secrets-store.md):** Secrets Store,
+  bound by reference; the stack refuses secret values.
 - **Email Routing teardown (confirmed in source):** destroying `Email.Routing`
   disables routing for the whole zone, so zone routing stays **outside** the
   stack. `Email.CatchAll` is safe inside it: on destroy it restores the
