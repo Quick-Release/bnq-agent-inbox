@@ -66,17 +66,37 @@ export const inboxOwner = (inboxId: string) =>
     return rows[0];
   });
 
-export const reconciliationCursor = Effect.gen(function* () {
+export const activeInboxIds = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const [row] = yield* sql<{ cursor: string | null }>`SELECT cursor FROM reconciliation_sweep WHERE id = 1`;
-  return row!.cursor;
+  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status = 'active'`;
+  return rows.map(({ id }) => id);
 });
 
-export const advanceReconciliationCursor = (previous: string | null, next: string | null) =>
+export const reserveReconciliationAttempt = (r2Key: string, limit: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    // An overlapping run must not overwrite progress made since it listed its page.
-    yield* sql`UPDATE reconciliation_sweep SET cursor = ${next} WHERE id = 1 AND cursor IS ${previous}`;
+    // Reserve before sending so overlapping sweeps cannot exceed the limit.
+    const rows = yield* sql<{ attempts: number }>`
+      INSERT INTO reconciliation_attempts (r2_key, attempts) VALUES (${r2Key}, 1)
+      ON CONFLICT (r2_key) DO UPDATE SET attempts = attempts + 1 WHERE attempts < ${limit}
+      RETURNING attempts`;
+    return rows.length > 0;
+  });
+
+export const releaseReconciliationAttempt = (r2Key: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE reconciliation_attempts SET attempts = attempts - 1 WHERE r2_key = ${r2Key}`;
+  });
+
+export const markReconciliationLimitReported = (r2Key: string, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ r2_key: string }>`
+      UPDATE reconciliation_attempts SET limit_reported = 1
+      WHERE r2_key = ${r2Key} AND attempts >= ${limit} AND limit_reported = 0
+      RETURNING r2_key`;
+    return rows.length > 0;
   });
 
 export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRevision: number, quota: QuotaState) => {

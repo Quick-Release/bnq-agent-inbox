@@ -43,6 +43,9 @@ Inbound messages can be up to 25 MiB; an isolate has 128 MB of memory.
    enqueue a pointer, return. No `waitUntil`. If the R2 write or enqueue fails,
    throw so the sender retries. The handler has about **2 s of CPU**; a 24 MiB
    message uses up to 0.5 s.
+   (amended 2026-12-02, #13) If the enqueue fails, try to delete that raw
+   object before rethrowing so a later sweep does not recover a second copy
+   alongside the sender's retry. Log a failed deletion.
 
 **Duplicate detection:** the key is a SHA-256, scoped to the inbox, over:
 - the envelope sender (lower-cased; `<>` is the empty string);
@@ -74,9 +77,9 @@ over a limit is stored raw and marked unparsed, not retried. Failures retry,
 then go to a dead-letter queue. An out-of-memory kill skips our retry delay,
 so the 4 attempts take seconds.
 
-**Safety nets:** a scheduled reconciliation sweep compares R2 objects with each
-inbox's index to catch accepted mail that never got stored; an alert fires on
-dead-letter queue depth.
+**Safety nets:** a scheduled reconciliation sweep compares recent R2 objects
+with each active inbox's index to catch accepted mail that never got stored.
+The Operations unit owns the alert on dead-letter queue depth.
 
 **Address reuse:** deleted addresses stay as tombstones in D1 and cannot be
 provisioned again, so a new owner never receives a previous owner's mail.
@@ -141,11 +144,18 @@ provisioned again, so a new owner never receives a previous owner's mail.
   still write objects; deleting an inbox (unit 01) must therefore sweep the
   inbox's whole R2 prefix after marking it inactive (amended 2026-12-02,
   #10).
-- **Safety nets are in the Ingestion unit:** a scheduled sweep re-enqueues raw
-  objects older than one hour with no DO row (idempotent: the message id comes
-  from the R2 key), which also retries dead-lettered mail; the DLQ consumer
-  keeps recording to D1. Alerting on DLQ depth and `email` outcome rates is
-  the Operations unit's (13).
+- **Safety nets are in the Ingestion unit** (amended 2026-12-02, #13). Each
+  sweep lists the UUIDv7 message prefixes of active inboxes, starting seven
+  days back and stopping at one hour before the scheduled time. It checks all
+  candidates with one DO call per inbox and heads only missing messages. It
+  re-enqueues raw objects uploaded over an hour ago that have valid envelope
+  and received time metadata. Replays use the same message id and are
+  idempotent. D1 reserves up to three re-enqueues per raw key and records when
+  the cap was logged. Failed sends release their reservation when D1 is
+  available. A kill between reservation and send can consume an attempt.
+  The sweep also retries recent dead-lettered mail. The DLQ consumer keeps
+  recording to D1, and alerting on DLQ depth and `email` outcome rates is the
+  Operations unit's responsibility, including failures outside the sweep window.
 - **Per-inbox rate limit:** Alchemy now has a `Cloudflare.RateLimit` binding,
   so the first gate lives in the stack (spike 0004 used Wrangler because the
   binding was missing then).

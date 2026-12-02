@@ -2,9 +2,24 @@
  * R2 layout for mail (feature 04, spec #5): one prefix per message, one per
  * inbox, so a message or an inbox is deleted with one prefix.
  */
+import { v7 as uuidv7 } from "uuid";
+
+export const inboxPrefix = (inboxId: string): string => `${inboxId}/`;
 
 /** `<inboxId>/<messageId>/`: everything stored for one message. */
-export const messagePrefix = (inboxId: string, messageId: string): string => `${inboxId}/${messageId}/`;
+export const messagePrefix = (inboxId: string, messageId: string): string => `${inboxPrefix(inboxId)}${messageId}/`;
+
+/** The smallest UUIDv7 at this millisecond, for lexicographic range bounds. */
+export const firstMessageIdAt = (time: number): string =>
+  uuidv7({ msecs: time, seq: 0, random: new Uint8Array(16) });
+
+/** The message id in an R2 delimited prefix under this inbox. */
+export const messageIdFromPrefix = (inboxId: string, prefix: string): string | undefined => {
+  const inbox = inboxPrefix(inboxId);
+  if (!prefix.startsWith(inbox) || !prefix.endsWith("/")) return undefined;
+  const id = prefix.slice(inbox.length, -1);
+  return /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(id) ? id : undefined;
+};
 
 /** `<inboxId>/<messageId>/raw.eml`: the raw MIME as accepted by `email()`. */
 export const rawKey = (inboxId: string, messageId: string): string => `${messagePrefix(inboxId, messageId)}raw.eml`;

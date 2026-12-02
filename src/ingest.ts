@@ -10,8 +10,9 @@ import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
+import { log } from "./log.ts";
 import { messageIdFromRawKey, messagePrefix, rawKey } from "./mail-keys.ts";
-import { deletePrefix } from "./mail-storage.ts";
+import { deletePrefix, encodeRawMailMetadata } from "./mail-storage.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
 import { utf8Prefix } from "./text.ts";
@@ -29,9 +30,6 @@ const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
   "from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to",
   "references", "auto-submitted", "list-id", "content-type",
 ]);
-
-const log = (event: string, fields: Record<string, unknown>) =>
-  console.log(JSON.stringify({ event, ...fields }));
 
 export const handleEmail = async (message: ForwardableEmailMessage, env: Env): Promise<void> => {
   const started = Date.now();
@@ -65,6 +63,15 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
   const receivedAt = Date.now();
   const id = uuidv7();
   const r2Key = rawKey(address.inbox_id, id);
+  const pointer: IngestMessage = {
+    inboxId: address.inbox_id,
+    localPart: recipient.localPart,
+    r2Key,
+    envelopeFrom: message.from,
+    envelopeTo: message.to,
+    rawSize: message.rawSize,
+    receivedAt,
+  };
   // Any failure below throws, so Email Routing answers `421 4.3.0` and the
   // sender retries (spikes 0001, 0003). Never `waitUntil` here.
   // Streamed, not buffered (spike 0003): R2 needs a known length, and
@@ -76,7 +83,7 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     await Promise.all([
       env.MAIL.put(r2Key, fixed.readable, {
         httpMetadata: { contentType: "message/rfc822" },
-        customMetadata: { envelopeFrom: message.from, envelopeTo: message.to, receivedAt: String(receivedAt) },
+        customMetadata: encodeRawMailMetadata(pointer),
       }),
       message.raw.pipeTo(fixed.writable),
     ]);
@@ -84,16 +91,17 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     log("email.deferred", { to: message.to, rawSize: message.rawSize, error: String(error) });
     throw error;
   }
-  const pointer: IngestMessage = {
-    inboxId: address.inbox_id,
-    localPart: recipient.localPart,
-    r2Key,
-    envelopeFrom: message.from,
-    envelopeTo: message.to,
-    rawSize: message.rawSize,
-    receivedAt,
-  };
-  await env.INGEST.send(pointer, { contentType: "json" });
+  try {
+    await env.INGEST.send(pointer, { contentType: "json" });
+  } catch (error) {
+    log("email.deferred", { to: message.to, r2Key, rawSize: message.rawSize, error: String(error) });
+    try {
+      await env.MAIL.delete(r2Key);
+    } catch (cleanupError) {
+      log("email.raw-cleanup-failed", { r2Key, error: String(cleanupError) });
+    }
+    throw error;
+  }
   log("email.accepted", { to: message.to, inboxId: address.inbox_id, r2Key, rawSize: message.rawSize, ms: Date.now() - started });
 };
 

@@ -1,17 +1,19 @@
 import { createExecutionContext, createMessageBatch, createScheduledController, env, getQueueResult } from "cloudflare:test";
+import { v7 as uuidv7 } from "uuid";
 import { describe, expect, it, vi } from "vitest";
 import type { Env, IngestMessage } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import worker from "../src/index.ts";
 import { attachmentKey, messageIdFromRawKey, rawKey } from "../src/mail-keys.ts";
-import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, mime } from "./mail-test-helpers.ts";
+import { accept, acceptAndConsume, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail, mime } from "./mail-test-helpers.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
 const sweep = (scheduledTime: number, testEnv: Env) =>
   worker.scheduled(createScheduledController({ cron: "*/5 * * * *", scheduledTime }), testEnv);
 
 describe("scheduled reconciliation", () => {
-  it("recovers accepted mail after the upload is an hour old and stores it once", async () => {
+  it("recovers accepted mail after an hour and stores it once across two sweeps before consumption", async () => {
     const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-orphan");
     const to = "Sweep-Orphan+invoices@example.test";
     const raw = authenticatedMime("header-recipient@outside.test", "Missing delivery", "Olá!");
@@ -31,7 +33,7 @@ describe("scheduled reconciliation", () => {
     expect(sent).toEqual([]);
 
     await sweep(exactlyOneHourOld + 1, testEnv);
-    expect(sent).toEqual([{
+    const recovered = {
       inboxId,
       localPart: "sweep-orphan",
       r2Key,
@@ -39,8 +41,11 @@ describe("scheduled reconciliation", () => {
       envelopeTo: to,
       rawSize: new TextEncoder().encode(raw).length,
       receivedAt,
-    }]);
-    expect((await consume(sent[0]!)).explicitAcks).toHaveLength(1);
+    };
+    expect(sent).toEqual([recovered]);
+    await sweep(exactlyOneHourOld + 5 * 60 * 1000, testEnv);
+    expect(sent).toEqual([recovered, recovered]);
+    for (const pointer of sent) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
     expect(await inbox.getMessage(id)).toMatchObject({
       envelope_from: "bounce@outside.test",
       envelope_to: to,
@@ -48,37 +53,142 @@ describe("scheduled reconciliation", () => {
       received_at: receivedAt,
       delivery_sequence: 1,
     });
-    await sweep(exactlyOneHourOld + 5 * 60 * 1000, testEnv);
-    expect(sent).toHaveLength(1);
+    await sweep(exactlyOneHourOld + 10 * 60 * 1000, testEnv);
+    expect(sent).toHaveLength(2);
     expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({ ok: true, messages: [{ id }] });
   });
 
-  it("resumes after a short R2 page and retries an interrupted enqueue", async () => {
+  it("recovers all eligible messages across R2 pages in one sweep", async () => {
     const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-pages");
     const to = "sweep-pages@example.test";
-    const pointer = (await accept(to, authenticatedMime(to, "After a page break", "hello"))).sent[0]!;
-    const id = messageIdFromRawKey(pointer.r2Key)!;
-    const object = (await env.MAIL.head(pointer.r2Key))!;
-    await env.MAIL.put(attachmentKey(inboxId, id, 0), "attachment");
+    const scheduledTime = Date.now() + 2 * HOUR_MS;
+    const times = [scheduledTime - WEEK_MS - 1, scheduledTime - WEEK_MS, scheduledTime - HOUR_MS - 1, scheduledTime - HOUR_MS];
+    const ids = await Promise.all(times.map(async (receivedAt) => {
+      const id = uuidv7({ msecs: receivedAt, seq: 0, random: new Uint8Array(16) });
+      await env.MAIL.put(rawKey(inboxId, id), authenticatedMime(to, `Mail from ${receivedAt}`, "hello"), {
+        customMetadata: { envelopeFrom: "bounce@outside.test", envelopeTo: to, receivedAt: String(receivedAt) },
+      });
+      await env.MAIL.put(attachmentKey(inboxId, id, 0), "attachment");
+      return id;
+    }));
 
     const { sent, testEnv } = captureEnqueuedMail();
-    // R2 can return short pages when metadata is included. Keep the real R2 cursor.
     const mail = {
-      list: (options?: R2ListOptions) => env.MAIL.list({ ...options, prefix: `${inboxId}/`, limit: 1 }),
+      list: (options?: R2ListOptions) => env.MAIL.list({ ...options, limit: 1 }),
+      head: env.MAIL.head.bind(env.MAIL),
     } as R2Bucket;
-    const scheduledTime = object.uploaded.getTime() + HOUR_MS + 1000;
     await sweep(scheduledTime, { ...testEnv, MAIL: mail });
-    expect(sent).toEqual([]);
+    const eligible = ids.slice(1, 3);
+    expect(sent.map((pointer) => messageIdFromRawKey(pointer.r2Key))).toEqual(eligible);
+    for (const pointer of sent) expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    const inbox = inboxStub(env, inboxId);
+    for (const id of eligible) expect(await inbox.getMessage(id)).toMatchObject({ id });
+    // Future sweeps in this file use their own clock and share the R2 bucket.
+    await env.MAIL.delete([ids[0]!, ids[3]!].flatMap((id) => [rawKey(inboxId, id), attachmentKey(inboxId, id, 0)]));
+  });
 
-    const unavailableQueue = {
-      send: async () => { throw new Error("Queue unavailable"); },
+  it("caps re-enqueues across overlapping sweeps and reports the cap once", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-cap");
+    const to = "sweep-cap@example.test";
+    const pointer = (await accept(to, authenticatedMime(to, "Still missing", "hello"))).sent[0]!;
+    const { sent, testEnv } = captureEnqueuedMail();
+    const scheduledTime = Date.now() + HOUR_MS + 1000;
+    const logs = vi.spyOn(console, "log");
+    try {
+      await Promise.all([0, 1, 2, 3].map((run) => sweep(scheduledTime + run * 5 * 60 * 1000, testEnv)));
+      await sweep(scheduledTime + 20 * 60 * 1000, testEnv);
+      expect(sent).toEqual([pointer, pointer, pointer]);
+      expect(logs.mock.calls.filter(([line]) => String(line).includes('"event":"reconcile.retry-limit"')))
+        .toHaveLength(1);
+      expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(pointer.r2Key)!)).toBeNull();
+    } finally {
+      logs.mockRestore();
+    }
+  });
+
+  it("continues after an enqueue fails and preserves that message's retry budget", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-queue-failure");
+    const to = "sweep-queue-failure@example.test";
+    const first = (await accept(to, authenticatedMime(to, "Try later", "hello"))).sent[0]!;
+    const second = (await accept(to, authenticatedMime(to, "Try now", "hello"))).sent[0]!;
+    const { sent, testEnv } = captureEnqueuedMail();
+    const queue = {
+      send: async (pointer: IngestMessage) => {
+        if (pointer.r2Key === first.r2Key) throw new Error("Queue unavailable for first message");
+        await testEnv.INGEST.send(pointer);
+      },
     } as unknown as Queue<IngestMessage>;
-    await expect(sweep(scheduledTime + 5 * 60 * 1000, { ...testEnv, MAIL: mail, INGEST: unavailableQueue }))
-      .rejects.toThrow("Queue unavailable");
-    await sweep(scheduledTime + 10 * 60 * 1000, { ...testEnv, MAIL: mail });
+    const scheduledTime = Date.now() + HOUR_MS + 1000;
+    await sweep(scheduledTime, { ...testEnv, INGEST: queue });
+    expect(sent).toEqual([second]);
+    expect((await consume(second)).explicitAcks).toHaveLength(1);
+    expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(second.r2Key)!)).toMatchObject({ subject: "Try now" });
+
+    for (let run = 1; run <= 4; run++) await sweep(scheduledTime + run * 5 * 60 * 1000, testEnv);
+    expect(sent).toEqual([second, first, first, first]);
+  });
+
+  it("recovers other inboxes when one inbox cannot be listed", async () => {
+    const brokenInbox = await createAllowlistedInbox(env.CLIENT_A, "sweep-r2-failure");
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-r2-healthy");
+    const to = "sweep-r2-healthy@example.test";
+    const pointer = (await accept(to, authenticatedMime(to, "Recover me", "hello"))).sent[0]!;
+    const { sent, testEnv } = captureEnqueuedMail();
+    const mail = {
+      list: (options?: R2ListOptions) => {
+        if (options?.prefix === `${brokenInbox}/`) throw new Error("Inbox unavailable");
+        return env.MAIL.list(options);
+      },
+      head: env.MAIL.head.bind(env.MAIL),
+    } as R2Bucket;
+
+    await sweep(Date.now() + HOUR_MS + 1000, { ...testEnv, MAIL: mail });
     expect(sent).toEqual([pointer]);
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(pointer.r2Key)!)).toMatchObject({ subject: "Recover me" });
+  });
+
+  it("leaves only the sender's retry eligible for storage after an initial enqueue fails", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-sender-retry");
+    const to = "sweep-sender-retry@example.test";
+    const raw = authenticatedMime(to, "Retry from sender", "hello");
+    const error = new Error("Queue unavailable for initial hand-off");
+    const queue = { send: async () => { throw error; } } as unknown as Queue<IngestMessage>;
+    await expect(worker.email(fakeEmail(to, raw).message, { ...env, INGEST: queue })).rejects.toBe(error);
+
+    const replacement = await acceptAndConsume(to, raw);
+    const { sent, testEnv } = captureEnqueuedMail();
+    await sweep(Date.now() + HOUR_MS + 1000, testEnv);
+    expect(sent).toEqual([]);
+    expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({
+      ok: true, messages: [{ id: messageIdFromRawKey(replacement.r2Key) }],
+    });
+  });
+
+  it("reports failed raw cleanup and rethrows the initial enqueue error", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-cleanup-failure");
+    const to = "sweep-cleanup-failure@example.test";
+    const raw = authenticatedMime(to, "Cleanup failed", "hello");
+    const error = new Error("Queue unavailable for initial hand-off");
+    const queue = { send: async () => { throw error; } } as unknown as Queue<IngestMessage>;
+    const mail = {
+      put: env.MAIL.put.bind(env.MAIL),
+      delete: async () => { throw new Error("R2 delete unavailable"); },
+    } as unknown as R2Bucket;
+    const logs = vi.spyOn(console, "log");
+    try {
+      await expect(worker.email(fakeEmail(to, raw).message, { ...env, INGEST: queue, MAIL: mail })).rejects.toBe(error);
+      expect(logs).toHaveBeenCalledWith(expect.stringContaining('"event":"email.raw-cleanup-failed"'));
+    } finally {
+      logs.mockRestore();
+    }
+
+    const { sent, testEnv } = captureEnqueuedMail();
+    await sweep(Date.now() + HOUR_MS + 1000, testEnv);
+    expect(sent).toHaveLength(1);
     expect((await consume(sent[0]!)).explicitAcks).toHaveLength(1);
-    expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({ ok: true, messages: [{ id }] });
+    expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(sent[0]!.r2Key)!))
+      .toMatchObject({ subject: "Cleanup failed" });
   });
 
   it.each(["paused", "deleted"])("leaves raw mail for a %s inbox in R2", async (status) => {
@@ -126,20 +236,31 @@ describe("scheduled reconciliation", () => {
     expect(await env.MAIL.head(r2Key)).toBeNull();
   });
 
-  it("recovers raw mail with legacy metadata and an empty envelope sender", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-legacy");
-    const to = "sweep-legacy@example.test";
-    const id = "019ad968-0000-7000-8000-000000000001";
-    const r2Key = rawKey(inboxId, id);
-    const raw = authenticatedMime(to, "Legacy orphan", "hello");
-    const object = await env.MAIL.put(r2Key, raw, { customMetadata: { envelopeFrom: "", envelopeTo: to } });
+  it("skips malformed raw metadata and recovers mail with a null envelope sender", async () => {
+    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "sweep-metadata");
+    const to = "sweep-metadata@example.test";
+    const receivedAt = Date.now();
+    const validMetadata = { envelopeFrom: "", envelopeTo: to, receivedAt: String(receivedAt) };
+    const metadata: Record<string, string>[] = [
+      validMetadata,
+      { envelopeFrom: "", envelopeTo: to },
+      { ...validMetadata, receivedAt: "invalid" },
+      { envelopeTo: to, receivedAt: String(receivedAt) },
+      { ...validMetadata, envelopeFrom: "invalid" },
+      { ...validMetadata, envelopeTo: "invalid" },
+    ];
+    const ids = await Promise.all(metadata.map(async (customMetadata) => {
+      const id = uuidv7({ msecs: receivedAt });
+      await env.MAIL.put(rawKey(inboxId, id), authenticatedMime(to, "Check metadata", "hello"), { customMetadata });
+      return id;
+    }));
 
     const { sent, testEnv } = captureEnqueuedMail();
-    await sweep(object.uploaded.getTime() + HOUR_MS + 1, testEnv);
-    expect(sent).toHaveLength(1);
+    await sweep(Date.now() + HOUR_MS + 1000, testEnv);
+    expect(sent.map((pointer) => messageIdFromRawKey(pointer.r2Key))).toEqual(ids.slice(0, 1));
     expect((await consume(sent[0]!)).explicitAcks).toHaveLength(1);
-    expect(await inboxStub(env, inboxId).getMessage(id)).toMatchObject({
-      envelope_from: "", envelope_to: to, received_at: object.uploaded.getTime(),
+    expect(await inboxStub(env, inboxId).getMessage(ids[0]!)).toMatchObject({
+      envelope_from: "", envelope_to: to, received_at: receivedAt,
     });
   });
 

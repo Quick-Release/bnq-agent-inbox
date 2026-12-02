@@ -653,11 +653,20 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  hasMessage(id: string): Promise<boolean> {
+  missingMessages(ids: string[]): Promise<string[]> {
     return this.run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const rows = yield* sql`SELECT 1 FROM messages WHERE id = ${id}`;
-      return rows.length > 0;
+      const missing: string[] = [];
+      // Bound the size of each SQLite parameter even for a large inbox.
+      const batchSize = 1000;
+      for (let offset = 0; offset < ids.length; offset += batchSize) {
+        const batch = JSON.stringify(ids.slice(offset, offset + batchSize));
+        const rows = yield* sql<{ id: string }>`
+          SELECT candidate.value AS id FROM json_each(${batch}) AS candidate
+          WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = candidate.value)`;
+        for (const { id } of rows) missing.push(id);
+      }
+      return missing;
     }));
   }
 
