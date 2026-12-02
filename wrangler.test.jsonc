@@ -1,0 +1,21 @@
+// Local test configuration only (spike 0002, question 13). Not deployable:
+// Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
+{
+  "name": "bnq-agent-inbox-local-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "d1_databases": [{ "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "migrations/control" }],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
+  "queues": {
+    "producers": [{ "binding": "INGEST", "queue": "ingest" }]
+  },
+  "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "InboxDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO"] }],
+  "services": [
+    { "binding": "CLIENT_A", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-a" } },
+    { "binding": "CLIENT_B", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-b" } }
+  ],
+  "vars": { "MAIL_DOMAIN": "example.test", "DEAD_LETTER_QUEUE": "ingest-dlq", "LOCAL_TEST": "1" }
+}

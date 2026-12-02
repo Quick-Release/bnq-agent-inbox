@@ -1,7 +1,8 @@
 # 0003 — Alchemy for infrastructure; Effect for HTTP, services, SQL and schemas
 
 **Status:** accepted (2026-12-01). Revised the same day after review: Hono was
-replaced by Effect's `HttpApi`.
+replaced by Effect's `HttpApi`. Friction list checked in
+[spike 0002](../spikes/0002-walking-skeleton.md) (2026-12-02).
 
 ## Context
 
@@ -28,26 +29,34 @@ second system.
   `toStandardJSONSchemaV1`, so no Zod adapter should be needed (to confirm in
   10; Zod still ships in the bundle through `agents` and the MCP SDK).
 
-## Known friction (from the 2026-12-01 review; confirm in the skeleton spike)
+## Known friction (2026-12-01 review, results from spike 0002)
 
-- **Secrets in Alchemy state:** `gq-games-api` blocks secret-bearing non-dev
-  deploys because Alchemy writes secrets into local state. Production deploys
-  need a solution before go-live.
-- **Email Routing teardown:** destroying `Email.Routing` disables routing for
-  the whole zone. Protect it.
-- **Jurisdiction gaps:** pinned Alchemy does not expose `jurisdiction` on its
-  Effect-native DO handle, and its Queue resource has no jurisdiction option
-  (ADR 0002).
+- **Secrets in Alchemy state (confirmed):** a `Config.Redacted` binding is
+  written in plaintext, twice, to `.alchemy/state/…/<Worker>.json` (mode 664).
+  Removing the binding removes it from state. Before production: either a
+  protected state store, or keep runtime secrets out of Alchemy entirely
+  (`wrangler secret put` or Secrets Store bindings). Decide before the first
+  secret is needed.
+- **Email Routing teardown (confirmed in source):** destroying `Email.Routing`
+  disables routing for the whole zone, so zone routing stays **outside** the
+  stack. `Email.CatchAll` is safe inside it: on destroy it restores the
+  catch-all to its state before Alchemy managed it.
+- **Jurisdiction gaps: closed** in 2.0.0-beta.87. D1, R2 and Queues take
+  `jurisdiction`, and the Effect-native DO handle has `.jurisdiction()`.
 - **`@effect/sql-d1`:** no transactions (it dies rather than fails), and all
-  errors are `UnknownError`, so constraint violations cannot be matched by
-  type. Use `batch` and constraints.
+  errors are `UnknownError` (Effect's `UniqueViolation` reason exists but this
+  driver never produces it). Match the D1 message at `error.reason.cause`.
+  `batch` is atomic (spike 0002: no orphan rows after a conflict).
 - **`@effect/sql-sqlite-do`:** transactions need `ctx.storage`, and
   multi-statement invariants must run in `withTransaction`.
-- **Versions:** these modules are marked unstable; Alchemy is beta and its
-  latest needs `effect ^4.1.4` while `gq-games-api` pins 4.0.1. Pin versions
-  together.
+- **Versions:** these modules are marked unstable; Alchemy is beta. Pinned
+  exactly: `alchemy`/`@alchemy.run/cloudflare` 2.0.0-beta.87 and every
+  `effect`/`@effect/*` package at 4.1.7. Upgrade them together.
 - **MCP transport:** do not use Effect's MCP HTTP transport on Workers (it keeps
   sessions in memory); use the stateless `createMcpHandler` from `agents`.
-- **Testing:** `@cloudflare/vitest-plugin` expects Wrangler-style config, while
-  house tests spawn `alchemy dev`. Whether local inbound-mail testing works
-  under Alchemy is unverified.
+- **Testing (resolved):** `wrangler.test.jsonc` mirrors the stack's bindings
+  for `@cloudflare/vitest-plugin` (as in `gq-poirot`); it is never deployed.
+  `email()` and `queue()` are tested by calling the handlers with a fake
+  message and `createMessageBatch`. Local workerd has no DO jurisdictions, so
+  the test config sets `LOCAL_TEST=1`. Keep the plugin current: its workerd
+  must support the compatibility date.

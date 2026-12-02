@@ -1,0 +1,24 @@
+// Throwaway stand-in for Banquinha (spike 0002). Two bindings to the same
+// entrypoint with different props test ctx.props and ownership checks.
+{
+  "name": "bnq-agent-inbox-skeleton-caller",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": true,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "CLIENT_A",
+      "service": "bnq-agent-inbox-skeleton",
+      "entrypoint": "ProvisioningEntrypoint",
+      "props": { "clientId": "skeleton-client-a" }
+    },
+    {
+      "binding": "CLIENT_B",
+      "service": "bnq-agent-inbox-skeleton",
+      "entrypoint": "ProvisioningEntrypoint",
+      "props": { "clientId": "skeleton-client-b" }
+    }
+  ],
+  "observability": { "enabled": true }
+}

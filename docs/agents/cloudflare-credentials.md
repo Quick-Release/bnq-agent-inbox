@@ -29,6 +29,12 @@ If the token manager is rotated, update both copies.
 - Account-owned tokens cannot get `User → Memberships → Read`, so some Wrangler
   commands (for example `wrangler delete`) fail with them; use the API.
 - Zone ids: `quickcloud.dev` is `<MAIL_ZONE_ID>`.
+- Alchemy reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the
+  environment when run with `CI=1 … --no-input`. The skeleton token
+  (`scripts/mint-skeleton-token.mjs`) lists the account permissions a full
+  stack deploy needs (Workers Scripts, D1, R2, Queues, Email Sending).
+- Deleting an Email Sending subdomain leaves its `_dmarc.<subdomain>` record;
+  delete it by hand and compare DNS with a snapshot.
 
 ## How to mint
 

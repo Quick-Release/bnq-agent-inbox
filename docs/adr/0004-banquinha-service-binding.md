@@ -1,7 +1,10 @@
 # 0004 — Banquinha provisions inboxes through a service binding (RPC)
 
 **Status:** accepted (2026-12-01). Revised the same day after review (caller
-identity via `ctx.props`, ownership checks, trust boundary).
+identity via `ctx.props`, ownership checks, trust boundary). Confirmed by
+[spike 0002](../spikes/0002-walking-skeleton.md): a Wrangler Worker bound to
+the Alchemy Worker's entrypoint by script name, and `props` arrived as
+configured.
 
 ## Context
 
@@ -26,8 +29,11 @@ other through service bindings to named RPC entrypoints (for example
   Per-call arguments name the acting Banquinha client and user for the audit
   log, but are not trusted for authorization.
 - **Every method checks ownership**: the inbox (or principal) must belong to
-  the Banquinha client the call acts for. Every input is validated with Effect
-  Schema.
+  the Banquinha client the call acts for, and "not yours" looks the same as
+  "missing". Every input is validated with Effect Schema.
+- **Expected failures are return values** (`{ ok: false, error }`), not thrown
+  errors: an error thrown across RPC was logged by the runtime as a hung
+  request in spike 0002.
 - The public `fetch` handler serves only the agent API and MCP.
 
 ## Trust boundary

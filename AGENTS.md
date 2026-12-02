@@ -4,6 +4,12 @@ Agent-only email inboxes at `<name>@bnq.pt` (Cloudflare Email Workers, D1, Durab
 
 Decisions live in `docs/adr/`; read the relevant ADR before changing an area, and record new decisions there. Features, the deferred list and the research order are in `docs/features/README.md`.
 
+## Development
+
+- `npm run typecheck` and `npm test` (local Workers tests through `wrangler.test.jsonc`, which is never deployed).
+- Deploy only with Alchemy (`alchemy.run.ts`); it refuses stages it does not know. Zone-wide Email Routing stays outside the stack (ADR 0003).
+- Provisioning RPC methods return expected failures as values, not thrown errors (ADR 0004).
+
 ## Secrets and Cloudflare access
 
 Secrets live in Sigillo, project **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`). To get Cloudflare API access, mint a narrow, expiring token with the token manager (`CLOUDFLARE_TOKEN_MANAGER_API_TOKEN`, env `ops`); never use the token manager directly. Before any Cloudflare work, read `docs/agents/cloudflare-credentials.md`.

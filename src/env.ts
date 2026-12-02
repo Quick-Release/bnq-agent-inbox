@@ -1,0 +1,27 @@
+import type { InboxDO } from "./inbox-do.ts";
+
+export interface IngestMessage {
+  readonly inboxId: string;
+  readonly localPart: string;
+  readonly r2Key: string;
+  readonly envelopeFrom: string;
+  readonly envelopeTo: string;
+  readonly rawSize: number;
+  readonly receivedAt: number;
+}
+
+export interface Env {
+  readonly CONTROL: D1Database;
+  readonly MAIL: R2Bucket;
+  readonly INGEST: Queue<IngestMessage>;
+  readonly INBOX: DurableObjectNamespace<InboxDO>;
+  /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
+  readonly MAIL_DOMAIN: string;
+  /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
+  readonly DEAD_LETTER_QUEUE: string;
+  /**
+   * Set to "1" only in `wrangler.test.jsonc`. Local workerd does not implement
+   * Durable Object jurisdictions, so tests use the default namespace.
+   */
+  readonly LOCAL_TEST?: string;
+}

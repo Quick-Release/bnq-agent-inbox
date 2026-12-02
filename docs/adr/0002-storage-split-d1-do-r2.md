@@ -1,7 +1,8 @@
 # 0002 — Storage: D1 for the control plane, a Durable Object per inbox, R2 for bytes
 
-**Status:** proposed — pending the walking-skeleton spike (research step 2).
-Revised 2026-12-01 after review (EU scope, audit split).
+**Status:** accepted (2026-12-02), confirmed by
+[spike 0002](../spikes/0002-walking-skeleton.md). Revised 2026-12-01 after
+review (EU scope, audit split).
 
 ## Context
 
@@ -40,6 +41,10 @@ on one shared database, and so per-inbox activity does not fill D1's 10 GB cap.
   one helper that always uses the EU namespace; a missed call would silently
   create an empty non-EU inbox
   ([DO data location](https://developers.cloudflare.com/durable-objects/reference/data-location/)).
+  As a second guard, `InboxDO` checks `ctx.id.jurisdiction === "eu"` and
+  refuses every call otherwise (spike 0002 showed the id carries it).
+- Alchemy creates all of these in the EU (`jurisdiction: "eu"` on D1, R2 and
+  Queues; spike 0002 verified each through the API).
 - D1 and DO keep 30 days of point-in-time recovery, so erased data is fully
   gone only after 30 days. State this in the data-protection decision (12).
 

@@ -1,0 +1,91 @@
+/**
+ * Infrastructure (ADR 0003). Spike 0002 deploys only the `skeleton` stage, on
+ * the test zone quickcloud.dev. Zone-wide Email Routing (MX/SPF) is switched on
+ * and off outside this stack: destroying Alchemy's `Email.Routing` resource
+ * disables routing for the whole zone.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Stack, Stage } from "alchemy";
+import { localState } from "alchemy/State/LocalState";
+import { Effect } from "effect";
+
+const ALLOWED_STAGES = ["skeleton"] as const;
+const MAIL_DOMAIN = "quickcloud.dev";
+const ZONE_ID = "<MAIL_ZONE_ID>";
+const PREFIX = "bnq-agent-inbox-skeleton";
+
+export default Stack(
+  "bnq-agent-inbox",
+  { providers: Cloudflare.providers(), state: localState() },
+  Effect.gen(function* () {
+    const stage = yield* Stage;
+    if (!(ALLOWED_STAGES as ReadonlyArray<string>).includes(stage)) {
+      return yield* Effect.die(`Refusing to deploy stage '${stage}'; allowed: ${ALLOWED_STAGES.join(", ")}`);
+    }
+
+    const control = yield* Cloudflare.D1.Database("Control", {
+      name: `${PREFIX}-control`,
+      jurisdiction: "eu",
+      migrations: "./migrations/control",
+    });
+    const mail = yield* Cloudflare.R2.Bucket("Mail", { name: `${PREFIX}-mail`, jurisdiction: "eu" });
+    const ingest = yield* Cloudflare.Queues.Queue("Ingest", { name: `${PREFIX}-ingest`, jurisdiction: "eu" });
+    const deadLetter = yield* Cloudflare.Queues.Queue("IngestDeadLetter", {
+      name: `${PREFIX}-ingest-dlq`,
+      jurisdiction: "eu",
+    });
+
+    const worker = yield* Cloudflare.Worker("Inbox", {
+      name: PREFIX,
+      main: "./src/index.ts",
+      compatibility: { date: "2026-11-25", flags: ["nodejs_compat"] },
+      workersDev: false,
+      observability: { logs: { enabled: true, invocationLogs: true } },
+      env: {
+        CONTROL: control,
+        MAIL: mail,
+        INGEST: ingest,
+        INBOX: {
+          kind: "Cloudflare.DurableObject" as const,
+          name: "InboxDO",
+          className: "InboxDO",
+          storage: "sqlite" as const,
+        },
+        MAIL_DOMAIN,
+        DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
+      },
+    });
+
+    yield* Cloudflare.Queues.Consumer("IngestConsumer", {
+      queueId: ingest.queueId,
+      scriptName: worker.workerName,
+      deadLetterQueue: deadLetter.queueName,
+      settings: { batchSize: 1, maxRetries: 3, maxWaitTimeMs: 1000 },
+    });
+    yield* Cloudflare.Queues.Consumer("DeadLetterConsumer", {
+      queueId: deadLetter.queueId,
+      scriptName: worker.workerName,
+      settings: { batchSize: 1 },
+    });
+
+    // Points the zone's catch-all at the Worker. On destroy Alchemy restores
+    // the catch-all to its state before it managed it.
+    yield* Cloudflare.Email.CatchAll("CatchAll", {
+      zone: ZONE_ID,
+      name: "bnq-agent-inbox skeleton",
+      actions: [{ type: "worker", value: [worker.workerName] }],
+    });
+
+    // Sending domain for self-sent test mail; records live under send.quickcloud.dev only.
+    const sending = yield* Cloudflare.Email.SendingSubdomain("Sending", {
+      zoneId: ZONE_ID,
+      name: `send.${MAIL_DOMAIN}`,
+    });
+
+    return {
+      workerName: worker.workerName,
+      d1: control.databaseId,
+      sendingSubdomain: sending.name,
+    };
+  }),
+);

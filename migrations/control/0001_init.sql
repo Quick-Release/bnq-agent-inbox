@@ -1,0 +1,25 @@
+-- Control plane (ADR 0002). Skeleton subset: inboxes, addresses, dead letters.
+CREATE TABLE inboxes (
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'deleted')),
+  created_at INTEGER NOT NULL
+);
+
+-- One row per local part ever provisioned. Deleted addresses keep their row
+-- (tombstoned_at set) so they can never be provisioned again (ADR 0005).
+CREATE TABLE addresses (
+  local_part TEXT PRIMARY KEY,
+  inbox_id TEXT NOT NULL REFERENCES inboxes(id),
+  tombstoned_at INTEGER
+);
+
+CREATE INDEX addresses_inbox ON addresses(inbox_id);
+
+CREATE TABLE dead_letters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  queue TEXT NOT NULL,
+  body TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  received_at INTEGER NOT NULL
+);
