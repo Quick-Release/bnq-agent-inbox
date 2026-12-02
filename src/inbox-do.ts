@@ -16,8 +16,6 @@ import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type 
 import { utf8Prefix } from "./text.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
-// Twelve inline headers at this size plus the 1 MiB body fit in an 8 MB SQLite row.
-const MAX_INLINE_HEADER_BYTES = 512 * 1024;
 
 /**
  * No inbox Durable Object has been deployed yet, so the schema lives in one
@@ -65,6 +63,8 @@ const migrations = SqliteMigrator.fromRecord({
       text_source TEXT NOT NULL CHECK (text_source IN ('text/plain', 'html_derived', 'none')),
       text_truncated INTEGER NOT NULL CHECK (text_truncated IN (0, 1)),
       unparsed_code TEXT,
+      -- JSON list of header names whose stored value was cut (the raw MIME has them whole).
+      headers_truncated TEXT NOT NULL,
       -- Assigned at delivery or release; unset while quarantined.
       delivery_sequence INTEGER UNIQUE,
       delivered_at INTEGER,
@@ -72,13 +72,6 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
-    yield* sql`CREATE TABLE message_header_chunks (
-      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-      header_name TEXT NOT NULL,
-      chunk_offset INTEGER NOT NULL,
-      value TEXT NOT NULL,
-      PRIMARY KEY (message_id, header_name, chunk_offset)
-    )`;
     // Keeps the high-water mark even if delivered messages are later deleted.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -118,6 +111,8 @@ export interface IngestInput {
   readonly envelopeFrom: string;
   readonly envelopeTo: string;
   readonly headers: MessageHeaders;
+  /** Lower-case names of headers stored cut at the per-field cap. */
+  readonly headersTruncated: ReadonlyArray<string>;
   readonly fromFields: ReadonlyArray<string>;
   readonly auth: AuthResultsOutcome;
   readonly spamScore: string | undefined;
@@ -156,6 +151,7 @@ export interface MessageRecord extends MessageSummary, MessageHeaders {
   readonly text_source: TextSource;
   readonly text_truncated: boolean;
   readonly unparsed_code: string | null;
+  readonly headers_truncated: ReadonlyArray<string>;
 }
 
 export interface PolicyActor {
@@ -237,24 +233,6 @@ const nextDeliverySequence = Effect.gen(function* () {
   return counter!.last_value;
 });
 
-/** Partition large header values without dropping any of the original text. */
-const splitStoredHeaders = (headers: MessageHeaders) => {
-  const inline = { ...headers };
-  const overflow: Array<{ header_name: keyof MessageHeaders; chunk_offset: number; value: string }> = [];
-  for (const name of Object.keys(inline) as Array<keyof MessageHeaders>) {
-    const raw = inline[name];
-    if (raw === null) continue;
-    const prefix = utf8Prefix(raw, MAX_INLINE_HEADER_BYTES);
-    inline[name] = prefix;
-    for (let offset = prefix.length; offset < raw.length;) {
-      const value = utf8Prefix(raw.slice(offset), MAX_INLINE_HEADER_BYTES);
-      overflow.push({ header_name: name, chunk_offset: offset, value });
-      offset += value.length;
-    }
-  }
-  return { inline, overflow };
-};
-
 const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
 
 const indexMessage = Effect.fnUntraced(function* (id: string) {
@@ -264,9 +242,11 @@ const indexMessage = Effect.fnUntraced(function* (id: string) {
   if (!message) return;
   const [author] = addressParser(unfoldHeader(message.from_header ?? ""));
   const subject = cleanDisplayText(decodeWords(unfoldHeader(message.subject ?? ""))).value;
-  // Keep line breaks as word boundaries when the display clean-up strips controls.
+  // Keep control characters (line breaks, form feeds, tabs) as word boundaries
+  // when the display clean-up strips them; invisible and bidi characters are
+  // still removed, so they cannot split a word.
   const bodyPrefix = utf8Prefix(message.body_text ?? "", MAX_INDEXED_BODY_BYTES);
-  const body = cleanDisplayText(bodyPrefix.replace(/\r\n?|\n/g, " ")).value;
+  const body = cleanDisplayText(bodyPrefix.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")).value;
   const authorAddress = cleanDisplayText(author?.address || message.author_mailbox || "").value;
   const authorName = cleanDisplayName(author?.name ?? "").value;
   yield* sql`INSERT INTO messages_fts (id, subject, body, author_address, author_name)
@@ -372,13 +352,13 @@ export class InboxDO extends DurableObject<Env> {
             const delivered = decision.action === "deliver";
             const duplicateOf = yield* findDuplicate(input.dupKey, delivered);
             const deliverySequence = delivered ? yield* nextDeliverySequence : null;
-            const { inline, overflow } = splitStoredHeaders(input.headers);
             yield* sql`INSERT INTO messages ${sql.insert({
               id: input.id,
               r2_key: input.r2Key,
               envelope_from: input.envelopeFrom,
               envelope_to: input.envelopeTo,
-              ...inline,
+              ...input.headers,
+              headers_truncated: JSON.stringify(input.headersTruncated),
               raw_size: input.rawSize,
               received_at: input.receivedAt,
               delivery_sequence: deliverySequence,
@@ -395,9 +375,6 @@ export class InboxDO extends DurableObject<Env> {
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
-            for (const chunk of overflow) {
-              yield* sql`INSERT INTO message_header_chunks ${sql.insert({ message_id: input.id, ...chunk })}`;
-            }
             if (delivered) yield* indexMessage(input.id);
             return { stored: true, duplicateOf };
           }),
@@ -410,8 +387,9 @@ export class InboxDO extends DurableObject<Env> {
     return this.run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated"> & {
+        const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "text_truncated" | "headers_truncated"> & {
           auth_record: string;
+          headers_truncated: string;
           release_policy_change_id: number | null;
           text_truncated: 0 | 1;
         }>`
@@ -420,14 +398,10 @@ export class InboxDO extends DurableObject<Env> {
                  references_header, auto_submitted, list_id, content_type,
                  raw_size, received_at, delivery_sequence, delivered_at, duplicate_of, state, quarantine_reason,
                  author_mailbox, authentication_verdict, auth_record, body_text, text_source, text_truncated, unparsed_code,
-                 release_policy_change_id
+                 headers_truncated, release_policy_change_id
           FROM messages WHERE id = ${id}`;
         if (!rows[0]) return null;
-        const { auth_record, release_policy_change_id, text_truncated, ...message } = rows[0];
-        const overflow = yield* sql<{ header_name: keyof MessageHeaders; value: string }>`
-          SELECT header_name, value FROM message_header_chunks WHERE message_id = ${id}
-          ORDER BY header_name, chunk_offset`;
-        for (const { header_name, value } of overflow) message[header_name] = (message[header_name] ?? "") + value;
+        const { auth_record, release_policy_change_id, text_truncated, headers_truncated, ...message } = rows[0];
         let release: MessageRecord["release"] = null;
         if (release_policy_change_id !== null) {
           const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
@@ -438,7 +412,13 @@ export class InboxDO extends DurableObject<Env> {
             policy_change: { ...policyChange!, change: JSON.parse(policyChange!.change) as PolicyChange },
           };
         }
-        return { ...message, auth_record: JSON.parse(auth_record) as AuthRecord, text_truncated: text_truncated === 1, release };
+        return {
+          ...message,
+          auth_record: JSON.parse(auth_record) as AuthRecord,
+          text_truncated: text_truncated === 1,
+          headers_truncated: JSON.parse(headers_truncated) as string[],
+          release,
+        };
       }),
     );
   }

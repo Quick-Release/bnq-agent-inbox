@@ -17,6 +17,11 @@ import { utf8Prefix } from "./text.ts";
 /** One generic reason for address refusals, so senders cannot probe addresses (ADR 0007). */
 const ADDRESS_REJECT_REASON = "Address not accepted";
 const MAX_STORED_TEXT_BYTES = 1024 * 1024;
+/**
+ * Per stored header value. Only unparsed mail can exceed it (postal-mime caps
+ * the whole header block at 512 KiB); the full value stays in the raw MIME.
+ */
+const MAX_STORED_HEADER_BYTES = 512 * 1024;
 
 const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
   "from", "to", "cc", "reply-to", "subject", "date", "message-id", "in-reply-to",
@@ -107,7 +112,14 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     if (name === "from") fromFields.push(value);
     if (MESSAGE_HEADER_NAMES.has(name) && !headers.has(name)) headers.set(name, value);
   }
-  const rawHeader = (name: string) => headers.get(name) ?? null;
+  const headersTruncated: string[] = [];
+  const rawHeader = (name: string) => {
+    const value = headers.get(name);
+    if (value === undefined) return null;
+    const stored = utf8Prefix(value, MAX_STORED_HEADER_BYTES);
+    if (stored !== value) headersTruncated.push(name);
+    return stored;
+  };
   const outcome = await parseMessage(rawBuffer);
   const text = outcome.ok ? outcome.text : undefined;
   const bodyText = text === undefined ? null : utf8Prefix(text, MAX_STORED_TEXT_BYTES);
@@ -138,6 +150,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
       list_id: rawHeader("list-id"),
       content_type: rawHeader("content-type"),
     },
+    headersTruncated,
     fromFields,
     auth: readCloudflareAuthResults(raw.headerText),
     spamScore: header(raw, "X-CF-SpamH-Score"),

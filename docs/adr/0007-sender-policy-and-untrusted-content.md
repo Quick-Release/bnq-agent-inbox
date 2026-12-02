@@ -162,10 +162,11 @@ runs in the API layer, so a fix to it applies to old mail. The exception is the
 full-text index, which indexes cleaned subject and body so invisible and bidi
 characters cannot hide words from search.
 
-**Over-limit headers** (amended 2026-12-02, #9). Header text beyond 512 KiB
-per field is stored in separate SQLite rows so the message row stays within
-the SQLite size limit. `getMessage` reassembles the full raw values. The
-search index uses the inline portion of an over-limit header.
+**Over-limit headers** (amended 2026-12-02, #9). A stored header value is cut
+at 512 KiB with its name recorded as truncated, so the message row stays
+within the SQLite row limit; the whole value stays in the raw MIME in R2. Only
+unparsed mail can reach the cap, since postal-mime limits the whole header
+block to 512 KiB.
 
 **Unparsed mail** goes through the same policy: its inputs come from the raw
 header block, not the parser. Delivered unparsed mail shows metadata and

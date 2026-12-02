@@ -165,6 +165,10 @@ describe("message content at ingestion", () => {
     expect(message?.state).toBe("delivered");
     expect(message?.unparsed_code).toBe("EMAXHEADERSIZE");
     expect(message?.body_text).toBeNull();
-    expect(message?.references_header === references).toBe(true);
+    // Cut at 512 KiB with a flag; the whole value stays in the raw MIME.
+    expect(message?.headers_truncated).toEqual(["references"]);
+    expect(references.startsWith(message!.references_header!)).toBe(true);
+    expect(new TextEncoder().encode(message!.references_header!).length).toBeLessThanOrEqual(512 * 1024);
+    expect(message?.subject).toBe("large references");
   });
 });
