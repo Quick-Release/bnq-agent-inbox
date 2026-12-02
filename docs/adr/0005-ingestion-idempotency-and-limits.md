@@ -121,6 +121,15 @@ provisioned again, so a new owner never receives a previous owner's mail.
   Considered: a DO call from `email()` (exact, but adds latency to every SMTP
   reply) and checking only in the consumer (too late: the sender already got
   `250`).
+  (Amended 2026-12-02, #11.) Whoever changed usage publishes the state: the
+  consumer after ingest, and the provisioning RPC after a release. Each state
+  carries a revision from the DO, and D1 applies it only if newer, so
+  concurrent or replayed writers cannot install a stale state. A failed D1
+  write is retried by the queue (a replayed pointer republishes without
+  counting again); a policy RPC that throws has already been applied and is
+  safe to call again. Clearing needs a writer too: the scheduled job
+  recomputes and publishes the state for inboxes marked over quota, which also
+  covers a quota raised in config.
 - **Quarantine budget full:** evict non-releasable quarantine first, then
   stub; see ADR 0007.
 - **Probable duplicates across states:** for delivered mail, `duplicate_of`
