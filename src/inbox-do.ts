@@ -28,6 +28,22 @@ const migrations = SqliteMigrator.fromRecord({
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(id UNINDEXED, subject, body)`;
   }),
+  "2_delivery_sequence": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // Future quarantined messages can leave the sequence unset until release.
+    yield* sql`ALTER TABLE messages ADD COLUMN delivery_sequence INTEGER`;
+    yield* sql`WITH ordered AS (
+      SELECT id, ROW_NUMBER() OVER (ORDER BY received_at, id) AS sequence FROM messages
+    )
+    UPDATE messages SET delivery_sequence = ordered.sequence FROM ordered WHERE messages.id = ordered.id`;
+    yield* sql`CREATE UNIQUE INDEX messages_delivery_sequence ON messages(delivery_sequence)`;
+    // Keep the high-water mark even if delivered messages are later deleted.
+    yield* sql`CREATE TABLE delivery_counter (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_value INTEGER NOT NULL
+    )`;
+    yield* sql`INSERT INTO delivery_counter (id, last_value) SELECT 1, COUNT(*) FROM messages`;
+  }),
 });
 
 export interface IngestInput {
@@ -51,6 +67,14 @@ export interface MessageSummary {
   readonly envelope_to: string;
   readonly received_at: number;
   readonly duplicate_of: string | null;
+}
+
+export interface MessageRecord extends MessageSummary {
+  readonly r2_key: string;
+  readonly envelope_from: string;
+  readonly message_id: string | null;
+  readonly raw_size: number;
+  readonly delivery_sequence: number;
 }
 
 export class InboxDO extends DurableObject<Env> {
@@ -90,6 +114,8 @@ export class InboxDO extends DurableObject<Env> {
             const dup = yield* sql<{ id: string }>`
               SELECT id FROM messages WHERE dup_key = ${input.dupKey} ORDER BY received_at LIMIT 1`;
             const duplicateOf = dup[0]?.id ?? null;
+            const counter = yield* sql<{ last_value: number }>`
+              UPDATE delivery_counter SET last_value = last_value + 1 WHERE id = 1 RETURNING last_value`;
             yield* sql`INSERT INTO messages ${sql.insert({
               id: input.id,
               r2_key: input.r2Key,
@@ -100,6 +126,7 @@ export class InboxDO extends DurableObject<Env> {
               message_id: input.messageId ?? null,
               raw_size: input.rawSize,
               received_at: input.receivedAt,
+              delivery_sequence: counter[0]!.last_value,
               dup_key: input.dupKey,
               duplicate_of: duplicateOf,
             })}`;
@@ -108,6 +135,19 @@ export class InboxDO extends DurableObject<Env> {
             return { stored: true, duplicateOf };
           }),
         );
+      }),
+    );
+  }
+
+  getMessage(id: string): Promise<MessageRecord | null> {
+    return this.run(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rows = yield* sql<MessageRecord>`
+          SELECT id, r2_key, envelope_from, envelope_to, from_header, subject, message_id,
+                 raw_size, received_at, delivery_sequence, duplicate_of
+          FROM messages WHERE id = ${id}`;
+        return rows[0] ?? null;
       }),
     );
   }

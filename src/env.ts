@@ -10,6 +10,14 @@ export interface IngestMessage {
   readonly receivedAt: number;
 }
 
+export interface IngestionLimits {
+  readonly sizeCapBytes: number;
+  readonly rateLimit: { readonly requests: number; readonly periodSeconds: number };
+  readonly storageQuota: { readonly bytes: number; readonly messages: number };
+  readonly quarantineBudget: { readonly bytes: number; readonly messages: number };
+  readonly quarantineExpirySeconds: number;
+}
+
 export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
@@ -19,6 +27,7 @@ export interface Env {
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
   readonly DEAD_LETTER_QUEUE: string;
+  readonly INGESTION_LIMITS: IngestionLimits;
   /**
    * Set to "1" only in `wrangler.test.jsonc`. Local workerd does not implement
    * Durable Object jurisdictions, so tests use the default namespace.

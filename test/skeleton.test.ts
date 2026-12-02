@@ -1,7 +1,8 @@
 import { createExecutionContext, createMessageBatch, env, getQueueResult, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import type { IngestMessage } from "../src/env.ts";
+import { inboxStub } from "../src/inbox-do.ts";
 
 const mime = (to: string, subject: string, body: string) =>
   [
@@ -39,18 +40,27 @@ const inboxIdOf = (created: unknown): string => {
   return r.inboxId;
 };
 
-/** Runs email(), then feeds what it enqueued to queue(), as Email Routing and Queues would. */
-const deliver = async (to: string, raw: string) => {
+const accept = async (to: string, raw: string) => {
   const sent: IngestMessage[] = [];
   const testEnv = { ...env, INGEST: { send: async (m: IngestMessage) => void sent.push(m) } as unknown as Queue<IngestMessage> };
   const { message, rejected } = fakeEmail(to, raw);
   await worker.email(message, testEnv);
+  return { sent, rejected };
+};
+
+const consume = async (body: IngestMessage) => {
+  const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
+  const ctx = createExecutionContext();
+  await worker.queue(batch, env);
+  await waitOnExecutionContext(ctx);
+  return getQueueResult(batch, ctx);
+};
+
+/** Runs email(), then feeds what it enqueued to queue(), as Email Routing and Queues would. */
+const deliver = async (to: string, raw: string) => {
+  const { sent, rejected } = await accept(to, raw);
   for (const body of sent) {
-    const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
-    const ctx = createExecutionContext();
-    await worker.queue(batch, env);
-    await waitOnExecutionContext(ctx);
-    const result = await getQueueResult(batch, ctx);
+    const result = await consume(body);
     expect(result.explicitAcks.length + result.retryMessages.length).toBe(1);
     if (result.retryMessages.length > 0) return { rejected, retried: true };
   }
@@ -58,12 +68,118 @@ const deliver = async (to: string, raw: string) => {
 };
 
 describe("walking skeleton (local)", () => {
+  it("loads the ingestion limits from the Worker configuration", () => {
+    expect(env.INGESTION_LIMITS).toEqual({
+      sizeCapBytes: 15 * 1024 * 1024,
+      rateLimit: { requests: 60, periodSeconds: 60 },
+      storageQuota: { bytes: 1024 ** 3, messages: 50_000 },
+      quarantineBudget: { bytes: 100 * 1024 * 1024, messages: 2_000 },
+      quarantineExpirySeconds: 30 * 24 * 60 * 60,
+    });
+  });
+
   it("provisions through the entrypoint with caller identity from props", async () => {
     expect(await env.CLIENT_A.whoAmI()).toEqual({ props: { clientId: "client-a" } });
     const created = await env.CLIENT_A.createInbox({ localPart: "local-one" });
     expect(created.ok).toBe(true);
     const again = await env.CLIENT_B.createInbox({ localPart: "local-one" });
     expect(again).toEqual({ ok: false, error: "address taken" });
+  });
+
+  it("stores raw MIME under UUIDv7 message prefixes ordered by acceptance", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "ordered-ids" }));
+    const to = "ordered-ids@example.test";
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    const ids: string[] = [];
+    try {
+      for (const [subject, receivedAt] of [["first", now], ["second", now], ["third", now + 1]] as const) {
+        clock.mockReturnValue(receivedAt);
+        const raw = mime(to, subject, "hello");
+        const { sent, rejected } = await accept(to, raw);
+        expect(rejected).toEqual([]);
+        expect(sent).toHaveLength(1);
+        const key = sent[0]!.r2Key;
+        const id = key.split("/")[1]!;
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(Number.parseInt(id.slice(0, 13).replace("-", ""), 16)).toBe(receivedAt);
+        expect(key).toBe(`${inboxId}/${id}/raw.eml`);
+        expect(await (await env.MAIL.get(key))?.text()).toBe(raw);
+        ids.push(id);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    expect(new Set(ids).size).toBe(3);
+    expect(ids).toEqual([...ids].sort());
+  });
+
+  it("reads message metadata and assigns sequence numbers in delivery order", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "delivery-order" }));
+    const inbox = inboxStub(env, inboxId);
+    const to = "Delivery-Order+news@example.test";
+    const subject = "=?UTF-8?Q?Ol=C3=A1?=";
+    const messageId = "<sequence@outside.test>";
+    const raw = [
+      "From: Sender <sender@outside.test>",
+      "To: recipient@outside.test",
+      `Subject: ${subject}`,
+      `Message-ID: ${messageId}`,
+      "",
+      "Olá!",
+      "",
+    ].join("\r\n");
+    const first = (await accept(to, raw)).sent[0]!;
+    const second = (await accept(to, raw)).sent[0]!;
+    const firstId = first.r2Key.split("/")[1]!;
+    const secondId = second.r2Key.split("/")[1]!;
+
+    expect(await inbox.getMessage(firstId)).toBeNull();
+    expect((await consume(second)).explicitAcks).toHaveLength(1);
+    expect((await consume(first)).explicitAcks).toHaveLength(1);
+
+    expect(await inbox.getMessage(secondId)).toMatchObject({
+      id: secondId,
+      r2_key: second.r2Key,
+      envelope_from: "bounce@outside.test",
+      envelope_to: to,
+      from_header: "Sender <sender@outside.test>",
+      subject,
+      message_id: messageId,
+      raw_size: new TextEncoder().encode(raw).length,
+      received_at: second.receivedAt,
+      delivery_sequence: 1,
+      duplicate_of: null,
+    });
+    expect(await inbox.getMessage(firstId)).toMatchObject({
+      received_at: first.receivedAt,
+      delivery_sequence: 2,
+      duplicate_of: secondId,
+    });
+  });
+
+  it("acknowledges a replayed queue pointer without storing or indexing the message twice", async () => {
+    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "queue-replay" }));
+    const inbox = inboxStub(env, inboxId);
+    const to = "queue-replay@example.test";
+    const pointer = (await accept(to, mime(to, "replayed message", "hello kestrel"))).sent[0]!;
+    const id = pointer.r2Key.split("/")[1]!;
+
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+    expect(await inbox.getMessage(id)).toMatchObject({ delivery_sequence: 1, duplicate_of: null });
+
+    const next = (await accept(to, mime(to, "next message", "hello heron"))).sent[0]!;
+    const nextId = next.r2Key.split("/")[1]!;
+    expect((await consume(next)).explicitAcks).toHaveLength(1);
+    expect(await inbox.getMessage(nextId)).toMatchObject({ delivery_sequence: 2 });
+    const list = await env.CLIENT_A.listMessages(inboxId);
+    if (!list.ok) throw new Error("list failed");
+    expect(list.messages.map((message) => message.id).sort()).toEqual([id, nextId].sort());
+    expect(await env.CLIENT_A.searchMessages(inboxId, "kestrel")).toEqual({
+      ok: true,
+      hits: [{ id, subject: "replayed message" }],
+    });
   });
 
   it("stores mail for a provisioned address, with +tag and case normalised, and searches it", async () => {
@@ -106,17 +222,13 @@ describe("walking skeleton (local)", () => {
     const body: IngestMessage = {
       inboxId,
       localPart: "local-five",
-      r2Key: `${inboxId}/raw/missing.eml`,
+      r2Key: `${inboxId}/019ad968-0000-7000-8000-000000000001/raw.eml`,
       envelopeFrom: "bounce@outside.test",
       envelopeTo: "local-five@example.test",
       rawSize: 1,
       receivedAt: Date.now(),
     };
-    const batch = createMessageBatch<IngestMessage>("ingest", [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
-    const ctx = createExecutionContext();
-    await worker.queue(batch, env);
-    await waitOnExecutionContext(ctx);
-    expect((await getQueueResult(batch, ctx)).retryMessages).toHaveLength(1);
+    expect((await consume(body)).retryMessages).toHaveLength(1);
   });
 
   it("has no test hook: a fail-consumer local part is stored like any other", async () => {

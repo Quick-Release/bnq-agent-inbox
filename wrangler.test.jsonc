@@ -17,5 +17,16 @@
     { "binding": "CLIENT_A", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-a" } },
     { "binding": "CLIENT_B", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-b" } }
   ],
-  "vars": { "MAIL_DOMAIN": "example.test", "DEAD_LETTER_QUEUE": "ingest-dlq", "LOCAL_TEST": "1" }
+  "vars": {
+    "MAIL_DOMAIN": "example.test",
+    "DEAD_LETTER_QUEUE": "ingest-dlq",
+    "LOCAL_TEST": "1",
+    "INGESTION_LIMITS": {
+      "sizeCapBytes": 15728640,
+      "rateLimit": { "requests": 60, "periodSeconds": 60 },
+      "storageQuota": { "bytes": 1073741824, "messages": 50000 },
+      "quarantineBudget": { "bytes": 104857600, "messages": 2000 },
+      "quarantineExpirySeconds": 2592000
+    }
+  }
 }

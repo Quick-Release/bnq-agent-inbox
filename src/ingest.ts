@@ -3,6 +3,7 @@
  * consumer (batch size 1) stores the message in its inbox's Durable Object.
  */
 import { Effect } from "effect";
+import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
 import { ControlLayer, isInboxActive, lookupAddress, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
@@ -29,8 +30,8 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
   }
 
   const receivedAt = Date.now();
-  const id = crypto.randomUUID();
-  const r2Key = `${address.inbox_id}/raw/${id}.eml`;
+  const id = uuidv7();
+  const r2Key = `${address.inbox_id}/${id}/raw.eml`;
   // Any failure below throws, so Email Routing answers `421 4.3.0` and the
   // sender retries (spikes 0001, 0003). Never `waitUntil` here.
   // Streamed, not buffered (spike 0003): R2 needs a known length, and
@@ -88,7 +89,10 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     attachments: outcome.ok ? outcome.email.attachments.length : null,
     ms: Date.now() - started,
   });
-  const id = body.r2Key.slice(body.r2Key.lastIndexOf("/") + 1, -".eml".length);
+  const [, prefix, filename] = body.r2Key.split("/");
+  // A queued skeleton message still uses <inboxId>/raw/<messageId>.eml.
+  const id = prefix === "raw" ? filename?.slice(0, -".eml".length) : prefix;
+  if (!id) throw new Error(`message id missing from R2 key: ${body.r2Key}`);
   const result = await inboxStub(env, body.inboxId).ingest({
     id,
     r2Key: body.r2Key,

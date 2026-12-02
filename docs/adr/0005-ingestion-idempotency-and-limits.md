@@ -89,9 +89,9 @@ provisioned again, so a new owner never receives a previous owner's mail.
   `exceededCpu` at about 10 ms CPU), and one out-of-memory kill took other
   invocations in the same isolate with it. Every message was stored on a retry
   (within 2 minutes). Monitor `email` outcomes by rate.
-- A retry after a kill can store a message twice (flagged by the key) or leave
-  an R2 object with no queue message; the reconciliation sweep must flag such
-  an object as a duplicate rather than store a second copy.
+- A kill can leave an R2 object with no queue pointer. The reconciliation sweep
+  can enqueue that object with the same id. If an SMTP retry creates a second
+  raw object, it has its own id and can be flagged as a probable duplicate.
 - Tests: `test/duplicate-key.test.ts`, `test/parse.test.ts`.
 - **Size cap evidence (spike 0004):** 8 sequential messages each of 10 MiB and
   15 MiB had no failed first attempts, against 7 of 8 near 24 MiB in spike
@@ -100,6 +100,13 @@ provisioned again, so a new owner never receives a previous owner's mail.
 
 ## Ingestion grilling (2026-12-02)
 
+- **Message identity and delivery order.** `email()` assigns a UUIDv7 and
+  writes raw MIME to `<inboxId>/<messageId>/raw.eml`. The queue consumer uses
+  the id in that key, so retrying the pointer keeps the same id. UUIDs generated
+  in one Worker isolate increase even within a millisecond. Across isolates,
+  UUID ordering uses the timestamp. The inbox DO assigns the delivery sequence
+  from a persistent counter in the transaction that stores and indexes the
+  message. A replay keeps the existing sequence.
 - **Size cap: 15 MiB** of raw MIME (about 11 MiB of base64 attachments),
   checked against `rawSize` before the lookup, `setReject("Message too
   large")`. It is a config value, so go-live load testing can lower it without
