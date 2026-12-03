@@ -223,3 +223,14 @@ provisioned again, so a new owner never receives a previous owner's mail.
 - **Tombstones are never reclaimed**, not even by the organization that
   deleted the inbox. To stop anyone burning names they do not own into
   tombstones, each organization has a cap on inbox creates per day (config).
+- **Abandoned creates** (settled while building, 2026-12-03). `createInbox`
+  claims the address and inbox rows, then initialises the DO, then sets
+  `provisioned_at` together with its `ok` audit row. An inbox without
+  `provisioned_at` is hidden everywhere (`not_found`, not listed, mail
+  refused, skipped by scheduled jobs) but holds its address and counts
+  toward the limits; a retry with the same `requestId` finishes it. The
+  scheduled run abandons one still unfinished a day after creation, through
+  the same batch as `deleteInbox` (address tombstoned, audit row
+  `abandonCreate` with caller `scheduled`), and the deletion Workflow purges
+  it. A later retry of that create answers `invalid_state`; if it had already
+  initialised the DO, it marks it deleting and purges it again first.

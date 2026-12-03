@@ -99,6 +99,14 @@ audit) and, in the same batch, revokes its credentials and removes its
 grants. A principal left without grants stays valid and simply sees no
 inboxes.
 
+**Failed authentications per IP** (settled while building, 2026-12-03). A
+Rate Limiting binding cannot be checked without counting a request, so each
+failure is counted on `AUTH_FAIL_LIMIT`; once an IP goes over, that Worker
+instance refuses it with `429` for 60 seconds before any D1 read. The block
+list holds IP addresses only, never credential results, so the no-cache rule
+stands. It is per instance: a new instance takes up to 20 D1 reads per IP
+before it blocks.
+
 **One `authenticate(token)`** serves both front doors: the Effect `HttpApi`
 bearer middleware (with a wrapper that adds the `WWW-Authenticate` challenge
 Effect's `401` lacks) and, in the Agent API unit, MCP through
