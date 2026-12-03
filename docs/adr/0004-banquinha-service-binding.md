@@ -56,6 +56,39 @@ other through service bindings to named RPC entrypoints (for example
   exception saying the code "had hung".
 - The public `fetch` handler serves only the agent API and MCP.
 
+## Provisioning and identity grilling (2026-12-03)
+
+- **Roles are enforced, not only recorded.** Reads (inboxes, status, sender
+  policy, quarantine metadata, principals, credentials, grants) are open to
+  any role in the organization, impersonating or not. Every write, credentials
+  and grants included, needs `owner` or `admin` and is refused while
+  `impersonating`, as Banquinha's tickets Worker does.
+- **Closed error codes:** `not_found`, `invalid_input` (a malformed context
+  too), `address_unavailable` (with `invalid`, `reserved` or `taken`),
+  `limit_reached`, `invalid_state`, `forbidden` (role or impersonation),
+  `unavailable`. A caller Worker missing from our list is a configuration bug,
+  so it throws.
+- **Retries:** the context's `requestId` makes `createInbox` and
+  `createPrincipal` idempotent per organization: a retry gets what the first
+  call created. Issuing and rotating credentials are not: the token exists
+  only in the first reply and we keep only its hash, so a retry issues another
+  credential. Banquinha shows a token once, never stores it, and revokes
+  orphans.
+- **Per-organization limits** (config): inboxes not deleted, inbox creates per
+  day (so tombstones cannot be burned in bulk, ADR 0005) and agent principals;
+  over a limit is `limit_reached`.
+- **Control-plane audit in D1:** every call writes one row, refusals and
+  validation failures included: time, organization, acting user, role,
+  impersonation, the caller from props, request and trace ids, method,
+  target, outcome code and per-method details (lengths, never the purpose
+  text; key ids, never a token or its hash). Sender-policy changes stay in the
+  inbox DO (ADR 0007). Retention and export belong to feature 13.
+- **What listings show:** deleted inboxes are left out of `listInboxes` unless
+  asked for; `getInbox` still returns a deleted inbox with its status and
+  deletion time; `getInboxStatus` on it is `invalid_state`. The purpose is
+  required, 1 to 500 characters after NFC and control-character clean-up, and
+  can be updated.
+
 ## Trust boundary
 
 - Not reachable from the internet: only Workers in the same account that

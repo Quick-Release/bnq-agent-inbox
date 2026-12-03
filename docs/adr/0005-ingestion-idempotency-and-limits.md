@@ -194,6 +194,9 @@ provisioned again, so a new owner never receives a previous owner's mail.
   Considered: draining the queue in `pauseInbox` (unbounded when the queue is
   backed up) and listing the whole prefix inside `resumeInbox` (grows with the
   inbox).
+- **Paused inboxes in the scheduled run:** pausing stops intake only, so
+  quarantine expiry and the quota refresh run for paused inboxes too; the
+  sweep still skips them (the resume catch-up covers that).
 - **The inbox DO has a provisioned marker.** Migrations run only in an
   explicit, idempotent `initialise()`, which `createInbox` calls after its D1
   batch and which writes the marker; every other method refuses while the

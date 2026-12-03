@@ -89,6 +89,16 @@ authentications, checked before D1. Over a limit: `429` with
 location (spikes 0004, 0005); exact daily act budgets, when needed, belong in
 the inbox DO.
 
+Starting budgets (config): read 600 and act 120 requests per 60 s per
+principal; 20 failed authentications per 60 s per client IP.
+
+**Principals and grants.** `act` requires `read`. A grant joins a principal
+and an inbox of the same organization, on an active or paused inbox, never a
+deleted one. Deleting a principal marks it deleted (the row stays for the
+audit) and, in the same batch, revokes its credentials and removes its
+grants. A principal left without grants stays valid and simply sees no
+inboxes.
+
 **One `authenticate(token)`** serves both front doors: the Effect `HttpApi`
 bearer middleware (with a wrapper that adds the `WWW-Authenticate` challenge
 Effect's `401` lacks) and, in the Agent API unit, MCP through
