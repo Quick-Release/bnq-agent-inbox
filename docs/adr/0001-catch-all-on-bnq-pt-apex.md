@@ -63,7 +63,9 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   `0`→`o`, `1`→`l`, `rn`→`m`, `vv`→`w`), against reserved names only.
   Host names on `bnq.pt` are caught by a DNS-over-HTTPS lookup of
   `<name>.bnq.pt` when an inbox is created, since client sites exist only as
-  DNS records today. A table that Banquinha feeds through an RPC waits until
+  DNS records today; any A, AAAA or CNAME record makes the name reserved, and
+  a failed lookup fails the create (closed: an address can never be taken
+  back). `isAddressAvailable` runs the same checks for Banquinha. A table that Banquinha feeds through an RPC waits until
   Banquinha creates sites in code. Local parts are 3 to 40 characters of
   `a-z`, `0-9`, `.` and `-`, with no leading, trailing or double dot; one
   address per inbox, no rename, no aliases (changing the address means a new
