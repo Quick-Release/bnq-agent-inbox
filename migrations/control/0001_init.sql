@@ -5,7 +5,13 @@ CREATE TABLE inboxes (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'deleted')),
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- Set while paused; cleared on resume.
+  paused_at INTEGER,
+  -- One-off catch-up for the next reconciliation sweep after a resume: list
+  -- the inbox's mail from this time instead of the normal lookback, then
+  -- clear it (ADR 0005, Provisioning and identity grilling).
+  catch_up_from INTEGER
 );
 
 CREATE INDEX inboxes_organization ON inboxes(organization_id);

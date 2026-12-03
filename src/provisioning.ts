@@ -36,7 +36,9 @@ import {
   type SenderPolicyV1,
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
-import { addressEverUsed, ControlLayer, createInbox, inboxOwner, publishInboxQuota, recordAudit, type AuditRow } from "./control.ts";
+import {
+  addressEverUsed, ControlLayer, createInbox, inboxOwner, pauseInbox, publishInboxQuota, recordAudit, resumeInbox, type AuditRow,
+} from "./control.ts";
 import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
@@ -51,6 +53,7 @@ import {
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
+import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
@@ -65,6 +68,8 @@ const fail = (code: ErrorCode, message: string, reason?: ProvisioningError["reas
 
 /** Same answer for "missing" and "not yours", so callers cannot probe ids. */
 const NOT_FOUND = fail("not_found", "inbox not found");
+
+const INBOX_DELETED = fail("invalid_state", "inbox is deleted");
 
 const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
   invalid: "address is not valid",
@@ -178,7 +183,12 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     note.target = { type: "inbox", id: inboxId };
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
     return owner?.organization_id === ctx.organizationId
-      ? { stub: inboxStub(this.env, inboxId), quotaRevision: owner.quota_revision, deleted: owner.status === "deleted" }
+      ? {
+        stub: inboxStub(this.env, inboxId),
+        quotaRevision: owner.quota_revision,
+        status: owner.status,
+        deleted: owner.status === "deleted",
+      }
       : undefined;
   }
 
@@ -266,7 +276,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return this.#call("getInboxStatus", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
       if (!inbox) return NOT_FOUND;
-      if (inbox.deleted) return fail("invalid_state", "inbox is deleted");
+      if (inbox.deleted) return INBOX_DELETED;
       const { delivered, quarantine, overQuota, lastDeliveredAt } = await inbox.stub.status();
       const { messages, bytes } = this.env.INGESTION_LIMITS.quarantineBudget;
       return {
@@ -276,6 +286,42 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         overQuota,
         lastDeliveredAt,
       };
+    });
+  }
+
+  /** Stops intake only (ADR 0005): `email()` refuses the inbox; agents keep reading and acting. */
+  pauseInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("pauseInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.status !== "active") return inbox.deleted ? INBOX_DELETED : fail("invalid_state", "inbox is not active");
+      const now = Date.now();
+      const paused = await Effect.runPromise(
+        pauseInbox(input.inboxId, now, auditRow("ok", now)).pipe(Effect.provide(ControlLayer(this.env.CONTROL))),
+      );
+      if (!paused) return fail("invalid_state", "inbox is not active");
+      note.recorded = true;
+      return { ok: true };
+    });
+  }
+
+  /**
+   * Lets mail in again and leaves a catch-up start (the pause time minus the
+   * sweep window) for the next scheduled sweep, which stores any mail held
+   * while paused (ADR 0005).
+   */
+  resumeInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("resumeInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.status !== "paused") return inbox.deleted ? INBOX_DELETED : fail("invalid_state", "inbox is not paused");
+      const now = Date.now();
+      const resumed = await Effect.runPromise(
+        resumeInbox(input.inboxId, now, SWEEP_LOOKBACK_MS, auditRow("ok", now)).pipe(Effect.provide(ControlLayer(this.env.CONTROL))),
+      );
+      if (!resumed) return fail("invalid_state", "inbox is not paused");
+      note.recorded = true;
+      return { ok: true };
     });
   }
 

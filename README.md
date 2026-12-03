@@ -55,7 +55,11 @@ confirms the platform behaviour they rely on.
   `removeAllowlistEntries` and `listQuarantine` (quarantine metadata newest
   first, `limit` 1–100, default 50, with a `nextCursor`). Adding allowlist
   entries or switching to `any_authenticated` releases matching mail
-  quarantined for `not_allowlisted`. Every call, refusals included, writes
+  quarantined for `not_allowlisted`. `pauseInbox` stops intake only (new
+  mail is refused; agents keep reading and acting) and `resumeInbox` lets
+  mail in again; the next scheduled sweep then stores any mail held while
+  paused, however long the pause ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)).
+  Quarantine expiry and the quota refresh run for paused inboxes too. Every call, refusals included, writes
   one `control_audit` row in D1.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and

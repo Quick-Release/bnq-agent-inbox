@@ -21,7 +21,9 @@ describe("provisioning RPC surface", () => {
       "getSenderPolicy",
       "isAddressAvailable",
       "listQuarantine",
+      "pauseInbox",
       "removeAllowlistEntries",
+      "resumeInbox",
       "setPolicyMode",
     ]);
   });

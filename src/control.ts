@@ -66,13 +66,15 @@ export interface AuditRow {
   readonly details: Readonly<Record<string, unknown>> | null;
 }
 
-const auditInsert = (sql: SqlClient.SqlClient, row: AuditRow) => sql`
+/** With `onlyIfChanged`, the row is written only when the batch's previous statement changed one row. */
+const auditInsert = (sql: SqlClient.SqlClient, row: AuditRow, onlyIfChanged = false) => sql`
   INSERT INTO control_audit (at, organization_id, actor_user_id, actor_role, impersonating, caller,
     request_id, trace_id, correlation_id, method, target_type, target_id, outcome, details)
-  VALUES (${row.at}, ${row.organizationId}, ${row.actorUserId}, ${row.actorRole},
+  SELECT ${row.at}, ${row.organizationId}, ${row.actorUserId}, ${row.actorRole},
     ${row.impersonating === null ? null : row.impersonating ? 1 : 0}, ${row.caller},
     ${row.requestId}, ${row.traceId}, ${row.correlationId}, ${row.method}, ${row.targetType}, ${row.targetId},
-    ${row.outcome}, ${row.details === null ? null : JSON.stringify(row.details)})`;
+    ${row.outcome}, ${row.details === null ? null : JSON.stringify(row.details)}
+  ${sql.literal(onlyIfChanged ? "WHERE changes() = 1" : "")}`;
 
 export const recordAudit = (row: AuditRow) =>
   Effect.gen(function* () {
@@ -111,9 +113,60 @@ export const inboxOwner = (inboxId: string) =>
     return rows[0];
   });
 
-export const activeInboxIds = Effect.gen(function* () {
+/**
+ * Pauses an active inbox, with the call's audit row in the same batch. False
+ * when the inbox was not active, and then no audit row is written here.
+ */
+export const pauseInbox = (inboxId: string, now: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    const [changed] = yield* d1.batch([
+      d1<{ id: string }>`UPDATE inboxes SET status = 'paused', paused_at = ${now}
+        WHERE id = ${inboxId} AND status = 'active' RETURNING id`,
+      auditInsert(d1, audit, true),
+    ]);
+    return changed.length === 1;
+  });
+
+/**
+ * Resumes a paused inbox and records the catch-up start for the next sweep:
+ * the pause time minus the sweep window, or an earlier start still waiting
+ * from a previous resume (ADR 0005). False when the inbox was not paused.
+ */
+export const resumeInbox = (inboxId: string, now: number, sweepWindowMs: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    const [changed] = yield* d1.batch([
+      d1<{ id: string }>`UPDATE inboxes SET status = 'active', paused_at = NULL,
+        catch_up_from = min(coalesce(catch_up_from, coalesce(paused_at, ${now}) - ${sweepWindowMs}),
+          coalesce(paused_at, ${now}) - ${sweepWindowMs})
+        WHERE id = ${inboxId} AND status = 'paused' RETURNING id`,
+      auditInsert(d1, audit, true),
+    ]);
+    return changed.length === 1;
+  });
+
+/** Active inboxes for the reconciliation sweep, with any catch-up start a resume left. */
+export const sweptInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status = 'active'`;
+  return yield* sql<{ id: string; organization_id: string; catch_up_from: number | null }>`
+    SELECT id, organization_id, catch_up_from FROM inboxes WHERE status = 'active'`;
+});
+
+/** Clears a catch-up start the sweep has covered, auditing what it found; a newer start is kept. */
+export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    yield* d1.batch([
+      d1`UPDATE inboxes SET catch_up_from = NULL WHERE id = ${inboxId} AND catch_up_from = ${catchUpFrom}`,
+      auditInsert(d1, audit, true),
+    ]);
+  });
+
+/** Inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
+export const liveInboxIds = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status != 'deleted'`;
   return rows.map(({ id }) => id);
 });
 

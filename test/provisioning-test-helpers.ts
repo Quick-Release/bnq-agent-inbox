@@ -34,6 +34,8 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
       binding.removeAllowlistEntries(ctx(), { schemaVersion: 1, inboxId, entries }),
     listQuarantine: (inboxId: string, page: { readonly limit?: number; readonly cursor?: QuarantineCursorV1 } = {}) =>
       binding.listQuarantine(ctx(), { schemaVersion: 1, inboxId, ...page }),
+    pauseInbox: (inboxId: string) => binding.pauseInbox(ctx(), { schemaVersion: 1, inboxId }),
+    resumeInbox: (inboxId: string) => binding.resumeInbox(ctx(), { schemaVersion: 1, inboxId }),
     getInboxStatus: (inboxId: string) => binding.getInboxStatus(ctx(), { schemaVersion: 1, inboxId }),
   };
 };

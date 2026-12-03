@@ -183,6 +183,16 @@ export interface ProvisioningMethodsV1 {
   addAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>>;
   removeAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>>;
   listQuarantine(ctx: ProvisioningContextV1, input: ListQuarantineInputV1): Promise<ProvisioningResult<QuarantinePageV1>>;
+  /**
+   * Stops intake only: new mail is refused, agents keep reading and acting.
+   * `invalid_state` unless the inbox is active.
+   */
+  pauseInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>>;
+  /**
+   * Lets mail in again; the next scheduled sweep stores any mail held while
+   * paused, however long the pause. `invalid_state` unless the inbox is paused.
+   */
+  resumeInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>>;
   /** `invalid_state` for a deleted inbox. */
   getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>>;
 }
@@ -198,5 +208,7 @@ export const PROVISIONING_METHODS = {
   addAllowlistEntries: "write",
   removeAllowlistEntries: "write",
   listQuarantine: "read",
+  pauseInbox: "write",
+  resumeInbox: "write",
   getInboxStatus: "read",
 } as const satisfies Record<ProvisioningMethodName, "read" | "write">;

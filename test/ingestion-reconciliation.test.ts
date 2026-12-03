@@ -211,7 +211,7 @@ describe("scheduled reconciliation", () => {
     const pointer = (await accept(to, authenticatedMime(to, "Accepted while active", "hello"))).sent[0]!;
     const r2Key = pointer.r2Key;
     const object = (await env.MAIL.head(r2Key))!;
-    // The inbox lifecycle RPC is a later feature.
+    // pauseInbox is test/provisioning-pause-resume.test.ts; there is no deleteInbox RPC yet. Set the state the sweep reads.
     await env.CONTROL.prepare("UPDATE inboxes SET status = ? WHERE id = ?").bind(status, inboxId).run();
 
     const { sent, testEnv } = captureEnqueuedMail();
