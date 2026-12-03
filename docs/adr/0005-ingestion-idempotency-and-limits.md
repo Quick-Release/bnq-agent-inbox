@@ -143,7 +143,7 @@ provisioned again, so a new owner never receives a previous owner's mail.
   inbox keeps no orphans. For a paused inbox it acks without deleting: the
   mail was accepted, so it stays in R2 and the reconciliation sweep stores it
   within seven days of the inbox becoming active again (amended 2026-12-02,
-  PR #17 review). The
+  archive PR #17 review). The
   consumer checks once, before parsing, so mail already past that check can
   still write objects; deleting an inbox (unit 01) must therefore sweep the
   inbox's whole R2 prefix after marking it inactive (amended 2026-12-02,
