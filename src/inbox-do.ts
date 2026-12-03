@@ -30,7 +30,8 @@ const QUARANTINE_CLEANUP_NEXT_BATCH_MS = 1_000;
 
 /**
  * No inbox Durable Object has been deployed yet, so the schema lives in one
- * initial migration; add numbered migrations only once real data exists.
+ * initial migration, edited in place until the first deploy; after that,
+ * never edit `1_init`: add numbered migrations.
  */
 const migrations = SqliteMigrator.fromRecord({
   "1_init": Effect.gen(function* () {
@@ -39,8 +40,9 @@ const migrations = SqliteMigrator.fromRecord({
     // releases, so a change and its release are one transaction (ADR 0007).
     yield* sql`CREATE TABLE sender_policy_changes (
       id INTEGER PRIMARY KEY,
-      client_id TEXT NOT NULL,
-      user_id TEXT NOT NULL,
+      organization_id TEXT NOT NULL,
+      actor_user_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
       changed_at INTEGER NOT NULL,
       change TEXT NOT NULL
     )`;
@@ -259,9 +261,11 @@ export interface MessageRecord extends MessageSummary, MessageHeaders {
   readonly attachments: ReadonlyArray<AttachmentRecord>;
 }
 
+/** Who changed a sender policy, from the provisioning context (ADR 0004, ADR 0007). */
 export interface PolicyActor {
-  readonly clientId: string;
-  readonly userId: string;
+  readonly organizationId: string;
+  readonly actorUserId: string;
+  readonly requestId: string;
 }
 
 type AllowlistChange = "add" | "remove";
@@ -272,8 +276,9 @@ type PolicyChange =
 
 interface PolicyChangeRecord {
   readonly id: number;
-  readonly client_id: string;
-  readonly user_id: string;
+  readonly organization_id: string;
+  readonly actor_user_id: string;
+  readonly request_id: string;
   readonly changed_at: number;
   readonly change: PolicyChange;
 }
@@ -317,8 +322,10 @@ const readSenderPolicy = Effect.gen(function* () {
 const recordPolicyChange = Effect.fnUntraced(function* (actor: PolicyActor, change: PolicyChange) {
   const sql = yield* SqlClient.SqlClient;
   const changedAt = Date.now();
-  const [record] = yield* sql<{ id: number }>`INSERT INTO sender_policy_changes (client_id, user_id, changed_at, change)
-    VALUES (${actor.clientId}, ${actor.userId}, ${changedAt}, ${JSON.stringify(change)}) RETURNING id`;
+  const [record] = yield* sql<{ id: number }>`INSERT INTO sender_policy_changes
+    (organization_id, actor_user_id, request_id, changed_at, change)
+    VALUES (${actor.organizationId}, ${actor.actorUserId}, ${actor.requestId}, ${changedAt}, ${JSON.stringify(change)})
+    RETURNING id`;
   return { id: record!.id, changedAt };
 });
 
@@ -749,7 +756,7 @@ export class InboxDO extends DurableObject<Env> {
         let release: MessageRecord["release"] = null;
         if (release_policy_change_id !== null) {
           const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
-            SELECT id, client_id, user_id, changed_at, change FROM sender_policy_changes
+            SELECT id, organization_id, actor_user_id, request_id, changed_at, change FROM sender_policy_changes
             WHERE id = ${release_policy_change_id}`;
           release = {
             released_at: message.delivered_at!,

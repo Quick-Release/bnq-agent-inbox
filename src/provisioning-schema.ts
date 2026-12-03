@@ -1,0 +1,75 @@
+/**
+ * Effect Schemas for the provisioning contract (`contract/provisioning.ts`).
+ * `test/provisioning-contract.test.ts` checks they accept exactly the
+ * contract's shapes. Decoding refuses unknown keys, so a context or input
+ * with an extra field is `invalid_input` (ADR 0004).
+ */
+import { Option, Schema } from "effect";
+import { ACTOR_ROLES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
+
+const SafeId = Schema.String.check(Schema.isPattern(new RegExp(SAFE_ID_PATTERN)));
+
+export const ProvisioningContextV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  organizationId: SafeId,
+  actorUserId: SafeId,
+  actorRole: Schema.Literals(ACTOR_ROLES),
+  impersonating: Schema.Boolean,
+  requestId: SafeId,
+  traceId: Schema.optionalKey(SafeId),
+  correlationId: Schema.optionalKey(SafeId),
+});
+
+export const CreateInboxInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  localPart: Schema.String,
+});
+
+export const InboxRefInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+});
+
+export const SetPolicyModeInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  mode: Schema.Literals(POLICY_MODES),
+});
+
+export const AllowlistEntriesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  entries: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+});
+
+export const ListQuarantineInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  cursor: Schema.optionalKey(Schema.Struct({
+    receivedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    id: Schema.NonEmptyString,
+  })),
+});
+
+/** Strict decode: unknown keys fail. `undefined` when the value does not match. */
+export const decodeStrict = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {
+  const decode = Schema.decodeUnknownOption(schema as never, { onExcessProperty: "error" }) as (u: unknown) => Option.Option<S["Type"]>;
+  return (value: unknown): S["Type"] | undefined => Option.getOrUndefined(decode(value));
+};
+
+/** Each context field that is valid on its own, for the audit row of a call whose context was refused. */
+export const contextFieldsForAudit = (value: unknown) => {
+  const record = typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+  const field = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, key: string): S["Type"] | null =>
+    decodeStrict(schema)(record[key]) ?? null;
+  return {
+    organizationId: field(SafeId, "organizationId"),
+    actorUserId: field(SafeId, "actorUserId"),
+    actorRole: field(Schema.Literals(ACTOR_ROLES), "actorRole"),
+    impersonating: field(Schema.Boolean, "impersonating"),
+    requestId: field(SafeId, "requestId"),
+    traceId: field(SafeId, "traceId"),
+    correlationId: field(SafeId, "correlationId"),
+  };
+};

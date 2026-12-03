@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { inboxStub } from "../src/inbox-do.ts";
 import { attachmentKey, messageIdFromRawKey, messagePrefix } from "../src/mail-keys.ts";
 import { accept, acceptAndConsume, authenticatedMime, consume, createAllowlistedInbox, inboxIdOf } from "./mail-test-helpers.ts";
+import { orgA, searchDelivered } from "./provisioning-test-helpers.ts";
 
 const attachmentPart = (filename: string | null, type: string, base64: string) => [
   "--b",
@@ -23,7 +24,7 @@ const multipartMail = (to: string, subject: string, parts: readonly string[]) =>
 
 describe("attachments at ingestion", () => {
   it("stores decoded attachment bytes and metadata, including a risky executable", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-storage");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-storage");
     const to = "attachment-storage@example.test";
     const raw = multipartMail(to, "Two attachments", [
       attachmentPart("invoice.pdf", "application/pdf", "AP9wZGY="),
@@ -59,7 +60,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("labels risky filenames and declared types without blocking delivery", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-risk");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-risk");
     const to = "attachment-risk@example.test";
     const raw = multipartMail(to, "Risky attachments", [
       attachmentPart("sheet.XLSM", "application/octet-stream", "eA=="),
@@ -93,7 +94,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("preserves a hostile filename and indexes its cleaned name on delivery and release", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "attachment-search" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("attachment-search"));
     const inbox = inboxStub(env, inboxId);
     const to = "attachment-search@example.test";
     const parts = [attachmentPart("=?utf-8?q?../pathsentinel/relat=C3=B3=E2=80=AErio=00mensal.pdf?=", "application/pdf", "eA==")];
@@ -103,10 +104,10 @@ describe("attachments at ingestion", () => {
     expect(await inbox.getMessage(waiting)).toMatchObject({
       state: "quarantined", attachments: [{ filename: rawFilename }],
     });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "relatoriomensal")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "relatoriomensal")).toEqual({ ok: true, hits: [] });
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "relatoriomensal")).toEqual({
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
+    expect(await searchDelivered(inboxId, "relatoriomensal")).toEqual({
       ok: true, hits: [{ id: waiting, subject: "Waiting" }],
     });
 
@@ -114,15 +115,15 @@ describe("attachments at ingestion", () => {
     expect(await inbox.getMessage(delivered)).toMatchObject({
       state: "delivered", attachments: [{ filename: rawFilename }],
     });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "relatoriomensal")).toEqual({
+    expect(await searchDelivered(inboxId, "relatoriomensal")).toEqual({
       ok: true,
       hits: expect.arrayContaining([{ id: waiting, subject: "Waiting" }, { id: delivered, subject: "Delivered" }]),
     });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "pathsentinel")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "pathsentinel")).toEqual({ ok: true, hits: [] });
   });
 
   it("deletes the whole message prefix and acknowledges mail for an inbox deleted in flight", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-inactive");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-inactive");
     const to = "attachment-inactive@example.test";
     const raw = multipartMail(to, "Accepted before deletion", [attachmentPart("invoice.pdf", "application/pdf", "eA==")]);
     const { sent, rejected } = await accept(to, raw);
@@ -147,7 +148,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("keeps accepted mail in R2 for a paused inbox and stores it once the inbox is active again", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-paused");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-paused");
     const to = "attachment-paused@example.test";
     const pointer = (await accept(to, authenticatedMime(to, "Accepted before pause", "Message body."))).sent[0]!;
     const id = messageIdFromRawKey(pointer.r2Key)!;
@@ -165,7 +166,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("overwrites the same attachment objects and preserves one set of metadata on replay", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-replay");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-replay");
     const inbox = inboxStub(env, inboxId);
     const to = "attachment-replay@example.test";
     const raw = multipartMail(to, "Retry", [
@@ -188,7 +189,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("stores calendar attachments and hashes their stored bytes", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-calendar");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-calendar");
     const to = "attachment-calendar@example.test";
     const raw = multipartMail(to, "Calendar", [
       attachmentPart("event.ics", "text/calendar", "QkVHSU46VkNBTEVOREFSCkVORDpWQ0FMRU5EQVIK"),
@@ -208,7 +209,7 @@ describe("attachments at ingestion", () => {
   });
 
   it("keeps only raw MIME when a multipart message exceeds the parse limit", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "attachment-unparsed");
+    const inboxId = await createAllowlistedInbox(orgA, "attachment-unparsed");
     const to = "attachment-unparsed@example.test";
     const part = attachmentPart("invoice.pdf", "application/pdf", "eA==");
     const raw = multipartMail(to, "Too many parts", Array<string>(501).fill(part));

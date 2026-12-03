@@ -6,8 +6,9 @@ declare global {
   namespace Cloudflare {
     interface Env extends WorkerEnv {
       readonly TEST_MIGRATIONS: D1Migration[];
-      readonly CLIENT_A: Service<ProvisioningEntrypoint>;
-      readonly CLIENT_B: Service<ProvisioningEntrypoint>;
+      readonly PROVISIONING: Service<ProvisioningEntrypoint>;
+      readonly PROVISIONING_UNKNOWN_CALLER: Service<ProvisioningEntrypoint>;
+      readonly PROVISIONING_NO_PROPS: Service<ProvisioningEntrypoint>;
     }
   }
 }

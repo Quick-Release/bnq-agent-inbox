@@ -8,17 +8,18 @@ import {
   accept, acceptAndConsume, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail, inboxIdOf, mime,
   withQuota,
 } from "./mail-test-helpers.ts";
+import { contextFor, listDelivered, orgA } from "./provisioning-test-helpers.ts";
 
 describe("delivered storage quota", () => {
   it("stores the delivery that exceeds the message limit, then defers only that inbox before any write", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-messages");
-    const otherId = await createAllowlistedInbox(env.CLIENT_A, "quota-other");
+    const inboxId = await createAllowlistedInbox(orgA, "quota-messages");
+    const otherId = await createAllowlistedInbox(orgA, "quota-other");
     const to = "quota-messages@example.test";
     const smallEnv = withQuota(env, { bytes: 1024 ** 3, messages: 1 });
 
     await acceptAndConsume(to, authenticatedMime(to, "at quota", "first"), smallEnv);
     await acceptAndConsume(to, authenticatedMime(to, "over quota", "second"), smallEnv);
-    expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({
+    expect(await listDelivered(inboxId)).toMatchObject({
       ok: true,
       messages: [{ subject: "over quota" }, { subject: "at quota" }],
     });
@@ -37,27 +38,27 @@ describe("delivered storage quota", () => {
 
   it.each(["allowlist", "mode"] as const)("counts raw bytes on release by %s and excludes quarantine", async (path) => {
     const localPart = `quota-release-${path}`;
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart }));
+    const inboxId = inboxIdOf(await orgA.createInbox(localPart));
     const to = `${localPart}@example.test`;
     const first = authenticatedMime(to, "first", "Olá!");
     const second = authenticatedMime(to, "other", "Café");
     const rawBytes = new TextEncoder().encode(first + second).length;
     const smallEnv = withQuota(env, { bytes: rawBytes - 1, messages: 50_000 });
     const provisioning = new ProvisioningEntrypoint(
-      Object.assign(createExecutionContext(), { props: { clientId: "client-a" } }),
+      Object.assign(createExecutionContext(), { props: { caller: "banquinha-dashboard" } }),
       smallEnv,
     );
 
     await acceptAndConsume(to, mime(to, "unauthenticated", "a".repeat(rawBytes)), smallEnv);
     await acceptAndConsume(to, first, smallEnv);
     await acceptAndConsume(to, second, smallEnv);
-    expect(await provisioning.listMessages(inboxId)).toEqual({ ok: true, messages: [] });
+    expect(await listDelivered(inboxId)).toEqual({ ok: true, messages: [] });
 
     const released = path === "allowlist"
-      ? await provisioning.addAllowlistEntries(inboxId, ["outside.test"], "user-a")
-      : await provisioning.setPolicyMode(inboxId, "any_authenticated", "user-a");
+      ? await provisioning.addAllowlistEntries(contextFor("org-a"), { schemaVersion: 1, inboxId, entries: ["outside.test"] })
+      : await provisioning.setPolicyMode(contextFor("org-a"), { schemaVersion: 1, inboxId, mode: "any_authenticated" });
     expect(released).toEqual({ ok: true });
-    expect(await provisioning.listMessages(inboxId)).toMatchObject({
+    expect(await listDelivered(inboxId)).toMatchObject({
       ok: true,
       messages: [{ subject: "other" }, { subject: "first" }],
     });
@@ -66,7 +67,7 @@ describe("delivered storage quota", () => {
   });
 
   it("resumes accepting mail after delivered usage drops and does not count a replay", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-resume");
+    const inboxId = await createAllowlistedInbox(orgA, "quota-resume");
     const to = "quota-resume@example.test";
     const raw = authenticatedMime(to, "stored", "Café");
     const rawBytes = new TextEncoder().encode(raw).length;
@@ -91,7 +92,7 @@ describe("delivered storage quota", () => {
   });
 
   it("retries a failed quota publication after storing the delivery", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-retry");
+    const inboxId = await createAllowlistedInbox(orgA, "quota-retry");
     const to = "quota-retry@example.test";
     const smallEnv = withQuota(env, { bytes: 1024 ** 3, messages: 1 });
     await acceptAndConsume(to, authenticatedMime(to, "first", "hello"), smallEnv);
@@ -104,7 +105,7 @@ describe("delivered storage quota", () => {
       BEGIN SELECT RAISE(ABORT, 'quota write unavailable'); END`).run();
     try {
       expect((await consume(pointer, smallEnv)).retryMessages).toHaveLength(1);
-      expect(await env.CLIENT_A.listMessages(inboxId)).toMatchObject({
+      expect(await listDelivered(inboxId)).toMatchObject({
         ok: true,
         messages: [{ subject: "second" }, { subject: "first" }],
       });

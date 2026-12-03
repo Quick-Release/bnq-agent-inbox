@@ -5,9 +5,10 @@ import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import type { ProvisioningEntrypoint } from "../src/provisioning.ts";
 import { GMAIL_AUTH, NO_DMARC_AUTH, OUTLOOK_AUTH, SPIKE_0004_FORGED_BLOCK } from "./mail-auth-fixtures.ts";
 import { acceptAndConsume, authenticatedMime, cloudflareAuth, consume, inboxIdOf, mime } from "./mail-test-helpers.ts";
+import { invalidInput, listDelivered, notFound, orgA, orgB, searchDelivered } from "./provisioning-test-helpers.ts";
 
 const provision = async (localPart: string) => {
-  const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart }));
+  const inboxId = inboxIdOf(await orgA.createInbox(localPart));
   const to = `${localPart}@example.test`;
   return { inboxId, to, inbox: inboxStub(env, inboxId) };
 };
@@ -21,20 +22,20 @@ describe("sender policy at ingestion", () => {
     const store = () => storeMail(to, raw);
 
     const unlisted = await store();
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["sender@outside.test", "*.outside.test"], "user-a")).toEqual({
-      ok: false, error: "invalid allowlist entry",
+    expect(await orgA.addAllowlistEntries(inboxId, ["sender@outside.test", "*.outside.test"])).toEqual({
+      ok: false, error: { code: "invalid_input", message: "invalid allowlist entry" },
     });
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
     expect(await inbox.getMessage(unlisted)).toMatchObject({ state: "quarantined", release: null });
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, [" SENDER@Outside.Test ", "sender@outside.test", "@MÜNCHEN.DE"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["sender@outside.test", "xn--mnchen-3ya.de"] });
+    expect(await orgA.addAllowlistEntries(inboxId, [" SENDER@Outside.Test ", "sender@outside.test", "@MÜNCHEN.DE"])).toEqual({ ok: true });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["sender@outside.test", "xn--mnchen-3ya.de"] });
     expect(await inbox.getMessage(unlisted)).toMatchObject({ state: "delivered", delivery_sequence: 1, duplicate_of: null });
     const listed = await store();
     expect(await inbox.getMessage(listed)).toMatchObject({ state: "delivered", delivery_sequence: 2, duplicate_of: unlisted });
 
     const released = await inbox.getMessage(unlisted);
-    expect(await env.CLIENT_A.removeAllowlistEntries(inboxId, ["SENDER@OUTSIDE.TEST", "not-listed.test"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["xn--mnchen-3ya.de"] });
+    expect(await orgA.removeAllowlistEntries(inboxId, ["SENDER@OUTSIDE.TEST", "not-listed.test"])).toEqual({ ok: true });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["xn--mnchen-3ya.de"] });
     const removed = await store();
     expect(await inbox.getMessage(removed)).toMatchObject({ state: "quarantined", quarantine_reason: "not_allowlisted" });
     expect(await inbox.getMessage(unlisted)).toEqual(released);
@@ -42,26 +43,26 @@ describe("sender policy at ingestion", () => {
   });
 
   it("does not reveal or mutate missing and foreign inbox policies", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "policy-owner" }));
-    const missing = { ok: false, error: "inbox not found" };
+    const inboxId = inboxIdOf(await orgA.createInbox("policy-owner"));
+    const missing = notFound;
     for (const id of [inboxId, crypto.randomUUID()]) {
-      expect(await env.CLIENT_B.getSenderPolicy(id)).toEqual(missing);
-      expect(await env.CLIENT_B.setPolicyMode(id, "any_authenticated", "user-a")).toEqual(missing);
-      expect(await env.CLIENT_B.addAllowlistEntries(id, ["outside.test"], "user-a")).toEqual(missing);
-      expect(await env.CLIENT_B.removeAllowlistEntries(id, ["outside.test"], "user-a")).toEqual(missing);
+      expect(await orgB.getSenderPolicy(id)).toEqual(missing);
+      expect(await orgB.setPolicyMode(id, "any_authenticated")).toEqual(missing);
+      expect(await orgB.addAllowlistEntries(id, ["outside.test"])).toEqual(missing);
+      expect(await orgB.removeAllowlistEntries(id, ["outside.test"])).toEqual(missing);
     }
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "open" as never, "user-a")).toEqual({ ok: false, error: "invalid policy mode" });
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
+    expect(await orgA.setPolicyMode(inboxId, "open" as never)).toEqual(invalidInput);
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
   });
 
   it("requires a valid acting user for every policy mutation", async () => {
     const { inboxId } = await provision("policy-actor");
-    const invalidActor = { ok: false, error: "invalid acting user" };
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "any_authenticated", undefined as never)).toEqual(invalidActor);
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], " ")).toEqual(invalidActor);
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.removeAllowlistEntries(inboxId, ["outside.test"], 42 as never)).toEqual(invalidActor);
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["outside.test"] });
+    const invalidContext = { ok: false, error: { code: "invalid_input", message: "invalid provisioning context" } };
+    expect(await orgA.as({ actorUserId: undefined as never }).setPolicyMode(inboxId, "any_authenticated")).toEqual(invalidContext);
+    expect(await orgA.as({ actorUserId: " " }).addAllowlistEntries(inboxId, ["outside.test"])).toEqual(invalidContext);
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
+    expect(await orgA.as({ actorUserId: 42 as never }).removeAllowlistEntries(inboxId, ["outside.test"])).toEqual(invalidContext);
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: ["outside.test"] });
   });
 
   it("pages through quarantine metadata even when the last row of the previous page was released", async () => {
@@ -71,7 +72,7 @@ describe("sender policy at ingestion", () => {
       'Content-Disposition: attachment; filename="hidden.txt"',
     ]));
     const newer = await acceptAndConsume(to, authenticatedMime(to, "still hidden", "private text"));
-    const first = await env.CLIENT_A.listQuarantine(inboxId, { limit: 1 }) as
+    const first = await orgA.listQuarantine(inboxId, { limit: 1 }) as
       Awaited<ReturnType<ProvisioningEntrypoint["listQuarantine"]>>;
     expect(first).toEqual({
       ok: true,
@@ -83,8 +84,8 @@ describe("sender policy at ingestion", () => {
       usage: { bytes: older.rawSize + newer.rawSize, messages: 2, evictions: 0, stubs: 0 },
     });
     if (!first.ok || !first.nextCursor) throw new Error("expected another page");
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.listQuarantine(inboxId, { cursor: first.nextCursor, limit: 1 })).toEqual({
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
+    expect(await orgA.listQuarantine(inboxId, { cursor: first.nextCursor, limit: 1 })).toEqual({
       ok: true,
       messages: [{
         author_mailbox: "sender@outside.test", authentication_verdict: null,
@@ -94,10 +95,9 @@ describe("sender policy at ingestion", () => {
       usage: { bytes: older.rawSize, messages: 1, evictions: 0, stubs: 0 },
     });
 
-    const missing = { ok: false, error: "inbox not found" };
-    expect(await env.CLIENT_B.listQuarantine(inboxId, { limit: 0 })).toEqual(missing);
-    expect(await env.CLIENT_B.listQuarantine(crypto.randomUUID())).toEqual(missing);
-    expect(await env.CLIENT_A.listQuarantine(inboxId, { limit: 0 })).toEqual({ ok: false, error: "invalid quarantine page" });
+    expect(await orgB.listQuarantine(inboxId, { limit: 1 })).toEqual(notFound);
+    expect(await orgB.listQuarantine(crypto.randomUUID())).toEqual(notFound);
+    expect(await orgA.listQuarantine(inboxId, { limit: 0 })).toEqual(invalidInput);
   });
 
   it("releases every authenticated author on a mode switch and keeps the originals on queue replay", async () => {
@@ -107,19 +107,19 @@ describe("sender policy at ingestion", () => {
     const exactDkim = mime(to, "exact DKIM", "another domain", [
       cloudflareAuth(NO_DMARC_AUTH), "From: sender@dmarc-norec.quickcloud.dev",
     ]);
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
     const first = await acceptAndConsume(to, authenticated);
     const firstId = messageIdFromRawKey(first.r2Key)!;
     const secondId = await storeMail(to, exactDkim);
     const failedId = await storeMail(to, unauthenticated);
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "any_authenticated", "mode-editor")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "any_authenticated", allowlist: [] });
+    expect(await orgA.as({ actorUserId: "mode-editor" }).setPolicyMode(inboxId, "any_authenticated")).toEqual({ ok: true });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "any_authenticated", allowlist: [] });
 
     const released = await inbox.getMessage(firstId);
     expect(released).toMatchObject({
       state: "delivered", delivery_sequence: 1, authentication_verdict: "dmarc_pass",
       release: { policy_change: {
-        client_id: "client-a", user_id: "mode-editor", change: { kind: "set_mode", from: "allowlist", to: "any_authenticated" },
+        organization_id: "org-a", actor_user_id: "mode-editor", request_id: expect.any(String), change: { kind: "set_mode", from: "allowlist", to: "any_authenticated" },
       } },
     });
     expect(await inbox.getMessage(secondId)).toMatchObject({
@@ -152,12 +152,12 @@ describe("sender policy at ingestion", () => {
       delivery_sequence: null,
     });
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
     const delivered = await storeMail(to, authenticatedMime(to, "listed", "delivered plum"));
-    expect(await env.CLIENT_A.searchMessages(inboxId, "kiwi")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "kiwi")).toEqual({ ok: true, hits: [] });
 
     const beforeRelease = Date.now();
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, [author.toUpperCase()], "allowlist-editor")).toEqual({ ok: true });
+    expect(await orgA.as({ actorUserId: "allowlist-editor" }).addAllowlistEntries(inboxId, [author.toUpperCase()])).toEqual({ ok: true });
     const afterRelease = Date.now();
     const released = await inbox.getMessage(waitingId);
     expect(released).toMatchObject({
@@ -165,17 +165,17 @@ describe("sender policy at ingestion", () => {
       received_at: waiting.receivedAt, delivery_sequence: 2,
       delivered_at: expect.any(Number),
       release: { released_at: released?.delivered_at, policy_change: {
-        id: expect.any(Number), client_id: "client-a", user_id: "allowlist-editor",
+        id: expect.any(Number), organization_id: "org-a", actor_user_id: "allowlist-editor", request_id: expect.any(String),
         changed_at: released?.delivered_at, change: { kind: "add", entries: [author] },
       } },
     });
     expect(released?.delivered_at).toBeGreaterThanOrEqual(beforeRelease);
     expect(released?.delivered_at).toBeLessThanOrEqual(afterRelease);
-    expect(await env.CLIENT_A.listMessages(inboxId)).toEqual({
+    expect(await listDelivered(inboxId)).toEqual({
       ok: true, messages: [expect.objectContaining({ id: waitingId }), expect.objectContaining({ id: delivered })],
     });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "kiwi")).toEqual({ ok: true, hits: [{ id: waitingId, subject: "unlisted" }] });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "plum")).toEqual({ ok: true, hits: [{ id: delivered, subject: "listed" }] });
+    expect(await searchDelivered(inboxId, "kiwi")).toEqual({ ok: true, hits: [{ id: waitingId, subject: "unlisted" }] });
+    expect(await searchDelivered(inboxId, "plum")).toEqual({ ok: true, hits: [{ id: delivered, subject: "listed" }] });
   });
 
   it("releases every authenticated author at an allowlisted domain and leaves its subdomain quarantined", async () => {
@@ -187,7 +187,7 @@ describe("sender policy at ingestion", () => {
     const subdomain = await storeMail(to, mail("alice", "sub.outside.test"));
     const last = await storeMail(to, mail("bob", "outside.test"));
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["@OUTSIDE.TEST"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["@OUTSIDE.TEST"])).toEqual({ ok: true });
     expect(await inbox.getMessage(first)).toMatchObject({ state: "delivered", delivery_sequence: 1 });
     expect(await inbox.getMessage(last)).toMatchObject({ state: "delivered", delivery_sequence: 2 });
     expect(await inbox.getMessage(subdomain)).toMatchObject({ state: "quarantined", quarantine_reason: "not_allowlisted" });
@@ -199,22 +199,22 @@ describe("sender policy at ingestion", () => {
     const unauthenticated = authenticated.slice(authenticated.indexOf("\r\n") + 2);
     const failed = await storeMail(to, unauthenticated);
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
     const delivered = await storeMail(to, authenticated);
     expect(await inbox.getMessage(delivered)).toMatchObject({ state: "delivered", duplicate_of: null });
 
-    expect(await env.CLIENT_A.removeAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.removeAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
     const waiting = await storeMail(to, authenticated);
     expect(await inbox.getMessage(waiting)).toMatchObject({ state: "quarantined", duplicate_of: failed });
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
     expect(await inbox.getMessage(waiting)).toMatchObject({ state: "delivered", duplicate_of: delivered });
     expect(await inbox.getMessage(failed)).toMatchObject({ state: "quarantined", quarantine_reason: "auth_unavailable" });
   });
 
   it("records the first Cloudflare authentication and spam score fields, ignoring those below", async () => {
     const { inboxId, to, inbox } = await provision("policy-first-headers");
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["paypal.com"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["paypal.com"])).toEqual({ ok: true });
     const rawHeaders = SPIKE_0004_FORGED_BLOCK.replace("Spike <test@send.quickcloud.dev>", "Sender <sender@paypal.com>").trimEnd();
     const id = await storeMail(to, mime(to, "first fields", "hello", [rawHeaders]));
     expect(await inbox.getMessage(id)).toMatchObject({
@@ -239,7 +239,7 @@ describe("sender policy at ingestion", () => {
     { label: "subdomain-spf", auth: OUTLOOK_AUTH.replace("dmarc=pass", "dmarc=none").replace("smtp.mailfrom=sender@ua.pt", "smtp.mailfrom=sender@sub.ua.pt"), domain: "ua.pt", delivered: false },
   ])("checks dmarc=none with $label", async ({ label, auth, domain, delivered }) => {
     const { inboxId, to, inbox } = await provision(`policy-${label}`);
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, [domain], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, [domain])).toEqual({ ok: true });
     const id = await storeMail(to, mime(to, "exact alignment", "hello", [cloudflareAuth(auth), `From: Sender <sender@${domain}>`]));
     expect(await inbox.getMessage(id)).toMatchObject({
       state: delivered ? "delivered" : "quarantined",
@@ -261,7 +261,7 @@ describe("sender policy at ingestion", () => {
     const headers = [cloudflareAuth(`mx.cloudflare.net; ${auth}`), ...from.map((mailbox) => `From: ${mailbox}`)];
     const raw = mime(to, "quarantined", "hello", headers);
     const before = await storeMail(to, raw);
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "any_authenticated", "user-a")).toEqual({ ok: true });
+    expect(await orgA.setPolicyMode(inboxId, "any_authenticated")).toEqual({ ok: true });
     const after = await storeMail(to, raw);
     for (const id of [before, after]) {
       expect(await inbox.getMessage(id)).toMatchObject({ state: "quarantined", quarantine_reason: reason, delivery_sequence: null });
@@ -270,7 +270,7 @@ describe("sender policy at ingestion", () => {
 
   it("does not use an authentication field in the body", async () => {
     const { inboxId, to, inbox } = await provision("policy-body-auth");
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "any_authenticated", "user-a")).toEqual({ ok: true });
+    expect(await orgA.setPolicyMode(inboxId, "any_authenticated")).toEqual({ ok: true });
     const id = await storeMail(to, mime(to, "body auth", cloudflareAuth(GMAIL_AUTH)));
     expect(await inbox.getMessage(id)).toMatchObject({
       state: "quarantined", quarantine_reason: "auth_unavailable", authentication_verdict: null, author_mailbox: "sender@outside.test",

@@ -2,6 +2,7 @@ import { createExecutionContext, createMessageBatch, env, getQueueResult, waitOn
 import { expect } from "vitest";
 import type { Env, IngestionLimits, IngestMessage } from "../src/env.ts";
 import worker from "../src/index.ts";
+import type { TestOrganization } from "./provisioning-test-helpers.ts";
 
 const OUTSIDE_FROM = "From: Sender <sender@outside.test>";
 export const cloudflareAuth = (results: string): string => `Authentication-Results: ${results}`;
@@ -23,9 +24,9 @@ export const mime = (to: string, subject: string, body: string, headers: Readonl
 export const authenticatedMime = (to: string, subject: string, body: string) =>
   mime(to, subject, body, [OUTSIDE_AUTH, OUTSIDE_FROM]);
 
-export const createAllowlistedInbox = async (client: typeof env.CLIENT_A, localPart: string) => {
-  const inboxId = inboxIdOf(await client.createInbox({ localPart }));
-  expect(await client.addAllowlistEntries(inboxId, ["sender@outside.test"], "user-a")).toEqual({ ok: true });
+export const createAllowlistedInbox = async (client: TestOrganization, localPart: string) => {
+  const inboxId = inboxIdOf(await client.createInbox(localPart));
+  expect(await client.addAllowlistEntries(inboxId, ["sender@outside.test"])).toEqual({ ok: true });
   return inboxId;
 };
 

@@ -1,10 +1,14 @@
+-- Edited in place until the first deploy (no control database exists yet).
+-- Once deployed, never edit this file: add a new numbered migration instead.
 -- Control plane (ADR 0002). Skeleton subset: inboxes, addresses, dead letters.
 CREATE TABLE inboxes (
   id TEXT PRIMARY KEY,
-  client_id TEXT NOT NULL,
+  organization_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'deleted')),
   created_at INTEGER NOT NULL
 );
+
+CREATE INDEX inboxes_organization ON inboxes(organization_id);
 
 -- One row per local part ever provisioned. Deleted addresses keep their row
 -- (tombstoned_at set) so they can never be provisioned again (ADR 0005).

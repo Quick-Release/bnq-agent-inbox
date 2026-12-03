@@ -39,16 +39,22 @@ confirms the platform behaviour they rely on.
   Access through an Effect `HttpApi` (with OpenAPI) and an MCP server
   (`createMcpHandler`).
 - **Provisioning** ([ADR 0004](docs/adr/0004-banquinha-service-binding.md)):
-  an RPC entrypoint reached only through Banquinha's service binding, with
-  caller identity from `ctx.props` and ownership checks on every call.
-  `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`, and
-  `removeAllowlistEntries` manage the inbox's sender policy. Each mutation
-  requires `actingUserId` as its final argument for the audit record. Adding
-  allowlist entries or switching to `any_authenticated` releases matching
-  mail quarantined for `not_allowlisted`. `listQuarantine(inboxId, { limit,
-  cursor })` returns quarantine metadata newest first, with a `nextCursor`
-  for fetching the next page. The page options are optional and `limit`
-  defaults to 50, with a maximum of 100.
+  an RPC entrypoint reached only through Banquinha's service binding. Props
+  name only the calling Worker (`{ caller: "banquinha-dashboard" }`; any
+  other caller throws). Every method takes a versioned context first
+  (organization, acting user and role, impersonation, request id), then one
+  versioned input object; the types live in the dependency-free contract
+  [`src/contract/provisioning.ts`](src/contract/provisioning.ts). Every
+  inbox is checked against the context's organization, and another
+  organization's inbox answers `not_found`. Reads are open to every role;
+  writes need `owner` or `admin` and are refused while impersonating.
+  Failures are values with a closed set of codes. `createInbox`,
+  `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
+  `removeAllowlistEntries` and `listQuarantine` (quarantine metadata newest
+  first, `limit` 1–100, default 50, with a `nextCursor`). Adding allowlist
+  entries or switching to `any_authenticated` releases matching mail
+  quarantined for `not_allowlisted`. Every call, refusals included, writes
+  one `control_audit` row in D1.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

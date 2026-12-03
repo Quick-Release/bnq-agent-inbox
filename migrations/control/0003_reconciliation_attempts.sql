@@ -1,3 +1,5 @@
+-- Edited in place until the first deploy (no control database exists yet).
+-- Once deployed, never edit this file: add a new numbered migration instead.
 -- Re-enqueues by the reconciliation sweep (ADR 0005): capped per raw key and
 -- spaced at least an hour apart; rows older than the sweep window are pruned.
 CREATE TABLE reconciliation_attempts (

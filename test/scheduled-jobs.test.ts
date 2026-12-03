@@ -11,10 +11,11 @@ import {
   acceptAndConsume, authenticatedMime, captureEnqueuedMail, createAllowlistedInbox, fakeEmail, inboxIdOf,
   mailWithAttachment, withBudget, withQuota,
 } from "./mail-test-helpers.ts";
+import { orgA } from "./provisioning-test-helpers.ts";
 
 describe("scheduled quarantine expiry", () => {
   it("stubs expired quarantine, frees its bytes, and keeps the stub ineligible for release", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quarantine-expiry");
+    const inboxId = await createAllowlistedInbox(orgA, "quarantine-expiry");
     const to = "quarantine-expiry@example.test";
     const inbox = inboxStub(env, inboxId);
     const oldMime = mailWithAttachment(to, "Old invoice", "old@outside.test", "pass");
@@ -29,7 +30,7 @@ describe("scheduled quarantine expiry", () => {
     const oldId = messageIdFromRawKey(old.r2Key)!;
     const oldPrefix = messagePrefix(inboxId, oldId);
     expect((await env.MAIL.list({ prefix: oldPrefix })).objects).toHaveLength(2);
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: budget, messages: 2, evictions: 0, stubs: 0 },
     });
 
@@ -56,7 +57,7 @@ describe("scheduled quarantine expiry", () => {
       state: "delivered", body_dropped: false, body_text: "Keep this\n",
     });
     expect(await env.MAIL.head(delivered.r2Key)).not.toBeNull();
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: young.rawSize, messages: 1, evictions: 0, stubs: 1 },
       messages: [
         { author_mailbox: "new@outside.test", body_dropped: false },
@@ -68,13 +69,13 @@ describe("scheduled quarantine expiry", () => {
     expect(await inbox.getMessage(messageIdFromRawKey(replacement.r2Key)!)).toMatchObject({
       state: "quarantined", body_dropped: false,
     });
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["old@outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["old@outside.test"])).toEqual({ ok: true });
     expect(await inbox.getMessage(oldId)).toMatchObject({ state: "quarantined", body_dropped: true, release: null });
   });
 
   it("expires every active inbox and leaves R2 deletion to each inbox's alarm", async () => {
-    const firstId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "expiry-alarm-first" }));
-    const secondId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "expiry-alarm-second" }));
+    const firstId = inboxIdOf(await orgA.createInbox("expiry-alarm-first"));
+    const secondId = inboxIdOf(await orgA.createInbox("expiry-alarm-second"));
     const first = await acceptAndConsume("expiry-alarm-first@example.test",
       authenticatedMime("expiry-alarm-first@example.test", "Old", "Invoice"));
     const second = await acceptAndConsume("expiry-alarm-second@example.test",
@@ -96,7 +97,7 @@ describe("scheduled quarantine expiry", () => {
 
 describe("scheduled quota refresh", () => {
   it("resumes accepting mail after the scheduled job sees a higher configured quota", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "quota-scheduled");
+    const inboxId = await createAllowlistedInbox(orgA, "quota-scheduled");
     const to = "quota-scheduled@example.test";
     const raw = authenticatedMime(to, "Stored", "Hello");
     const smallEnv = withQuota(env, { bytes: 1024 ** 3, messages: 1 });

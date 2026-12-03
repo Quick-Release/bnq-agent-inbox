@@ -4,9 +4,10 @@ import { inboxStub } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { OUTLOOK_AUTH } from "./mail-auth-fixtures.ts";
 import { acceptAndConsume, authenticatedMime, cloudflareAuth, createAllowlistedInbox, inboxIdOf, mime } from "./mail-test-helpers.ts";
+import { listDelivered, orgA, searchDelivered } from "./provisioning-test-helpers.ts";
 
 const allowlistedInbox = async (localPart: string) => {
-  const inboxId = await createAllowlistedInbox(env.CLIENT_A, localPart);
+  const inboxId = await createAllowlistedInbox(orgA, localPart);
   return { inboxId, to: `${localPart}@example.test`, inbox: inboxStub(env, inboxId) };
 };
 
@@ -81,10 +82,10 @@ describe("message content at ingestion", () => {
     expect(await inbox.getMessage(unlisted)).toMatchObject({
       ...unparsed, state: "quarantined", quarantine_reason: "not_allowlisted",
     });
-    expect(await env.CLIENT_A.listMessages(inboxId)).toEqual({
+    expect(await listDelivered(inboxId)).toEqual({
       ok: true, messages: [expect.objectContaining({ id: listed })],
     });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "rawbodysentinel")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "rawbodysentinel")).toEqual({ ok: true, hits: [] });
   });
 
   it("returns raw top-level header values, including encoded words and folding", async () => {
@@ -121,7 +122,7 @@ describe("message content at ingestion", () => {
   });
 
   it("searches the cleaned subject, body and author only after delivery", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "content-search" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("content-search"));
     const to = "content-search@example.test";
     const raw = mime(to, "=?UTF-8?Q?relat=C3=B3rio=E2=80=8Bmensal?=", "intro\r\ninfor\u200bma\u202eção nguồn", [
       cloudflareAuth("mx.cloudflare.net; dmarc=pass header.from=outside.test"),
@@ -131,13 +132,13 @@ describe("message content at ingestion", () => {
     const queries = ["relatoriomensal", "informacao", "nguon", "comercio", "cobreazul"];
 
     for (const query of queries) {
-      expect(await env.CLIENT_A.searchMessages(inboxId, query)).toEqual({ ok: true, hits: [] });
+      expect(await searchDelivered(inboxId, query)).toEqual({ ok: true, hits: [] });
     }
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["outside.test"], "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
     const delivered = await storeMail(to, raw);
     for (const query of queries) {
-      const result = await env.CLIENT_A.searchMessages(inboxId, query);
+      const result = await searchDelivered(inboxId, query);
       expect(result.ok, query).toBe(true);
       if (!result.ok) throw new Error("search failed");
       expect(result.hits.map(({ id }) => id).sort(), query).toEqual([waiting, delivered].sort());
@@ -150,8 +151,8 @@ describe("message content at ingestion", () => {
     const id = await storeMail(to, authenticatedMime(to, "long body", `${prefix}outsideprefix`));
 
     expect((await inbox.getMessage(id))?.body_text?.endsWith("outsideprefix\n")).toBe(true);
-    expect(await env.CLIENT_A.searchMessages(inboxId, "searchable")).toEqual({ ok: true, hits: [{ id, subject: "long body" }] });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "outsideprefix")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "searchable")).toEqual({ ok: true, hits: [{ id, subject: "long body" }] });
+    expect(await searchDelivered(inboxId, "outsideprefix")).toEqual({ ok: true, hits: [] });
   });
 
   it("keeps metadata when the selected headers exceed the parser's header limit", async () => {
@@ -175,8 +176,8 @@ describe("message content at ingestion", () => {
   it("answers an invalid search query with a failure value", async () => {
     const { inboxId } = await allowlistedInbox("content-invalid-query");
     for (const query of ["", "a OR", "\"unterminated"]) {
-      expect(await env.CLIENT_A.searchMessages(inboxId, query), query).toEqual({ ok: false, error: "invalid query" });
+      expect(await searchDelivered(inboxId, query), query).toEqual({ ok: false, error: "invalid query" });
     }
-    expect(await env.CLIENT_A.searchMessages(inboxId, "anything")).toEqual({ ok: true, hits: [] });
+    expect(await searchDelivered(inboxId, "anything")).toEqual({ ok: true, hits: [] });
   });
 });

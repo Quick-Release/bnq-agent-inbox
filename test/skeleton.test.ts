@@ -5,6 +5,7 @@ import type { IngestMessage } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { accept, authenticatedMime, captureEnqueuedMail, cloudflareAuth, consume, createAllowlistedInbox, deliver, fakeEmail, inboxIdOf, mime } from "./mail-test-helpers.ts";
+import { listDelivered, notFound, orgA, orgB, searchDelivered } from "./provisioning-test-helpers.ts";
 
 describe("walking skeleton (local)", () => {
   it("loads the ingestion limits from the Worker configuration", () => {
@@ -17,15 +18,15 @@ describe("walking skeleton (local)", () => {
     });
   });
 
-  it("provisions through the entrypoint with caller identity from props", async () => {
-    const created = await env.CLIENT_A.createInbox({ localPart: "local-one" });
+  it("provisions through the entrypoint; an address is taken across organizations", async () => {
+    const created = await orgA.createInbox("local-one");
     expect(created.ok).toBe(true);
-    const again = await env.CLIENT_B.createInbox({ localPart: "local-one" });
-    expect(again).toEqual({ ok: false, error: "address taken" });
+    const again = await orgB.createInbox("local-one");
+    expect(again).toEqual({ ok: false, error: { code: "address_unavailable", message: "address is taken", reason: "taken" } });
   });
 
   it("stores raw MIME under UUIDv7 message prefixes ordered by acceptance", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "ordered-ids" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("ordered-ids"));
     const to = "ordered-ids@example.test";
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -53,7 +54,7 @@ describe("walking skeleton (local)", () => {
   });
 
   it("reads message metadata and assigns sequence numbers in delivery order", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "delivery-order");
+    const inboxId = await createAllowlistedInbox(orgA, "delivery-order");
     const inbox = inboxStub(env, inboxId);
     const to = "Delivery-Order+news@example.test";
     const subject = "=?UTF-8?Q?Ol=C3=A1?=";
@@ -98,7 +99,7 @@ describe("walking skeleton (local)", () => {
   });
 
   it("acknowledges a replayed queue pointer without storing or indexing the message twice", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "queue-replay");
+    const inboxId = await createAllowlistedInbox(orgA, "queue-replay");
     const inbox = inboxStub(env, inboxId);
     const to = "queue-replay@example.test";
     const pointer = (await accept(to, authenticatedMime(to, "replayed message", "hello kestrel"))).sent[0]!;
@@ -112,25 +113,25 @@ describe("walking skeleton (local)", () => {
     const nextId = messageIdFromRawKey(next.r2Key)!;
     expect((await consume(next)).explicitAcks).toHaveLength(1);
     expect(await inbox.getMessage(nextId)).toMatchObject({ delivery_sequence: 2 });
-    const list = await env.CLIENT_A.listMessages(inboxId);
+    const list = await listDelivered(inboxId);
     if (!list.ok) throw new Error("list failed");
     expect(list.messages.map((message) => message.id).sort()).toEqual([id, nextId].sort());
-    expect(await env.CLIENT_A.searchMessages(inboxId, "kestrel")).toEqual({
+    expect(await searchDelivered(inboxId, "kestrel")).toEqual({
       ok: true,
       hits: [{ id, subject: "replayed message" }],
     });
   });
 
   it("stores mail for a provisioned address, with +tag and case normalised, and searches it", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "local-two");
+    const inboxId = await createAllowlistedInbox(orgA, "local-two");
     const a = await deliver("local-two@example.test", authenticatedMime("local-two@example.test", "first", "hello walrus"));
     const b = await deliver("Local-Two+news@example.test", authenticatedMime("Local-Two+news@example.test", "second", "hello pelican"));
     expect(a.rejected).toEqual([]);
     expect(b.rejected).toEqual([]);
-    const list = await env.CLIENT_A.listMessages(inboxId);
+    const list = await listDelivered(inboxId);
     if (!list.ok) throw new Error("list failed");
     expect(list.messages.map((m) => m.subject).sort()).toEqual(["first", "second"]);
-    const search = await env.CLIENT_A.searchMessages(inboxId, "pelican");
+    const search = await searchDelivered(inboxId, "pelican");
     if (!search.ok) throw new Error("search failed");
     expect(search.hits.map((h) => h.subject)).toEqual(["second"]);
   });
@@ -141,7 +142,7 @@ describe("walking skeleton (local)", () => {
   });
 
   it("rejects mail over the configured size cap with the same reason for known and unknown addresses", async () => {
-    expect((await env.CLIENT_A.createInbox({ localPart: "size-cap" })).ok).toBe(true);
+    expect((await orgA.createInbox("size-cap")).ok).toBe(true);
     const raw = mime("size-cap@example.test", "too large", "hello");
     const { sent, testEnv } = captureEnqueuedMail();
     const limits = { ...env.INGESTION_LIMITS, sizeCapBytes: new TextEncoder().encode(raw).length - 1 };
@@ -157,7 +158,7 @@ describe("walking skeleton (local)", () => {
   });
 
   it("stores and enqueues mail exactly at the configured size cap", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "at-size-cap" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("at-size-cap"));
     const to = "at-size-cap@example.test";
     const raw = mime(to, "at size cap", "Olá!");
     const { message, rejected } = fakeEmail(to, raw);
@@ -173,8 +174,8 @@ describe("walking skeleton (local)", () => {
   });
 
   it("defers mail for a rate-limited inbox while a different inbox still accepts mail", async () => {
-    const limitedInboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "rate-limited" }));
-    const otherInboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "rate-other" }));
+    const limitedInboxId = inboxIdOf(await orgA.createInbox("rate-limited"));
+    const otherInboxId = inboxIdOf(await orgA.createInbox("rate-other"));
     const { sent, testEnv } = captureEnqueuedMail();
     const emailEnv = {
       ...testEnv,
@@ -197,23 +198,23 @@ describe("walking skeleton (local)", () => {
   });
 
   it("flags a redelivered message as a duplicate even when transit headers differ", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_B, "local-three");
+    const inboxId = await createAllowlistedInbox(orgB, "local-three");
     const raw = authenticatedMime("local-three@example.test", "dup", "same body");
     await deliver("local-three@example.test", "Received: from a.test by mx1\r\n" + raw);
     await deliver("local-three@example.test", "Received: from b.test by mx2\r\nReceived-SPF: pass\r\n" + raw);
-    const list = await env.CLIENT_B.listMessages(inboxId);
+    const list = await listDelivered(inboxId);
     if (!list.ok) throw new Error("list failed");
     expect(list.messages).toHaveLength(2);
     expect(list.messages.filter((m) => m.duplicate_of !== null)).toHaveLength(1);
   });
 
-  it("refuses another client's inbox", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "local-four" }));
-    expect(await env.CLIENT_B.listMessages(inboxId)).toEqual({ ok: false, error: "inbox not found" });
+  it("refuses another organization's inbox", async () => {
+    const inboxId = inboxIdOf(await orgA.createInbox("local-four"));
+    expect(await orgB.getSenderPolicy(inboxId)).toEqual(notFound);
   });
 
   it("retries when the consumer fails (raw message missing from R2)", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "local-five" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("local-five"));
     const body: IngestMessage = {
       inboxId,
       localPart: "local-five",
@@ -227,22 +228,22 @@ describe("walking skeleton (local)", () => {
   });
 
   it("has no test hook: a fail-consumer local part is stored like any other", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "fail-consumer-local");
+    const inboxId = await createAllowlistedInbox(orgA, "fail-consumer-local");
     const { retried } = await deliver("fail-consumer-local@example.test", authenticatedMime("fail-consumer-local@example.test", "f", "f"));
     expect(retried).toBe(false);
-    const list = await env.CLIENT_A.listMessages(inboxId);
+    const list = await listDelivered(inboxId);
     if (!list.ok) throw new Error("list failed");
     expect(list.messages).toHaveLength(1);
   });
 
   it("stores searchable text for HTML-only mail", async () => {
-    const inboxId = await createAllowlistedInbox(env.CLIENT_A, "local-six");
+    const inboxId = await createAllowlistedInbox(orgA, "local-six");
     const raw = authenticatedMime("local-six@example.test", "html", "<body><p>hello <b>heron</b></p></body>").replace(
       "Content-Type: text/plain",
       "Content-Type: text/html",
     );
     await deliver("local-six@example.test", raw);
-    const search = await env.CLIENT_A.searchMessages(inboxId, "heron");
+    const search = await searchDelivered(inboxId, "heron");
     if (!search.ok) throw new Error("search failed");
     expect(search.hits.map((h) => h.subject)).toEqual(["html"]);
   });

@@ -1,0 +1,57 @@
+import { env } from "cloudflare:test";
+import type { PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
+import { inboxStub } from "../src/inbox-do.ts";
+
+/** A valid context for one organization, as Banquinha's dashboard builds it; a fresh `requestId` per call. */
+export const contextFor = (organizationId: string, overrides: Partial<ProvisioningContextV1> = {}): ProvisioningContextV1 => ({
+  schemaVersion: 1,
+  organizationId,
+  actorUserId: "user-a",
+  actorRole: "admin",
+  impersonating: false,
+  requestId: crypto.randomUUID(),
+  ...overrides,
+});
+
+type Binding = typeof env.PROVISIONING;
+
+/**
+ * Calls the provisioning entrypoint over the real service binding as one
+ * organization and acting user. Only shortens the tests' calls.
+ */
+export const organization = (organizationId: string, overrides: Partial<ProvisioningContextV1> = {}, binding: Binding = env.PROVISIONING) => {
+  const ctx = () => contextFor(organizationId, overrides);
+  return {
+    organizationId,
+    as: (more: Partial<ProvisioningContextV1>) => organization(organizationId, { ...overrides, ...more }, binding),
+    createInbox: (localPart: string) => binding.createInbox(ctx(), { schemaVersion: 1, localPart }),
+    getSenderPolicy: (inboxId: string) => binding.getSenderPolicy(ctx(), { schemaVersion: 1, inboxId }),
+    setPolicyMode: (inboxId: string, mode: PolicyModeV1) => binding.setPolicyMode(ctx(), { schemaVersion: 1, inboxId, mode }),
+    addAllowlistEntries: (inboxId: string, entries: ReadonlyArray<string>) =>
+      binding.addAllowlistEntries(ctx(), { schemaVersion: 1, inboxId, entries }),
+    removeAllowlistEntries: (inboxId: string, entries: ReadonlyArray<string>) =>
+      binding.removeAllowlistEntries(ctx(), { schemaVersion: 1, inboxId, entries }),
+    listQuarantine: (inboxId: string, page: { readonly limit?: number; readonly cursor?: QuarantineCursorV1 } = {}) =>
+      binding.listQuarantine(ctx(), { schemaVersion: 1, inboxId, ...page }),
+  };
+};
+
+export type TestOrganization = ReturnType<typeof organization>;
+
+export const orgA = organization("org-a");
+export const orgB = organization("org-b");
+
+export const notFound = { ok: false, error: { code: "not_found", message: "inbox not found" } };
+export const invalidInput = { ok: false, error: { code: "invalid_input", message: "invalid input" } };
+export const forbidden = (message = "role cannot make changes") => ({ ok: false, error: { code: "forbidden", message } });
+
+/**
+ * Delivered mail as the inbox DO holds it. Banquinha no longer sees delivered
+ * mail (ADR 0007), so ingestion tests read the Durable Object directly.
+ */
+export const listDelivered = async (inboxId: string) => ({ ok: true as const, messages: await inboxStub(env, inboxId).list() });
+
+export const searchDelivered = async (inboxId: string, query: string) => {
+  const hits = await inboxStub(env, inboxId).search(query);
+  return hits ? { ok: true as const, hits } : { ok: false as const, error: "invalid query" };
+};

@@ -1,7 +1,9 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { PROVISIONING_METHODS } from "../src/contract/provisioning.ts";
 import { ProvisioningEntrypoint } from "../src/provisioning.ts";
 import { inboxIdOf } from "./mail-test-helpers.ts";
+import { contextFor, orgA } from "./provisioning-test-helpers.ts";
 
 /**
  * The provisioning entrypoint is a contract with Banquinha (ADR 0004). Every
@@ -9,26 +11,32 @@ import { inboxIdOf } from "./mail-test-helpers.ts";
  * list is pinned here and helpers are `#private` (spike 0005).
  */
 describe("provisioning RPC surface", () => {
+  const methods = Object.getOwnPropertyNames(ProvisioningEntrypoint.prototype).filter((name) => name !== "constructor").sort();
+
   it("exposes only the contract methods", () => {
-    const methods = Object.getOwnPropertyNames(ProvisioningEntrypoint.prototype).filter((name) => name !== "constructor").sort();
     expect(methods).toEqual([
       "addAllowlistEntries",
       "createInbox",
       "getSenderPolicy",
-      "listMessages",
       "listQuarantine",
       "removeAllowlistEntries",
-      "searchMessages",
       "setPolicyMode",
     ]);
   });
 
-  it("refuses helpers over the binding, so no InboxDO stub leaves the Worker", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "surface-probe" }));
-    const client = env.CLIENT_A as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-    for (const name of ["ownedInbox", "clientId", "changeAllowlist", "whoAmI"]) {
-      await expect(client[name]!(inboxId)).rejects.toThrow();
+  it("matches the contract's method table", () => {
+    expect(methods).toEqual(Object.keys(PROVISIONING_METHODS).sort());
+  });
+
+  it("refuses helpers and removed methods over the binding, so no InboxDO stub leaves the Worker", async () => {
+    const inboxId = inboxIdOf(await orgA.createInbox("surface-probe"));
+    const client = env.PROVISIONING as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    const ctx = contextFor("org-a");
+    for (const name of ["ownedInbox", "caller", "call", "decideAndRun", "changeAllowlist", "clientId", "whoAmI", "listMessages", "searchMessages"]) {
+      // Settle the RPC promise here: handing it to `expect().rejects` leaves an unhandled rejection.
+      const outcome = await client[name]!(ctx, { schemaVersion: 1, inboxId }).then(() => "resolved", (error: unknown) => error);
+      expect(outcome, name).toBeInstanceOf(Error);
     }
-    expect(await env.CLIENT_A.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
+    expect(await orgA.getSenderPolicy(inboxId)).toEqual({ ok: true, mode: "allowlist", allowlist: [] });
   });
 });

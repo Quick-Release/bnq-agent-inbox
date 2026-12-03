@@ -16,8 +16,10 @@
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "InboxDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO"] }],
   "services": [
-    { "binding": "CLIENT_A", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-a" } },
-    { "binding": "CLIENT_B", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "clientId": "client-b" } }
+    // As Banquinha's dashboard binds it: props name only the calling Worker (ADR 0004).
+    { "binding": "PROVISIONING", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "banquinha-dashboard" } },
+    { "binding": "PROVISIONING_UNKNOWN_CALLER", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "some-other-worker" } },
+    { "binding": "PROVISIONING_NO_PROPS", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint" }
   ],
   "vars": {
     "MAIL_DOMAIN": "example.test",

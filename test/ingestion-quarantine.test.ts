@@ -8,10 +8,11 @@ import {
   accept, acceptAndConsume, authenticatedMime, cloudflareAuth, consume, createAllowlistedInbox, inboxIdOf, mime,
   mailWithAttachment, withBudget,
 } from "./mail-test-helpers.ts";
+import { listDelivered, orgA, searchDelivered } from "./provisioning-test-helpers.ts";
 
 describe("quarantine budget", () => {
   it("evicts the oldest non-releasable message to admit a new message", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-eviction" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("budget-eviction"));
     const to = "budget-eviction@example.test";
     const inbox = inboxStub(env, inboxId);
     const smallEnv = withBudget(env, { bytes: 4096, messages: 3 });
@@ -40,13 +41,13 @@ describe("quarantine budget", () => {
     });
     expect(await env.MAIL.head(supplier.r2Key)).not.toBeNull();
     expect(await env.MAIL.head(protectedMail.r2Key)).not.toBeNull();
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: protectedMail.rawSize + newer.rawSize + supplier.rawSize, messages: 3, evictions: 1, stubs: 1 },
     });
   });
 
   it("evicts nothing when evicting every non-releasable message would still not make room", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-futile" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("budget-futile"));
     const to = "budget-futile@example.test";
     const spoofed = mailWithAttachment(to, "spoofed", "spoofed@outside.test", "fail");
     const smallEnv = withBudget(env, { bytes: 8192, messages: 3 });
@@ -61,7 +62,7 @@ describe("quarantine budget", () => {
     expect(await env.MAIL.head(spoof.r2Key)).not.toBeNull();
     expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(spoof.r2Key)!)).toMatchObject({ body_dropped: false });
     expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(big.r2Key)!)).toMatchObject({ body_dropped: true });
-    const listed = await env.CLIENT_A.listQuarantine(inboxId);
+    const listed = await orgA.listQuarantine(inboxId);
     expect(listed).toMatchObject({ usage: { evictions: 0, stubs: 1 } });
     const { messages } = listed as unknown as { messages: ReadonlyArray<{ body_dropped: boolean }> };
     expect(messages.map((m) => m.body_dropped).sort()).toEqual([false, false, false, true]);
@@ -70,7 +71,7 @@ describe("quarantine budget", () => {
   });
 
   it("evicts as many messages as a new message needs under the byte budget", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-bytes" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("budget-bytes"));
     const to = "budget-bytes@example.test";
     const spoofed = mailWithAttachment(to, "spoofed", "spoofed@outside.test", "fail");
     const bytes = new TextEncoder().encode(spoofed).length;
@@ -82,13 +83,13 @@ describe("quarantine budget", () => {
     expect(await env.MAIL.head(first.r2Key)).toBeNull();
     expect(await env.MAIL.head(second.r2Key)).toBeNull();
     expect(await env.MAIL.head(supplier.r2Key)).not.toBeNull();
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: supplier.rawSize, messages: 1, evictions: 2, stubs: 2 },
     });
   });
 
   it("keeps a metadata-only stub when the byte budget is full of releasable mail", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-stub" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("budget-stub"));
     const to = "budget-stub@example.test";
     const inbox = inboxStub(env, inboxId);
     const waiting = authenticatedMime(to, "Waiting", "real invoice ".repeat(20));
@@ -103,7 +104,7 @@ describe("quarantine budget", () => {
     });
     expect((await env.MAIL.list({ prefix: messagePrefix(inboxId, droppedId) })).objects).toEqual([]);
     expect(await env.MAIL.head(kept.r2Key)).not.toBeNull();
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toEqual({
+    expect(await orgA.listQuarantine(inboxId)).toEqual({
       ok: true, nextCursor: null,
       usage: { bytes: waitingBytes, messages: 1, evictions: 0, stubs: 1 },
       messages: [
@@ -118,18 +119,18 @@ describe("quarantine budget", () => {
       ],
     });
 
-    expect(await env.CLIENT_A.addAllowlistEntries(inboxId, ["other@outside.test"], "user-a")).toEqual({ ok: true });
-    expect(await env.CLIENT_A.listMessages(inboxId)).toEqual({ ok: true, messages: [] });
-    expect(await env.CLIENT_A.searchMessages(inboxId, "invoice")).toEqual({ ok: true, hits: [] });
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "any_authenticated", "user-a")).toEqual({ ok: true });
+    expect(await orgA.addAllowlistEntries(inboxId, ["other@outside.test"])).toEqual({ ok: true });
+    expect(await listDelivered(inboxId)).toEqual({ ok: true, messages: [] });
+    expect(await searchDelivered(inboxId, "invoice")).toEqual({ ok: true, hits: [] });
+    expect(await orgA.setPolicyMode(inboxId, "any_authenticated")).toEqual({ ok: true });
     expect(await inbox.getMessage(droppedId)).toMatchObject({ state: "quarantined", body_dropped: true, release: null });
     expect(await inbox.getMessage(messageIdFromRawKey(kept.r2Key)!)).toMatchObject({ state: "delivered", body_dropped: false });
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: 0, messages: 0, evictions: 0, stubs: 1 },
       messages: [{ author_mailbox: "other@outside.test" }],
     });
 
-    expect(await env.CLIENT_A.setPolicyMode(inboxId, "allowlist", "user-a")).toEqual({ ok: true });
+    expect(await orgA.setPolicyMode(inboxId, "allowlist")).toEqual({ ok: true });
     const replacement = await acceptAndConsume(to, waiting, smallEnv);
     expect(await inbox.getMessage(messageIdFromRawKey(replacement.r2Key)!)).toMatchObject({
       state: "quarantined", body_dropped: false,
@@ -138,7 +139,7 @@ describe("quarantine budget", () => {
 
   it.each(["eviction", "incoming stub"] as const)("retries partial R2 cleanup for an %s", async (kind) => {
     const localPart = kind === "eviction" ? "budget-retry-eviction" : "budget-retry-stub";
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart }));
+    const inboxId = inboxIdOf(await orgA.createInbox(localPart));
     const to = `${localPart}@example.test`;
     const smallEnv = withBudget(env, { bytes: 4096, messages: 1 });
     const first = await acceptAndConsume(to, mailWithAttachment(to, "first", "first@outside.test",
@@ -167,13 +168,13 @@ describe("quarantine budget", () => {
     expect((await consume(dropped, smallEnv)).explicitAcks).toHaveLength(1);
     expect((await env.MAIL.list({ prefix: droppedPrefix })).objects).toEqual([]);
     expect(await env.MAIL.head(kept.r2Key)).not.toBeNull();
-    expect(await env.CLIENT_A.listQuarantine(inboxId)).toMatchObject({
+    expect(await orgA.listQuarantine(inboxId)).toMatchObject({
       usage: { bytes: kept.rawSize, messages: 1, evictions: kind === "eviction" ? 1 : 0, stubs: 1 },
     });
   });
 
   it("cleans up an attachment written by an overlapping replay after a message became a stub", async () => {
-    const inboxId = inboxIdOf(await env.CLIENT_A.createInbox({ localPart: "budget-late-write" }));
+    const inboxId = inboxIdOf(await orgA.createInbox("budget-late-write"));
     const to = "budget-late-write@example.test";
     const smallEnv = withBudget(env, { bytes: 4096, messages: 1 });
     const spoofed = await acceptAndConsume(to, mailWithAttachment(to, "first", "first@outside.test", "fail"), smallEnv);

@@ -40,15 +40,52 @@ export const lookupAddress = (localPart: string) =>
     return rows[0];
   });
 
-export const createInbox = (input: { readonly id: string; readonly clientId: string; readonly localPart: string }) =>
+/** One `control_audit` row (ADR 0004). Context fields are null when the call did not carry a valid value. */
+export interface AuditRow {
+  readonly at: number;
+  readonly organizationId: string | null;
+  readonly actorUserId: string | null;
+  readonly actorRole: string | null;
+  readonly impersonating: boolean | null;
+  readonly caller: string;
+  readonly requestId: string | null;
+  readonly traceId: string | null;
+  readonly correlationId: string | null;
+  readonly method: string;
+  readonly targetType: string | null;
+  readonly targetId: string | null;
+  readonly outcome: string;
+  readonly details: Readonly<Record<string, unknown>> | null;
+}
+
+const auditInsert = (sql: SqlClient.SqlClient, row: AuditRow) => sql`
+  INSERT INTO control_audit (at, organization_id, actor_user_id, actor_role, impersonating, caller,
+    request_id, trace_id, correlation_id, method, target_type, target_id, outcome, details)
+  VALUES (${row.at}, ${row.organizationId}, ${row.actorUserId}, ${row.actorRole},
+    ${row.impersonating === null ? null : row.impersonating ? 1 : 0}, ${row.caller},
+    ${row.requestId}, ${row.traceId}, ${row.correlationId}, ${row.method}, ${row.targetType}, ${row.targetId},
+    ${row.outcome}, ${row.details === null ? null : JSON.stringify(row.details)})`;
+
+export const recordAudit = (row: AuditRow) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* auditInsert(sql, row);
+  });
+
+/** Creates the inbox and its address, with the call's audit row in the same batch. */
+export const createInbox = (
+  input: { readonly id: string; readonly organizationId: string; readonly localPart: string },
+  audit: (createdAt: number) => AuditRow,
+) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const now = Date.now();
     // D1 has no interactive transactions; a batch is atomic (ADR 0003).
     yield* d1
       .batch([
-        d1`INSERT INTO inboxes (id, client_id, created_at) VALUES (${input.id}, ${input.clientId}, ${now})`,
+        d1`INSERT INTO inboxes (id, organization_id, created_at) VALUES (${input.id}, ${input.organizationId}, ${now})`,
         d1`INSERT INTO addresses (local_part, inbox_id) VALUES (${input.localPart}, ${input.id})`,
+        auditInsert(d1, audit(now)),
       ])
       .pipe(
         Effect.catchTag("SqlError", (error): Effect.Effect<never, AddressTaken | SqlError> =>
@@ -61,8 +98,8 @@ export const createInbox = (input: { readonly id: string; readonly clientId: str
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ client_id: string; status: string; quota_revision: number }>`
-      SELECT client_id, status, quota_revision FROM inboxes WHERE id = ${inboxId}`;
+    const rows = yield* sql<{ organization_id: string; status: string; quota_revision: number }>`
+      SELECT organization_id, status, quota_revision FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });
 
