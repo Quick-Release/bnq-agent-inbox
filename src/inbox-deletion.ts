@@ -58,15 +58,7 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
 
     const objectsDeleted = await this.#deletePrefix(step, "delete mail page", prefix);
 
-    await step.do("purge durable object", async () => {
-      // Marked again: a create retry that raced an abandoned inbox's deletion
-      // may have initialised the object after the first step (ADR 0005).
-      await inboxStub(this.env, inboxId).markDeleting();
-      // The call that purges fails, because the object resets itself; a fresh
-      // stub then confirms there is nothing left (or fails the step to retry).
-      await inboxStub(this.env, inboxId).purge().catch(() => undefined);
-      await inboxStub(this.env, inboxId).purge();
-    });
+    await step.do("purge durable object", () => purgeInboxObject(this.env, inboxId));
 
     await step.do("delete control records", async () => {
       const control = ControlLayer(this.env.CONTROL);
@@ -93,6 +85,19 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
     }
   }
 }
+
+/**
+ * Marks the inbox's Durable Object deleting and purges it. Marked here too,
+ * not only in the Workflow's first step: a create retry that raced an
+ * abandoned inbox's deletion may have initialised the object since (ADR
+ * 0005). The call that purges fails, because the object resets itself; a
+ * fresh stub then confirms there is nothing left (or throws, to retry).
+ */
+export const purgeInboxObject = async (env: Env, inboxId: string): Promise<void> => {
+  await inboxStub(env, inboxId).markDeleting();
+  await inboxStub(env, inboxId).purge().catch(() => undefined);
+  await inboxStub(env, inboxId).purge();
+};
 
 /**
  * Starts the inbox's deletion Workflow; an instance that already exists

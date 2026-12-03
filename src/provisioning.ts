@@ -71,7 +71,7 @@ import {
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
-import { startInboxDeletion } from "./inbox-deletion.ts";
+import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -239,7 +239,18 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     }
   }
 
-  /** A half-created inbox (its Durable Object not yet initialised) is hidden: `undefined`, as for a missing one. */
+  /**
+   * The inbox's row if it belongs to the context's organization. A
+   * half-created inbox (its Durable Object not yet initialised) is hidden:
+   * `undefined`, as for a missing one. Deleted inboxes are returned.
+   */
+  async #ownedInboxRow(ctx: ProvisioningContextV1, inboxId: string, note: AuditNote): Promise<InboxRow | undefined> {
+    note.target = { type: "inbox", id: inboxId };
+    const row = await this.#control(inboxById(inboxId));
+    return row?.organization_id === ctx.organizationId && row.provisioned_at !== null ? row : undefined;
+  }
+
+  /** As `#ownedInboxRow`, with a stub for the inbox's Durable Object. */
   async #ownedInbox(ctx: ProvisioningContextV1, inboxId: string, note: AuditNote) {
     note.target = { type: "inbox", id: inboxId };
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
@@ -324,6 +335,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   /**
    * Initialises the inbox's Durable Object (idempotent) and marks the inbox
    * provisioned. A throw here leaves it half-created and the call `unavailable`.
+   * If the scheduled run abandoned the create meanwhile, the object this call
+   * initialised is purged again: the deletion Workflow may already have run.
    */
   async #finishCreate(
     inbox: InboxRow,
@@ -333,12 +346,19 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   ): Promise<ProvisioningResult<CreatedInboxV1>> {
     note.target = { type: "inbox", id: inbox.id };
     if (inbox.provisioned_at !== null) return { ok: true, inbox: this.#inboxView(inbox) };
-    if (inbox.status === "deleted") return CREATE_ABANDONED;
+    if (inbox.status === "deleted") {
+      // A purge that failed below leaves the object for this retry to finish.
+      if (inbox.purged_at !== null) await purgeInboxObject(this.env, inbox.id);
+      return CREATE_ABANDONED;
+    }
     // The Durable Object refuses every call until it is initialised (ADR 0005).
     await inboxStub(this.env, inbox.id).initialise(policyMode);
     const now = Date.now();
     if (await this.#control(markInboxProvisioned(inbox.id, now, auditRow("ok", now)))) note.recorded = true;
-    else if ((await this.#control(inboxById(inbox.id)))?.provisioned_at == null) return CREATE_ABANDONED;
+    else if ((await this.#control(inboxById(inbox.id)))?.provisioned_at == null) {
+      await purgeInboxObject(this.env, inbox.id);
+      return CREATE_ABANDONED;
+    }
     return { ok: true, inbox: this.#inboxView({ ...inbox, provisioned_at: now }) };
   }
 
@@ -356,10 +376,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   /** Deleted inboxes too (ADR 0004); a half-created one is `not_found`. */
   getInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxResultV1>> {
     return this.#call("getInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
-      note.target = { type: "inbox", id: input.inboxId };
-      const row = await this.#control(inboxById(input.inboxId));
-      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) return NOT_FOUND;
-      return { ok: true, inbox: this.#inboxView(row) };
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      return row ? { ok: true, inbox: this.#inboxView(row) } : NOT_FOUND;
     });
   }
 
@@ -390,8 +408,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const purpose = cleanPurpose(input.purpose);
       note.details = { purposeLength: purposeLength(input.purpose) };
       if (purpose === undefined) return INVALID_PURPOSE;
-      const row = await this.#control(inboxById(input.inboxId));
-      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) {
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      if (!row) {
         delete note.details;
         return NOT_FOUND;
       }
@@ -419,7 +437,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   getSenderPolicy(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<SenderPolicyV1>> {
     return this.#call("getSenderPolicy", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
-      return inbox ? { ok: true, ...await inbox.stub.getSenderPolicy() } : NOT_FOUND;
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      return { ok: true, ...await inbox.stub.getSenderPolicy() };
     });
   }
 
@@ -427,6 +447,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return this.#call("listQuarantine", ctx, input, decodeStrict(ListQuarantineInput), async ({ ctx, input, note }) => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
       if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
       const limit = input.limit ?? DEFAULT_QUARANTINE_PAGE;
       note.details = { limit };
       return { ok: true, ...await inbox.stub.listQuarantine(limit, input.cursor) };
@@ -496,9 +517,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
    */
   deleteInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<DeletedInboxV1>> {
     return this.#call("deleteInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
-      note.target = { type: "inbox", id: input.inboxId };
-      const row = await this.#control(inboxById(input.inboxId));
-      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) return NOT_FOUND;
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      if (!row) return NOT_FOUND;
       let deleted = row;
       if (row.status !== "deleted") {
         const grants = await this.#control(Grants.listGrants({ inboxId: row.id }));
@@ -529,6 +549,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
       if (!inbox) return NOT_FOUND;
       note.details = { mode: input.mode };
+      if (inbox.deleted) return INBOX_DELETED;
       const quota = await inbox.stub.setPolicyMode(input.mode, policyActor(ctx), this.env.INGESTION_LIMITS.storageQuota);
       await publishInboxQuota(this.env.CONTROL, input.inboxId, inbox.quotaRevision, quota);
       return { ok: true };
@@ -541,6 +562,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!inbox) return NOT_FOUND;
       // Entries are sender addresses: the audit keeps how many, not which.
       note.details = { entries: input.entries.length };
+      if (inbox.deleted) return INBOX_DELETED;
       const normalised: string[] = [];
       for (const raw of input.entries) {
         const entry = normaliseAllowlistEntry(raw);

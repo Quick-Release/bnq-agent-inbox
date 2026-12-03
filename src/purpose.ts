@@ -1,5 +1,5 @@
 /**
- * An inbox's purpose (ADR 0004): customer-written and shown to agents as data,
+ * An inbox's purpose (ADR 0004): organization-written and shown to agents as data,
  * so it is cleaned like a display string (NFC; control, bidi and invisible
  * characters removed) and trimmed before its length is checked.
  */

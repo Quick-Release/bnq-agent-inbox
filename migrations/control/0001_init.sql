@@ -5,7 +5,7 @@ CREATE TABLE inboxes (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'deleted')),
-  -- Customer-written (ADR 0004): cleaned, 1 to 500 characters. The audit
+  -- Organization-written (ADR 0004): cleaned, 1 to 500 characters. The audit
   -- keeps its length only.
   purpose TEXT NOT NULL,
   created_at INTEGER NOT NULL,

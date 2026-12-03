@@ -162,7 +162,13 @@ describe("deleteInbox", () => {
     // The Durable Object is empty and refuses a stray call without coming back to life.
     await expect(inboxStub(env, inboxId).getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
     expect(await storedState(inboxId)).toEqual({ tables: [], alarm: null });
-    expect(await org.getSenderPolicy(inboxId)).toMatchObject({ ok: false });
+    // Policy calls answer the deleted state, never `unavailable` (which a caller would retry).
+    const inboxDeleted = { ok: false, error: { code: "invalid_state", message: "inbox is deleted" } };
+    expect(await org.getSenderPolicy(inboxId)).toEqual(inboxDeleted);
+    expect(await org.setPolicyMode(inboxId, "any_authenticated")).toEqual(inboxDeleted);
+    expect(await org.addAllowlistEntries(inboxId, ["a@example.test"])).toEqual(inboxDeleted);
+    expect(await org.removeAllowlistEntries(inboxId, ["a@example.test"])).toEqual(inboxDeleted);
+    expect(await org.listQuarantine(inboxId)).toEqual(inboxDeleted);
     expect(ok(await org.getSenderPolicy(neighbour))).toMatchObject({ mode: "allowlist" });
   });
 
@@ -288,5 +294,47 @@ describe("scheduled run and deletions", () => {
     expect(await org.isAddressAvailable(localPart)).toEqual({ ok: true, available: false, reason: "taken" });
     expect((await env.CONTROL.prepare("SELECT count(*) AS n FROM inboxes WHERE organization_id = ? AND status != 'deleted'")
       .bind(org.organizationId).first<{ n: number }>())!.n).toBe(0);
+  });
+  it("purges the Durable Object when a create retry initialises it after the abandoned inbox was purged", async () => {
+    const org = freshOrganization();
+    const ctx = contextFor(org.organizationId);
+    const input = { schemaVersion: 1 as const, localPart: freshLocalPart("raced"), purpose: TEST_PURPOSE };
+    const failing = entrypointWith({
+      INBOX: {
+        idFromName: (name: string) => env.INBOX.idFromName(name),
+        get: () => ({ initialise: () => Promise.reject(new Error("storage down")) }),
+      } as unknown as Env["INBOX"],
+    });
+    expect(await failing.createInbox(ctx, input)).toMatchObject({ ok: false, error: { code: "unavailable" } });
+    const { id: inboxId, created_at } = (await env.CONTROL.prepare("SELECT id, created_at FROM inboxes WHERE organization_id = ?")
+      .bind(org.organizationId).first<{ id: string; created_at: number }>())!;
+
+    // The retry reads the inbox as half-created; before its initialise() lands,
+    // the scheduled run abandons the create and the Workflow purges it.
+    const racing = entrypointWith({
+      INBOX: {
+        idFromName: (name: string) => env.INBOX.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const real = env.INBOX.get(id);
+          return new Proxy(real, {
+            get: (target, key) => key === "initialise"
+              ? async (...args: Parameters<typeof real.initialise>) => {
+                await using deletion = await watchDeletion(inboxId);
+                await worker.scheduled(createScheduledController({ scheduledTime: created_at + ABANDONED_CREATE_AFTER_MS + 1 }), env);
+                await deletion.waitForStatus("complete");
+                return target.initialise(...args);
+              }
+              : Reflect.get(target, key),
+          });
+        },
+      } as unknown as Env["INBOX"],
+    });
+    expect(await racing.createInbox(ctx, input)).toEqual({
+      ok: false, error: { code: "invalid_state", message: "this create was abandoned and its address can no longer be used" },
+    });
+
+    expect((await inboxRow(inboxId))!.purged_at).not.toBeNull();
+    expect(await storedState(inboxId)).toEqual({ tables: [], alarm: null });
+    await expect(inboxStub(env, inboxId).getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
   });
 });

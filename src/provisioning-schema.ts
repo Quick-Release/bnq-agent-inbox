@@ -21,10 +21,16 @@ export const ProvisioningContextV1 = Schema.Struct({
   correlationId: Schema.optionalKey(SafeId),
 });
 
+/**
+ * A bound on the input only, so the audit never stores an unbounded value;
+ * the address rule (3 to 40 characters, ADR 0001) answers `invalid` below it.
+ */
+const LocalPart = Schema.String.check(Schema.isMaxLength(64));
+
 /** The purpose's length is checked after clean-up, by the methods (`inbox.ts`). */
 export const CreateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  localPart: Schema.String,
+  localPart: LocalPart,
   purpose: Schema.String,
   policyMode: Schema.optionalKey(Schema.Literals(POLICY_MODES)),
 });
@@ -47,7 +53,7 @@ export const UpdateInboxInputV1 = Schema.Struct({
 
 export const IsAddressAvailableInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  localPart: Schema.String,
+  localPart: LocalPart,
 });
 
 export const InboxRefInputV1 = Schema.Struct({

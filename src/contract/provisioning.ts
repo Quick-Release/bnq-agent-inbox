@@ -69,7 +69,7 @@ export type PolicyModeV1 = (typeof POLICY_MODES)[number];
 // Inputs
 
 /**
- * The purpose is customer-written and shown to agents as data: 1 to 500
+ * The purpose is organization-written and shown to agents as data: 1 to 500
  * characters after NFC and the removal of control, bidi and invisible
  * characters, and of leading and trailing white space. The policy mode is
  * `allowlist` when left out.

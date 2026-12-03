@@ -5,7 +5,7 @@
 import { addressParser } from "postal-mime";
 import type { AuthResults, AuthResultsOutcome } from "./auth-results.ts";
 
-/** Our own domain: client sites on `*.bnq.pt` could produce a relaxed-aligned pass for it (RFC 9989 §11.8). */
+/** Our own domain: organization sites on `*.bnq.pt` could produce a relaxed-aligned pass for it (RFC 9989 §11.8). */
 const OWN_DOMAIN = "bnq.pt";
 
 export type QuarantineReason =

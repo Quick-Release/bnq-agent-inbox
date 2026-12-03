@@ -37,7 +37,13 @@ confirms the platform behaviour they rely on.
   subdomains are always quarantined. In `any_authenticated` mode the
   allowlist check is skipped. Attacker-controlled fields are marked untrusted.
   Access through an Effect `HttpApi` (with OpenAPI) and an MCP server
-  (`createMcpHandler`).
+  (`createMcpHandler`). The front door so far is `GET /v1/inboxes`: with
+  `Authorization: Bearer <token>` it lists the inboxes the principal's grants
+  reach (address, purpose, status, scopes), deleted ones left out. A missing,
+  malformed, unknown, expired or revoked token gets the same `401` with a
+  `WWW-Authenticate: Bearer` challenge; nothing is cached, so a revocation
+  applies on the next request. Too many failed authentications from one IP,
+  or a principal over its read budget, get `429` with `Retry-After`.
 - **Provisioning** ([ADR 0004](docs/adr/0004-banquinha-service-binding.md)):
   an RPC entrypoint reached only through Banquinha's service binding. Props
   name only the calling Worker (`{ caller: "banquinha-dashboard" }`; any
@@ -66,6 +72,16 @@ confirms the platform behaviour they rely on.
   mail in again; the next scheduled sweep then stores any mail held while
   paused, however long the pause ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)).
   Quarantine expiry and the quota refresh run for paused inboxes too.
+  `deleteInbox` refuses new mail, removes the inbox's grants and tombstones
+  its address for good in one D1 batch, then starts the deletion Workflow
+  (one instance per inbox), which purges the R2 mail, the Durable Object and
+  the reconciliation records, sets `purged_at`, and sweeps R2 once more a day
+  later. Principals and credentials are kept. Repeating the call writes
+  nothing, returns the first `deletedAt` and starts no second run; if the
+  Workflow cannot be started, the call is still `ok` and the scheduled run
+  starts it. A deleted inbox stays visible to `getInbox` and `listInboxes`
+  (with `includeDeleted`); status, policy, quarantine, pause, resume, update
+  and `setGrant` calls on it answer `invalid_state`.
   Agent principals ([ADR 0006](docs/adr/0006-agent-identity-and-credentials.md)):
   `createPrincipal` (idempotent per `requestId`, at most 50 not deleted per
   organization), `listPrincipals`, `deletePrincipal` (marks it deleted,

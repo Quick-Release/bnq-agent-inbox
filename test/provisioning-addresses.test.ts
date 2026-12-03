@@ -37,6 +37,22 @@ describe("address syntax", () => {
     expect(inboxIdOf(await orgA.createInbox("len"))).toBeTruthy();
   });
 
+  it("refuses a local part over 64 characters as invalid input, and the audit never holds it", async () => {
+    // Up to 64 characters the address rule answers; past that the input itself is refused.
+    expect(await orgA.isAddressAvailable("w".repeat(64))).toEqual(notAvailable("invalid"));
+    const long = "v".repeat(10_000);
+    for (const call of ["isAddressAvailable", "createInbox"] as const) {
+      const ctx = contextFor("org-a");
+      const result = call === "createInbox"
+        ? await env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, localPart: long, purpose: TEST_PURPOSE })
+        : await env.PROVISIONING.isAddressAvailable(ctx, { schemaVersion: 1, localPart: long });
+      expect(result, call).toEqual({ ok: false, error: { code: "invalid_input", message: "invalid input" } });
+      expect(await auditRows(ctx.requestId), call).toEqual([
+        { method: call, outcome: "invalid_input", target_type: null, details: JSON.stringify({ invalid: "input" }) },
+      ]);
+    }
+  });
+
   it("refuses characters outside a-z 0-9 . - and leading, trailing or double dots", async () => {
     for (const localPart of [".lead", "trail.", "dou..ble", "-dash", "dash-", "under_score", "plus+tag", "spa ce", "açaí", "at@sign"]) {
       expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(notAvailable("invalid"));

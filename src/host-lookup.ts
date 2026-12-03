@@ -1,5 +1,5 @@
 /**
- * Is a name a host on the mail domain? (ADR 0001.) Client sites on `bnq.pt`
+ * Is a name a host on the mail domain? (ADR 0001.) Organization sites on `bnq.pt`
  * exist only as DNS records, so an inbox name is checked with a
  * DNS-over-HTTPS query for `<name>.<mail domain>` before it is used.
  *
