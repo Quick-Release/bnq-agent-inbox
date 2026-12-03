@@ -47,6 +47,7 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
       binding.listQuarantine(ctx(), { schemaVersion: 1, inboxId, ...page }),
     pauseInbox: (inboxId: string) => binding.pauseInbox(ctx(), { schemaVersion: 1, inboxId }),
     resumeInbox: (inboxId: string) => binding.resumeInbox(ctx(), { schemaVersion: 1, inboxId }),
+    deleteInbox: (inboxId: string) => binding.deleteInbox(ctx(), { schemaVersion: 1, inboxId }),
     getInboxStatus: (inboxId: string) => binding.getInboxStatus(ctx(), { schemaVersion: 1, inboxId }),
     createPrincipal: (name: string, more: { readonly description?: string } = {}, requestId?: string) =>
       binding.createPrincipal(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, name, ...more }),

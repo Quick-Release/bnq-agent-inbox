@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "6ef626c2c0191583a87801386c988c2097ddd900784b6d14ab38077b82a1c403";
+const CONTRACT_SHA256 = "ce062725533d34a125d0483502545aed7439d4733008df9164f904f9627c91df";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]

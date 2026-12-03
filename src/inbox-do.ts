@@ -537,6 +537,13 @@ export class InboxDO extends DurableObject<Env> {
     return marker?.state ?? "not_provisioned";
   }
 
+  /** Whether any of our tables exist (the runtime's own `_cf_` and `sqlite_` tables aside). */
+  #hasTables(): boolean {
+    return this.ctx.storage.sql.exec(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' LIMIT 1",
+    ).toArray().length > 0;
+  }
+
   /** Every method except the lifecycle ones runs only on a provisioned inbox. */
   #assertProvisioned(): void {
     this.#assertEu();
@@ -581,12 +588,14 @@ export class InboxDO extends DurableObject<Env> {
   /**
    * Deletes all of this object's storage (alarm included, from compatibility
    * date 2026-02-24), then resets the object, so the call that purges fails.
-   * A purged or never-provisioned object has nothing to purge. Safe to retry.
+   * A purged or never-provisioned object has nothing to purge, except tables
+   * an `initialise()` left when it failed before writing the marker (an
+   * abandoned create). Safe to retry.
    */
   async purge(): Promise<void> {
     this.#assertEu();
     const state = this.#state();
-    if (state === "not_provisioned") return;
+    if (state === "not_provisioned" && !this.#hasTables()) return;
     if (state === "provisioned") throw refusal("inbox_not_deleting", "inbox must be marked deleting before purge");
     await this.ctx.storage.deleteAll();
     // The SQL client and this instance outlive the storage; start afresh.

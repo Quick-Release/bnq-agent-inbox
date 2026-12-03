@@ -142,7 +142,7 @@ describe("agent front door", () => {
     expect(await listInboxes(token)).toEqual({ status: 200, body: { inboxes: [] } });
   });
 
-  it("never lists deleted or other organizations' inboxes, whatever the grants table holds", async () => {
+  it("drops a deleted inbox at once, and never lists other organizations' inboxes whatever the grants table holds", async () => {
     const org = freshOrganization();
     const otherOrg = freshOrganization();
     const kept = await newInbox(org);
@@ -151,12 +151,11 @@ describe("agent front door", () => {
     const { principalId, token } = await agent(org);
     ok(await org.setGrant(principalId, kept.id, ["read"]));
     ok(await org.setGrant(principalId, deleted.id, ["read"]));
+    expect((await listInboxes(token)).body).toMatchObject({ inboxes: [{ id: kept.id }, { id: deleted.id }] });
+    ok(await org.deleteInbox(deleted.id));
     const now = Date.now();
-    await env.CONTROL.batch([
-      env.CONTROL.prepare("UPDATE inboxes SET status = 'deleted', deleted_at = ? WHERE id = ?").bind(now, deleted.id),
-      env.CONTROL.prepare("INSERT INTO grants (principal_id, inbox_id, scopes, created_at, updated_at) VALUES (?, ?, 'read', ?, ?)")
-        .bind(principalId, foreign.id, now, now),
-    ]);
+    await env.CONTROL.prepare("INSERT INTO grants (principal_id, inbox_id, scopes, created_at, updated_at) VALUES (?, ?, 'read', ?, ?)")
+      .bind(principalId, foreign.id, now, now).run();
     expect((await listInboxes(token)).body).toEqual({
       inboxes: [{ id: kept.id, address: kept.address, purpose: TEST_PURPOSE, status: "active", scopes: ["read"] }],
     });

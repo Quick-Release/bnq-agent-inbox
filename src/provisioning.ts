@@ -42,6 +42,7 @@ import {
   type RotateCredentialInputV1,
   type RotatedCredentialV1,
   type CreateInboxInputV1,
+  type DeletedInboxV1,
   type ErrorCode,
   type InboxListV1,
   type InboxResultV1,
@@ -65,11 +66,12 @@ import {
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
 import {
-  addressEverUsed, claimInbox, ControlLayer, inboxById, inboxByRequest, inboxOwner, listInboxes, markInboxProvisioned, pauseInbox,
+  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listInboxes, markInboxProvisioned, pauseInbox,
   publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type InboxRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
+import { startInboxDeletion } from "./inbox-deletion.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -115,6 +117,9 @@ const fail = (code: ErrorCode, message: string, reason?: ProvisioningError["reas
 const NOT_FOUND = fail("not_found", "inbox not found");
 
 const INBOX_DELETED = fail("invalid_state", "inbox is deleted");
+
+/** A create retry for an inbox the scheduled run abandoned (ADR 0005): its address is a tombstone now. */
+const CREATE_ABANDONED = fail("invalid_state", "this create was abandoned and its address can no longer be used");
 
 const INVALID_PURPOSE = fail("invalid_input", "purpose must be 1 to 500 characters after clean-up");
 
@@ -328,10 +333,12 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   ): Promise<ProvisioningResult<CreatedInboxV1>> {
     note.target = { type: "inbox", id: inbox.id };
     if (inbox.provisioned_at !== null) return { ok: true, inbox: this.#inboxView(inbox) };
+    if (inbox.status === "deleted") return CREATE_ABANDONED;
     // The Durable Object refuses every call until it is initialised (ADR 0005).
     await inboxStub(this.env, inbox.id).initialise(policyMode);
     const now = Date.now();
     if (await this.#control(markInboxProvisioned(inbox.id, now, auditRow("ok", now)))) note.recorded = true;
+    else if ((await this.#control(inboxById(inbox.id)))?.provisioned_at == null) return CREATE_ABANDONED;
     return { ok: true, inbox: this.#inboxView({ ...inbox, provisioned_at: now }) };
   }
 
@@ -477,6 +484,43 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!resumed) return fail("invalid_state", "inbox is not paused");
       note.recorded = true;
       return { ok: true };
+    });
+  }
+
+  /**
+   * One D1 batch refuses mail, removes the grants, tombstones the address and
+   * writes the audit row; then the deletion Workflow purges the rest (ADR
+   * 0005). A repeated call writes nothing, returns the first `deletedAt` and
+   * starts no second run. If the Workflow cannot be started now, the call is
+   * still `ok`: the deletion is committed and the scheduled run starts it.
+   */
+  deleteInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<DeletedInboxV1>> {
+    return this.#call("deleteInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
+      note.target = { type: "inbox", id: input.inboxId };
+      const row = await this.#control(inboxById(input.inboxId));
+      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) return NOT_FOUND;
+      let deleted = row;
+      if (row.status !== "deleted") {
+        const grants = await this.#control(Grants.listGrants({ inboxId: row.id }));
+        const now = Date.now();
+        note.details = { localPart: row.local_part, previousStatus: row.status, grantsRemoved: grants.length };
+        if (await this.#control(deleteInbox(row.id, now, auditRow("ok", now)))) {
+          note.recorded = true;
+          deleted = { ...row, status: "deleted", deleted_at: now };
+        } else {
+          // A concurrent delete won: answer as a repeat.
+          deleted = (await this.#control(inboxById(row.id)))!;
+        }
+      }
+      if (!note.recorded) note.details = { localPart: row.local_part, repeated: true };
+      if (deleted.purged_at === null) {
+        try {
+          await startInboxDeletion(this.env, row.id);
+        } catch (error) {
+          console.error(JSON.stringify({ event: "inbox_deletion_start_failed", inboxId: row.id, error: String(error) }));
+        }
+      }
+      return { ok: true, inboxId: row.id, deletedAt: deleted.deleted_at! };
     });
   }
 

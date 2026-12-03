@@ -95,8 +95,7 @@ describe("getInboxStatus", () => {
 
   it("returns invalid_state for a deleted inbox", async () => {
     const inboxId = inboxIdOf(await orgA.createInbox("status-deleted"));
-    // Deletion lands with a later ticket; set the control-plane status it writes.
-    await env.CONTROL.prepare("UPDATE inboxes SET status = 'deleted' WHERE id = ?").bind(inboxId).run();
+    expect(await orgA.deleteInbox(inboxId)).toMatchObject({ ok: true });
     expect(await orgA.getInboxStatus(inboxId)).toEqual({ ok: false, error: { code: "invalid_state", message: "inbox is deleted" } });
   });
 

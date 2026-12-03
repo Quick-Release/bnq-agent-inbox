@@ -1,3 +1,4 @@
+import type { InboxDeletionParams } from "./inbox-deletion.ts";
 import type { InboxDO } from "./inbox-do.ts";
 
 export interface IngestMessage {
@@ -46,6 +47,8 @@ export interface Env {
   /** Failed agent authentications, keyed by client IP (ADR 0006). */
   readonly AUTH_FAIL_LIMIT: RateLimit;
   readonly INBOX: DurableObjectNamespace<InboxDO>;
+  /** The deletion Workflow (ADR 0005), in the EU jurisdiction; instance id = inbox id. */
+  readonly INBOX_DELETION: Workflow<InboxDeletionParams>;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */

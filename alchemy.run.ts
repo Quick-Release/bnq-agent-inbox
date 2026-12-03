@@ -80,6 +80,12 @@ export default Stack(
         className: "InboxDO",
         storage: "sqlite" as const,
       },
+      // The deletion Workflow (ADR 0005): instance id = inbox id, so a repeated delete starts no second run.
+      INBOX_DELETION: Cloudflare.Workflow("InboxDeletion", {
+        workflowName: `${PREFIX}-inbox-deletion`,
+        className: "InboxDeletionWorkflow",
+        jurisdiction: "eu",
+      }),
       MAIL_DOMAIN,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
       INGESTION_LIMITS: ingestionLimits,

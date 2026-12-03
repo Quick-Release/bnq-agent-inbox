@@ -14,9 +14,14 @@ CREATE TABLE inboxes (
   -- Set once the inbox's Durable Object is initialised, after the batch that
   -- claimed the address. Until then the inbox is hidden: not shown, mail
   -- refused, skipped by the scheduled run; a createInbox retry with the same
-  -- request id finishes it (ADR 0005).
+  -- request id finishes it (ADR 0005). One left unfinished for a day is
+  -- abandoned: the scheduled run deletes it as deleteInbox would.
   provisioned_at INTEGER,
   deleted_at INTEGER,
+  -- Set by the deletion Workflow once the inbox's mail, Durable Object and
+  -- reconciliation records are gone (ADR 0005). A deleted inbox without it
+  -- has its Workflow (re)started by the scheduled run.
+  purged_at INTEGER,
   -- Set while paused; cleared on resume.
   paused_at INTEGER,
   -- One-off catch-up for the next reconciliation sweep after a resume: list

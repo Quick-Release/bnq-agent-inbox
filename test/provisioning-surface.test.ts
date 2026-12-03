@@ -18,6 +18,7 @@ describe("provisioning RPC surface", () => {
       "addAllowlistEntries",
       "createInbox",
       "createPrincipal",
+      "deleteInbox",
       "deletePrincipal",
       "getInbox",
       "getInboxStatus",

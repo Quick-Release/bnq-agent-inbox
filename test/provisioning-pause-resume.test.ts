@@ -78,8 +78,7 @@ describe("pauseInbox and resumeInbox", () => {
 
   it("refuses both for a deleted inbox", async () => {
     const inboxId = inboxIdOf(await orgA.createInbox("pause-deleted"));
-    // There is no deleteInbox RPC yet (#26). Set the lifecycle state it writes.
-    await env.CONTROL.prepare("UPDATE inboxes SET status = 'deleted' WHERE id = ?").bind(inboxId).run();
+    expect(await orgA.deleteInbox(inboxId)).toMatchObject({ ok: true });
     expect(await orgA.pauseInbox(inboxId)).toEqual(invalidState("inbox is deleted"));
     expect(await orgA.resumeInbox(inboxId)).toEqual(invalidState("inbox is deleted"));
     expect(await inboxRow(inboxId)).toMatchObject({ status: "deleted", paused_at: null, catch_up_from: null });

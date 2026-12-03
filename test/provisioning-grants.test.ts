@@ -32,9 +32,6 @@ const auditRows = async (organizationId: string, method: string) =>
 const grantRows = async (column: "principal_id" | "inbox_id", id: string) =>
   (await env.CONTROL.prepare(`SELECT principal_id, inbox_id, scopes FROM grants WHERE ${column} = ?`).bind(id).all()).results;
 
-/** Fixture until deleteInbox (#29) exists: marks the inbox deleted in D1 only, leaving any grants in place. */
-const markDeleted = (inboxId: string) =>
-  env.CONTROL.prepare("UPDATE inboxes SET status = 'deleted', deleted_at = ? WHERE id = ?").bind(Date.now(), inboxId).run();
 
 describe("grants", () => {
   it("sets, replaces and lists a grant, auditing the old and new scopes", async () => {
@@ -101,7 +98,7 @@ describe("grants", () => {
     const principalId = await newPrincipal(org);
 
     const deleted = await newInbox(org);
-    await markDeleted(deleted);
+    ok(await org.deleteInbox(deleted));
     expect(await org.setGrant(principalId, deleted, ["read"])).toEqual(failure("invalid_state", "inbox is deleted"));
 
     // A paused inbox can be granted: agents keep reading and acting on it.
@@ -120,14 +117,15 @@ describe("grants", () => {
     expect(await grantRows("principal_id", gone)).toEqual([]);
   });
 
-  it("leaves grants on deleted inboxes out of every list", async () => {
+  it("loses an inbox's grants when the inbox is deleted, and keeps the principal's others", async () => {
     const org = freshOrganization();
     const principalId = await newPrincipal(org);
     const kept = await newInbox(org);
     const deleted = await newInbox(org);
     const keptGrant = ok(await org.setGrant(principalId, kept, ["read"])).grant;
     ok(await org.setGrant(principalId, deleted, ["read"]));
-    await markDeleted(deleted);
+    ok(await org.deleteInbox(deleted));
+    expect(await grantRows("inbox_id", deleted)).toEqual([]);
     expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [keptGrant] });
     expect(await org.listGrants({ inboxId: deleted })).toEqual({ ok: true, grants: [] });
   });

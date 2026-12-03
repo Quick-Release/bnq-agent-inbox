@@ -2,8 +2,8 @@
  * The inbox registry (ADR 0004, ADR 0005): createInbox with a purpose and
  * requestId idempotency, the per-organization limits, getInbox, listInboxes
  * and updateInbox, through the provisioning RPC over the real service
- * binding. Deleted inboxes are marked in D1 fixtures until deleteInbox (#28)
- * exists.
+ * binding. Inboxes are deleted with deleteInbox; its own tests are in
+ * provisioning-delete-inbox.test.ts.
  */
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -41,13 +41,8 @@ const auditRows = async (where: { readonly requestId?: string; readonly organiza
 const inboxCount = async (organizationId: string) =>
   (await env.CONTROL.prepare("SELECT count(*) AS n FROM inboxes WHERE organization_id = ?").bind(organizationId).first<{ n: number }>())!.n;
 
-/** Marks an inbox deleted as deleteInbox (#28) will: status, deletion time and a tombstoned address. */
-const markDeleted = async (inboxId: string, at = Date.now()) => {
-  await env.CONTROL.batch([
-    env.CONTROL.prepare("UPDATE inboxes SET status = 'deleted', deleted_at = ? WHERE id = ?").bind(at, inboxId),
-    env.CONTROL.prepare("UPDATE addresses SET tombstoned_at = ? WHERE inbox_id = ?").bind(at, inboxId),
-  ]);
-};
+/** Deletes an inbox through deleteInbox; returns its deletion time. */
+const markDeleted = async (org: TestOrganization, inboxId: string) => ok(await org.deleteInbox(inboxId)).deletedAt;
 
 /** An entrypoint whose inbox Durable Objects fail to initialise, as when storage is down. */
 const entrypointWithFailingInboxes = () => {
@@ -169,7 +164,7 @@ describe("createInbox", () => {
     const org = freshOrganization();
     const inboxes = [];
     for (let i = 0; i < 20; i++) inboxes.push(await created(org, `registry-daily-${i}`));
-    for (const inbox of inboxes.slice(0, 5)) await markDeleted(inbox.inboxId);
+    for (const inbox of inboxes.slice(0, 5)) await markDeleted(org, inbox.inboxId);
     const requestId = crypto.randomUUID();
     expect(await org.createInbox("registry-daily-20", {}, requestId))
       .toEqual(failure("limit_reached", "organization has made the maximum of 20 inbox creates in 24 hours"));
@@ -196,7 +191,7 @@ describe("createInbox", () => {
       .toEqual(failure("limit_reached", "organization has the maximum of 50 inboxes"));
     expect(await inboxCount(org.organizationId)).toBe(50);
 
-    await markDeleted(ids[0]!);
+    await markDeleted(org, ids[0]!);
     expect(await org.createInbox("registry-fifty-first")).toMatchObject({ ok: true });
     expect(await org.createInbox("registry-fifty-second"))
       .toEqual(failure("limit_reached", "organization has the maximum of 50 inboxes"));
@@ -219,8 +214,7 @@ describe("getInbox and listInboxes", () => {
 
   it("still returns a deleted inbox by id, with its status and deletion time", async () => {
     const inbox = await created(orgA, "registry-gone");
-    const deletedAt = Date.now();
-    await markDeleted(inbox.inboxId, deletedAt);
+    const deletedAt = await markDeleted(orgA, inbox.inboxId);
     expect(await orgA.getInbox(inbox.inboxId)).toEqual({ ok: true, inbox: { ...inbox, status: "deleted", deletedAt } });
     // Readable by every role, impersonating or not.
     expect(await orgA.as({ actorRole: "viewer", impersonating: true }).getInbox(inbox.inboxId)).toMatchObject({ ok: true });
@@ -232,8 +226,7 @@ describe("getInbox and listInboxes", () => {
     for (let i = 0; i < 5; i++) inboxes.push(await created(org, `registry-page-${i}`));
     const paused = inboxes[1]!;
     expect(await org.pauseInbox(paused.inboxId)).toEqual({ ok: true });
-    const deletedAt = Date.now();
-    await markDeleted(inboxes[2]!.inboxId, deletedAt);
+    const deletedAt = await markDeleted(org, inboxes[2]!.inboxId);
     const expected = inboxes.map((inbox, i) =>
       i === 1 ? { ...inbox, status: "paused" } : i === 2 ? { ...inbox, status: "deleted", deletedAt } : inbox);
 
@@ -290,7 +283,7 @@ describe("updateInbox", () => {
     expect(await orgA.as({ actorRole: "viewer" }).updateInbox(inbox.inboxId, "New")).toEqual(forbidden());
     expect(await orgA.as({ impersonating: true }).updateInbox(inbox.inboxId, "New"))
       .toEqual(forbidden("impersonated sessions cannot make changes"));
-    await markDeleted(inbox.inboxId);
+    await markDeleted(orgA, inbox.inboxId);
     expect(await orgA.updateInbox(inbox.inboxId, "New")).toEqual(failure("invalid_state", "inbox is deleted"));
     expect(ok(await orgA.getInbox(inbox.inboxId)).inbox.purpose).toBe(TEST_PURPOSE);
   });

@@ -92,9 +92,10 @@ export interface InboxRow {
   readonly created_at: number;
   readonly provisioned_at: number | null;
   readonly deleted_at: number | null;
+  readonly purged_at: number | null;
 }
 
-const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at";
+const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at";
 
 /** The inbox an (organization, request id) created, if any, provisioned or not. */
 export const inboxByRequest = (organizationId: string, requestId: string) =>
@@ -185,13 +186,14 @@ export const claimInbox = (input: NewInbox) =>
 /**
  * Records that the inbox's Durable Object is initialised, with the create's
  * `ok` audit row in the same batch. False (and no row) when another call
- * already did.
+ * already did, or the scheduled run abandoned the inbox meanwhile.
  */
 export const markInboxProvisioned = (inboxId: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const [changed] = yield* d1.batch([
-      d1<{ id: string }>`UPDATE inboxes SET provisioned_at = ${now} WHERE id = ${inboxId} AND provisioned_at IS NULL RETURNING id`,
+      d1<{ id: string }>`UPDATE inboxes SET provisioned_at = ${now}
+        WHERE id = ${inboxId} AND provisioned_at IS NULL AND status != 'deleted' RETURNING id`,
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;
@@ -245,6 +247,69 @@ export const resumeInbox = (inboxId: string, now: number, sweepWindowMs: number,
         catch_up_from = min(coalesce(catch_up_from, coalesce(paused_at, ${now}) - ${sweepWindowMs}),
           coalesce(paused_at, ${now}) - ${sweepWindowMs})
         WHERE id = ${inboxId} AND status = 'paused' RETURNING id`,
+      auditInsert(d1, audit, true),
+    ]);
+    return changed.length === 1;
+  });
+
+/**
+ * Deletes an inbox in one batch (ADR 0005): status `deleted` and its time,
+ * the audit row, the address tombstoned (never reclaimed) and the inbox's
+ * grants removed, so mail is refused and agents lose access at once. False
+ * (and no audit row) when the inbox was already deleted.
+ */
+export const deleteInbox = (inboxId: string, now: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    const [changed] = yield* d1.batch([
+      d1<{ id: string }>`UPDATE inboxes SET status = 'deleted', deleted_at = ${now}, catch_up_from = NULL
+        WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+      auditInsert(d1, audit, true),
+      d1`UPDATE addresses SET tombstoned_at = ${now} WHERE inbox_id = ${inboxId} AND tombstoned_at IS NULL`,
+      d1`DELETE FROM grants WHERE inbox_id = ${inboxId}`,
+    ]);
+    return changed.length === 1;
+  });
+
+/** Half-created inboxes (ADR 0005) whose create was not finished by a retry before `before`. */
+export const abandonedInboxes = (before: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ id: string; organization_id: string }>`SELECT id, organization_id FROM inboxes
+      WHERE provisioned_at IS NULL AND status != 'deleted' AND created_at < ${before}`;
+  });
+
+/** Deleted inboxes whose deletion Workflow has not finished its purge. */
+export const unpurgedInboxIds = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status = 'deleted' AND purged_at IS NULL`;
+  return rows.map(({ id }) => id);
+});
+
+/** The organization a (possibly deleted) inbox belonged to, for the deletion Workflow's audit row. */
+export const inboxOrganization = (inboxId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ organization_id: string; purged_at: number | null }>`
+      SELECT organization_id, purged_at FROM inboxes WHERE id = ${inboxId}`;
+    return rows[0];
+  });
+
+/**
+ * The last control-plane step of a deletion: drops the inbox's
+ * reconciliation records (keys under its R2 prefix) and sets `purged_at`,
+ * with an audit row of the purge's progress. Repeatable: a second call
+ * changes nothing and writes no row.
+ */
+export const markInboxPurged = (inboxId: string, prefix: string, now: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    // Keys under `<inboxId>/` sort between the prefix and the prefix with its
+    // last character ('/') bumped to the next one ('0').
+    const end = `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`;
+    const [, changed] = yield* d1.batch([
+      d1`DELETE FROM reconciliation_attempts WHERE r2_key >= ${prefix} AND r2_key < ${end}`,
+      d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now} WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;

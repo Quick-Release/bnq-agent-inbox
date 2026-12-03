@@ -230,6 +230,12 @@ export interface InboxResultV1 {
   readonly inbox: InboxViewV1;
 }
 
+/** `deletedAt` is the first delete's time; a repeated delete returns the same. */
+export interface DeletedInboxV1 {
+  readonly inboxId: string;
+  readonly deletedAt: number;
+}
+
 export interface InboxListV1 {
   readonly inboxes: ReadonlyArray<InboxViewV1>;
   readonly nextCursor: InboxCursorV1 | null;
@@ -358,7 +364,9 @@ export interface ProvisioningMethodsV1 {
    * creates in 24 hours. `unavailable` when the inbox could not be set up
    * after its address was claimed: until a retry with the same `requestId`
    * finishes it, the inbox is hidden (`not_found`, not listed, mail refused)
-   * yet holds its address and counts toward both limits.
+   * yet holds its address and counts toward both limits. An inbox left so for
+   * a day is abandoned: the scheduled run deletes it and tombstones its
+   * address, and a later retry gets `invalid_state`.
    */
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>>;
   /** Deleted inboxes too, with `deletedAt`. */
@@ -383,6 +391,14 @@ export interface ProvisioningMethodsV1 {
    * paused, however long the pause. `invalid_state` unless the inbox is paused.
    */
   resumeInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>>;
+  /**
+   * Refuses mail and removes the inbox's grants at once, tombstones its
+   * address for good (not even this organization can create it again), then
+   * purges its mail and Durable Object in the background. Principals and
+   * credentials stay. Repeatable: a second call starts no second purge and
+   * returns the same `deletedAt`.
+   */
+  deleteInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<DeletedInboxV1>>;
   /** `invalid_state` for a deleted inbox. */
   getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>>;
   /** Idempotent per `requestId`: a retry gets the principal the first call created. `limit_reached` past 50 live principals. */
@@ -433,6 +449,7 @@ export const PROVISIONING_METHODS = {
   listQuarantine: "read",
   pauseInbox: "write",
   resumeInbox: "write",
+  deleteInbox: "write",
   getInboxStatus: "read",
   createPrincipal: "write",
   listPrincipals: "read",

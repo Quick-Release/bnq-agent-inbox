@@ -16,6 +16,8 @@
   },
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "InboxDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO"] }],
+  // The deletion Workflow (ADR 0005). Local workerd ignores the EU jurisdiction the stack sets.
+  "workflows": [{ "binding": "INBOX_DELETION", "name": "inbox-deletion", "class_name": "InboxDeletionWorkflow" }],
   "services": [
     // As Banquinha's dashboard binds it: props name only the calling Worker (ADR 0004).
     { "binding": "PROVISIONING", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "banquinha-dashboard" } },
