@@ -16,16 +16,16 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Spike 0005: identity and inbox lifecycle** (research step 5, features 05,
-01). The reading is done
-([research note](identity-and-provisioning-contract.md)); the
-[spike plan](../spikes/0005-identity-and-inbox-lifecycle.md) is committed and
-waits for a go-ahead before it touches Cloudflare (its local questions 1–5 can
-start now). When it is done, the **Provisioning and identity** unit is ready
-to grill. The grilling takes the decisions listed in features 05 and 01 (with
-recommendations in the note). The first is how Banquinha's organization
+**Grill the Provisioning and identity unit** (features 01, 05). Research
+step 5 is done: the [research note](identity-and-provisioning-contract.md)
+and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md). Follow the
+build path. The grilling takes the decisions listed in features 05 and 01
+(recommendations in the note). The first is how Banquinha's organization
 reaches us: `ctx.props` is fixed per binding, so it cannot name the
-organization (ADR 0004 is marked open). Bring also the open items Ingestion
+organization (ADR 0004 is marked open). The spike adds: whether to cache
+credential lookups (42 ms per D1 read), a catch-up sweep on resume, and the
+inbox DO's provisioned marker. Before grilling, the RPC exposure fix
+(`#private` helpers) should be merged. Bring also the open items Ingestion
 left for unit 01:
 - inbox pause, resume and deletion (deletion must sweep the inbox's R2 prefix
   after marking it inactive, ADR 0005);
@@ -45,8 +45,8 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (PR #17 in the private archive; not deployed) |
-| Provisioning and identity | 01, 05 | 5 | research | — | — | — |
-| Agent API | 06, 07, 08, 10 | 4 ✓, 5, 7, 8, 9 | research | — | — | — |
+| Provisioning and identity | 01, 05 | 5 ✓ | **ready to grill** | — | — | — |
+| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -61,7 +61,7 @@ specs build on it rather than starting over.
 | — | Runtime secrets (follow-up to step 2) | 14 | **done** 2026-12-02 | [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md), verified by probe |
 | 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **done** 2026-12-02 | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md); ADR 0005 amended |
 | 4 | Threat model, before API design | 11 | **done** 2026-12-02 | [Research note](threat-model-mail-security.md); [spike 0004](../spikes/0004-mail-authentication-and-abuse.md); ADRs 0001, 0005, 0006, 0007 amended |
-| 5 | Identity and the provisioning contract | 05, 01 | **in progress** (reading done 2026-12-03; spike planned) | [Research note](identity-and-provisioning-contract.md); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) planned |
+| 5 | Identity and the provisioning contract | 05, 01 | **done** 2026-12-03 | [Research note](identity-and-provisioning-contract.md); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md); ADRs 0002, 0004 updated, 0004 identity open for the grilling |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
 | 7 | Agent read API | 06 | not started | — |
 | 8 | Agent actions and decisions | 07 | not started | — |
@@ -72,11 +72,11 @@ specs build on it rather than starting over.
 
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
-| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | in progress (step 5) | Researched; RPC surface drafted; lifecycle, deletion Workflow and reserved names proposed; spike 0005 planned |
+| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | ready to grill | Researched and spiked; RPC surface drafted; deletion Workflow confirmed; resume catch-up and DO provisioned marker needed |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
-| 05 | [Authentication and authorization](../features/05-auth.md) | in progress (step 5) | Model decided (ADR 0006); token format, rate limits, shared auth proposed; organization identity open (ADR 0004) |
+| 05 | [Authentication and authorization](../features/05-auth.md) | ready to grill | Model decided (ADR 0006); token format and shared auth tested; organization identity open (ADR 0004) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
@@ -109,9 +109,9 @@ specs build on it rather than starting over.
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
 | [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | done, torn down |
-| [Spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) | D1 auth latency, Rate Limiting bindings, RPC errors, deletion Workflow, `deleteAll()`; local RPC exposure, shared auth for `HttpApi` and MCP, token format, resume | planned, waiting for go-ahead |
+| [Spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) | D1 auth latency, Rate Limiting bindings, RPC errors, deletion Workflow, `deleteAll()`; local RPC exposure, shared auth for `HttpApi` and MCP, token format, resume | done, torn down |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
-| [identity-and-provisioning-contract.md](identity-and-provisioning-contract.md) | Caller identity over the binding (`ctx.props` vs context argument), token format and lifetime, rate limits, shared auth for `HttpApi` and MCP, inbox lifecycle and deletion, addresses and reserved names, RPC surface, control-plane audit | done (spike 0005 answers the open items) |
+| [identity-and-provisioning-contract.md](identity-and-provisioning-contract.md) | Caller identity over the binding (`ctx.props` vs context argument), token format and lifetime, rate limits, shared auth for `HttpApi` and MCP, inbox lifecycle and deletion, addresses and reserved names, RPC surface, control-plane audit | done (spike 0005 answered the open items) |
 | [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (spike 0004 answered the open items) |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
@@ -208,3 +208,4 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | `e2eb481` |
 | 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | (this commit) |
 | 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | (this commit) |
+| 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill | (this commit) |

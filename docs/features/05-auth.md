@@ -3,8 +3,8 @@
 **Status:** decided in [ADR 0006](../adr/0006-agent-identity-and-credentials.md)
 (agents) and [ADR 0004](../adr/0004-banquinha-service-binding.md) (Banquinha);
 details researched in the
-[research note](../research/identity-and-provisioning-contract.md) (step 5, 2026-12-03); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md)
-planned; decisions go to the Provisioning and identity grilling.
+[research note](../research/identity-and-provisioning-contract.md) (step 5, 2026-12-03) and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) (done the same day); decisions go to the
+Provisioning and identity grilling.
 
 ## What it must do
 
@@ -59,10 +59,24 @@ planned; decisions go to the Provisioning and identity grilling.
 - OAuth for MCP (recommend: plain bearer in v1; whether claude.ai custom
   connectors need OAuth is unconfirmed).
 
-## Open questions
+## Spike 0005 answers
 
-- Answers from spike 0005: D1 auth latency, Rate Limiting bindings per
-  Worker, `WWW-Authenticate` on Effect's `401`, MCP with our verifier.
+- **The RPC exposure is real:** over the binding, `ownedInbox()` hands the
+  caller a usable `InboxDO` stub, and calling `changeAllowlist` on it skipped
+  the acting-user check and the quota publish. Fixed separately (`#private`
+  helpers, a closed method list).
+- **D1 lookup per request:** 42 ms p50, 46 ms p95 from Lisbon/Madrid to the EU
+  primary; the SQL is 0.13 ms. Read replicas served nothing from the primary's
+  side here. Whether to add an in-isolate cache (its TTL is the revocation
+  delay) joins the token decisions.
+- **Rate limits:** five bindings on one Worker deploy and count separately;
+  each is approximate (7 passed a limit of 5).
+- **Shared auth works:** the same `authenticate()` behind Effect's bearer
+  middleware and behind `createMcpHandler` + `requireBearerAuth`. Effect's
+  `401` has no `WWW-Authenticate`; a wrapper around the web handler adds it.
+  MCP's `AuthInfo.expiresAt` is in seconds and required.
+- The probe code in `spikes/identity/` (`auth.ts`, `http-api.ts`, `mcp.ts`) is
+  the starting shape for the unit.
 
 ## Start from
 
