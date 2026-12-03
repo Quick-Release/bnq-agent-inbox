@@ -44,7 +44,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (PR #17 in the private archive; not deployed) |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **ready to grill** | — | — | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
@@ -74,15 +74,15 @@ specs build on it rather than starting over.
 | --- | --- | --- | --- |
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | ready to grill | Researched and spiked; RPC surface drafted; deletion Workflow confirmed; resume catch-up and DO provisioned marker needed |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
-| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
-| 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
+| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
+| 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
 | 05 | [Authentication and authorization](../features/05-auth.md) | ready to grill | Model decided (ADR 0006); token format and shared auth tested; organization identity open (ADR 0004) |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
-| 11 | [Mail security](../features/11-mail-security.md) | **shipped** (PR #17, not deployed) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
+| 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17, not deployed) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
@@ -140,7 +140,7 @@ specs build on it rather than starting over.
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs and Analytics Engine (ADR 0002); Workflows can be created in the EU (step 5).
-- [ ] First deploy of the Ingestion code (PR #17): a fresh stack only (the
+- [ ] First deploy of the Ingestion code (archive PR #17): a fresh stack only (the
       inbox DO reuses migration `1_init`); confirm the sweep finds messages
       (R2 `delimitedPrefixes` format); rate limit, cron and DO alarms on the
       real platform; measure the CPU of a full-budget release (2,000 messages
@@ -204,8 +204,8 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Spike 0004 planned | `40f83c2` |
 | 2026-12-02 | Spike 0004 run and torn down; parser, policy, clean-up on `main`; ADRs 0001, 0005–0007 amended; Ingestion ready to grill | `99de7b8` |
 | 2026-12-02 | Ingestion unit grilled (GLOSSARY.md created; ADRs 0005–0007 and features 03, 04, 11 amended); spec #5 and tickets #6–#15; deferred #16 | `9a96b61` |
-| 2026-12-02 | Ingestion built on PR #17 (private archive): tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `b25fa01` |
+| 2026-12-02 | Ingestion built on archive PR #17: tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `b25fa01` |
 | 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | `e2eb481` |
-| 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | (this commit) |
-| 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | (this commit) |
-| 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill | (this commit) |
+| 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with archive PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | `ae25d14` |
+| 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | `5f2faa1` |
+| 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `526d6e9` |
