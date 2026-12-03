@@ -29,6 +29,12 @@ other through service bindings to named RPC entrypoints (for example
   Per-call arguments name the acting Banquinha user for the audit log, but
   are not trusted for authorization. (Amended 2026-12-02, #8: the acting
   client is never a call argument; it is the client in `ctx.props`.)
+  **Open (step 5, 2026-12-03):** props are fixed per binding, and Banquinha's
+  dashboard serves every organization, so props cannot name the organization
+  in production. The
+  [research note](../research/identity-and-provisioning-contract.md) proposes
+  a validated context argument, as Banquinha's own RPC does; decided in the
+  Provisioning and identity grilling.
 - **Every method checks ownership**: the inbox (or principal) must belong to
   the Banquinha client the call acts for, and "not yours" looks the same as
   "missing". Every input is validated with Effect Schema.

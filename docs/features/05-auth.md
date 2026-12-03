@@ -2,7 +2,9 @@
 
 **Status:** decided in [ADR 0006](../adr/0006-agent-identity-and-credentials.md)
 (agents) and [ADR 0004](../adr/0004-banquinha-service-binding.md) (Banquinha);
-details not researched.
+details researched in the
+[research note](../research/identity-and-provisioning-contract.md) (step 5, 2026-12-03); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md)
+planned; decisions go to the Provisioning and identity grilling.
 
 ## What it must do
 
@@ -13,12 +15,54 @@ details not researched.
   expiry, rotation with overlap. The principal comes from the token, never
   from the request.
 
+## Findings (step 5 reading)
+
+- **`ctx.props` cannot carry the Banquinha organization.** Props on a binding
+  to another Worker are fixed in the binding's configuration; only a Worker's
+  own `ctx.exports` and Worker Loader set them per call. Banquinha's dashboard
+  serves every organization, so the organization has to come in a validated,
+  versioned context argument, which is how Banquinha's tickets Worker already
+  works (`CustomerRpcContext`). This contradicts ADR 0004's amendment
+  ("the acting client is never a call argument"): decision for the grilling.
+- **The entrypoint exposes more than intended:** TypeScript `private` methods
+  are callable over RPC (only `#private` is hidden); `ownedInbox()` returns an
+  `InboxDO` stub; `whoAmI()` is spike-only (spike 0005, question 1).
+- **Token format (proposal):** `bnqai_<12-char key id>_<43-char secret><6-char
+  CRC32>`, base62, 68 characters. Plain SHA-256 is enough for a 256-bit
+  secret (NIST SP 800-63B-4); compare with `crypto.subtle.timingSafeEqual`.
+  Look the credential up in D1 on every request; KV, Cache API and read
+  replicas would all delay revocation (latency: spike 0005, question 6).
+- **Rate limits:** the binding is approximate, per location, 10 s or 60 s
+  windows. Proposal: key on the principal (so a rotation overlap does not
+  double the budget), separate read and act namespaces plus a failed-auth
+  limit by IP; `429` with `Retry-After`; exact daily act budgets in the inbox
+  DO.
+- **One `authenticate(token) → Principal`** behind both front doors: Effect
+  4.1.7 `HttpApiMiddleware` with `HttpApiSecurity.bearer` provides the
+  principal to handlers; `createMcpHandler` checks no token itself and takes
+  `authInfo` from `requireBearerAuth({ verifier })`. The MCP specification
+  makes authorization optional, so plain bearer tokens are allowed (local
+  check: spike 0005, questions 2–3).
+
+## Decisions for the grilling (recommendations in the research note)
+
+- How Banquinha's identity reaches us (recommend: props name the caller
+  Worker; a context argument carries organization and acting user; amend
+  ADR 0004).
+- Whether we also require `owner`/`admin` for writes and refuse impersonated
+  writes (recommend: yes).
+- Token lifetime: default 90 days, maximum 365, rotation overlap 24 h default
+  and 7 days at most, at most 2 live credentials per principal.
+- GitHub secret scanning partner programme (recommend: later).
+- Rate-limit key (principal or credential, ADR 0006 says credential) and
+  budgets.
+- OAuth for MCP (recommend: plain bearer in v1; whether claude.ai custom
+  connectors need OAuth is unconfirmed).
+
 ## Open questions
 
-- Token format details (prefix, length, encoding) and maximum lifetime.
-- Rate limits per credential: Workers Rate Limiting binding limits and keys.
-- Auth middleware in Effect `HttpApi` (security definitions) shared with MCP.
-- How Banquinha configures `ctx.props` on its binding.
+- Answers from spike 0005: D1 auth latency, Rate Limiting bindings per
+  Worker, `WWW-Authenticate` on Effect's `401`, MCP with our verifier.
 
 ## Start from
 
