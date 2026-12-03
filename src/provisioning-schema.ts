@@ -21,9 +21,28 @@ export const ProvisioningContextV1 = Schema.Struct({
   correlationId: Schema.optionalKey(SafeId),
 });
 
+/** The purpose's length is checked after clean-up, by the methods (`inbox.ts`). */
 export const CreateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   localPart: Schema.String,
+  purpose: Schema.String,
+  policyMode: Schema.optionalKey(Schema.Literals(POLICY_MODES)),
+});
+
+export const ListInboxesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  cursor: Schema.optionalKey(Schema.Struct({
+    createdAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    inboxId: SafeId,
+  })),
+  includeDeleted: Schema.optionalKey(Schema.Boolean),
+});
+
+export const UpdateInboxInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  purpose: Schema.String,
 });
 
 export const IsAddressAvailableInputV1 = Schema.Struct({

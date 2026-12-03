@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import type { PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
+import type { InboxCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 
 /** A valid context for one organization, as Banquinha's dashboard builds it; a fresh `requestId` per call. */
@@ -15,6 +15,9 @@ export const contextFor = (organizationId: string, overrides: Partial<Provisioni
 
 type Binding = typeof env.PROVISIONING;
 
+/** The purpose tests give an inbox when the purpose is not what they test. */
+export const TEST_PURPOSE = "Receives test mail";
+
 /**
  * Calls the provisioning entrypoint over the real service binding as one
  * organization and acting user. Only shortens the tests' calls.
@@ -24,7 +27,15 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
   return {
     organizationId,
     as: (more: Partial<ProvisioningContextV1>) => organization(organizationId, { ...overrides, ...more }, binding),
-    createInbox: (localPart: string) => binding.createInbox(ctx(), { schemaVersion: 1, localPart }),
+    createInbox: (
+      localPart: string,
+      more: { readonly purpose?: string; readonly policyMode?: PolicyModeV1 } = {},
+      requestId?: string,
+    ) => binding.createInbox(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, localPart, purpose: TEST_PURPOSE, ...more }),
+    getInbox: (inboxId: string) => binding.getInbox(ctx(), { schemaVersion: 1, inboxId }),
+    listInboxes: (more: { readonly limit?: number; readonly cursor?: InboxCursorV1; readonly includeDeleted?: boolean } = {}) =>
+      binding.listInboxes(ctx(), { schemaVersion: 1, ...more }),
+    updateInbox: (inboxId: string, purpose: string) => binding.updateInbox(ctx(), { schemaVersion: 1, inboxId, purpose }),
     isAddressAvailable: (localPart: string) => binding.isAddressAvailable(ctx(), { schemaVersion: 1, localPart }),
     getSenderPolicy: (inboxId: string) => binding.getSenderPolicy(ctx(), { schemaVersion: 1, inboxId }),
     setPolicyMode: (inboxId: string, mode: PolicyModeV1) => binding.setPolicyMode(ctx(), { schemaVersion: 1, inboxId, mode }),

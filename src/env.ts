@@ -18,8 +18,12 @@ export interface IngestionLimits {
   readonly quarantineExpirySeconds: number;
 }
 
-/** Agent principals and credentials (ADR 0004, ADR 0006). */
+/** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
 export interface IdentityLimits {
+  /** Inboxes not deleted, per organization. */
+  readonly inboxesPerOrganization: number;
+  /** Inbox creates per organization in any 24 hours, deleted inboxes included (ADR 0005: tombstones). */
+  readonly inboxCreatesPerDay: number;
   /** Principals not deleted, per organization. */
   readonly principalsPerOrganization: number;
   /** Unexpired, unrevoked credentials per principal. */

@@ -2,8 +2,10 @@ import type { IdentityLimits } from "./src/env.ts";
 
 const DAY_SECONDS = 24 * 60 * 60;
 
-/** Agent principals and credentials (ADR 0004, ADR 0006): all four numbers are config. */
+/** Inboxes, agent principals and credentials (ADR 0004, ADR 0006): every number is config. */
 export const identityLimits = {
+  inboxesPerOrganization: 50,
+  inboxCreatesPerDay: 20,
   principalsPerOrganization: 50,
   liveCredentialsPerPrincipal: 2,
   credentialLifetimeDays: { default: 90, max: 365 },

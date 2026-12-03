@@ -68,9 +68,38 @@ export type PolicyModeV1 = (typeof POLICY_MODES)[number];
 
 // Inputs
 
+/**
+ * The purpose is customer-written and shown to agents as data: 1 to 500
+ * characters after NFC and the removal of control, bidi and invisible
+ * characters, and of leading and trailing white space. The policy mode is
+ * `allowlist` when left out.
+ */
 export interface CreateInboxInputV1 {
   readonly schemaVersion: 1;
   readonly localPart: string;
+  readonly purpose: string;
+  readonly policyMode?: PolicyModeV1;
+}
+
+export interface InboxCursorV1 {
+  readonly createdAt: number;
+  readonly inboxId: string;
+}
+
+export interface ListInboxesInputV1 {
+  readonly schemaVersion: 1;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: InboxCursorV1;
+  /** Deleted inboxes are left out unless asked for. */
+  readonly includeDeleted?: boolean;
+}
+
+/** Changes only the purpose (same rules as at create); the address never changes. */
+export interface UpdateInboxInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly purpose: string;
 }
 
 /** The name is lower-cased before any check, as `createInbox` does. */
@@ -153,11 +182,31 @@ export interface CredentialRefInputV1 {
 
 // Outputs
 
-export interface CreatedInboxV1 {
+export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
+/** Inbox status: `active` accepts mail, `paused` refuses new mail, `deleted` is gone and its address is a tombstone. */
+export type InboxStatusNameV1 = (typeof INBOX_STATUSES)[number];
+
+/** An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox. */
+export interface InboxViewV1 {
   readonly inboxId: string;
-  readonly localPart: string;
   readonly address: string;
+  readonly purpose: string;
+  readonly status: InboxStatusNameV1;
   readonly createdAt: number;
+  readonly deletedAt?: number;
+}
+
+export interface CreatedInboxV1 {
+  readonly inbox: InboxViewV1;
+}
+
+export interface InboxResultV1 {
+  readonly inbox: InboxViewV1;
+}
+
+export interface InboxListV1 {
+  readonly inboxes: ReadonlyArray<InboxViewV1>;
+  readonly nextCursor: InboxCursorV1 | null;
 }
 
 /** `reason` only when not available; a failed host check is the error `unavailable` instead. */
@@ -260,7 +309,21 @@ export interface CredentialListV1 {
 // Method table
 
 export interface ProvisioningMethodsV1 {
+  /**
+   * Idempotent per `requestId`: a retry gets the inbox the first call created,
+   * whatever its input. `limit_reached` past 50 inboxes not deleted or 20
+   * creates in 24 hours. `unavailable` when the inbox could not be set up
+   * after its address was claimed: until a retry with the same `requestId`
+   * finishes it, the inbox is hidden (`not_found`, not listed, mail refused)
+   * yet holds its address and counts toward both limits.
+   */
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>>;
+  /** Deleted inboxes too, with `deletedAt`. */
+  getInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxResultV1>>;
+  /** Oldest first. */
+  listInboxes(ctx: ProvisioningContextV1, input: ListInboxesInputV1): Promise<ProvisioningResult<InboxListV1>>;
+  /** `invalid_state` for a deleted inbox. */
+  updateInbox(ctx: ProvisioningContextV1, input: UpdateInboxInputV1): Promise<ProvisioningResult<InboxResultV1>>;
   isAddressAvailable(ctx: ProvisioningContextV1, input: IsAddressAvailableInputV1): Promise<ProvisioningResult<AddressAvailabilityV1>>;
   getSenderPolicy(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<SenderPolicyV1>>;
   setPolicyMode(ctx: ProvisioningContextV1, input: SetPolicyModeInputV1): Promise<ProvisioningResult<{}>>;
@@ -306,6 +369,9 @@ export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
 /** Reads are open to every role, impersonating or not; writes need owner or admin, never impersonating. */
 export const PROVISIONING_METHODS = {
   createInbox: "write",
+  getInbox: "read",
+  listInboxes: "read",
+  updateInbox: "write",
   isAddressAvailable: "read",
   getSenderPolicy: "read",
   setPolicyMode: "write",

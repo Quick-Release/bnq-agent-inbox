@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { ProvisioningContextV1 } from "../src/contract/provisioning.ts";
 import { inboxIdOf } from "./mail-test-helpers.ts";
-import { contextFor, forbidden, invalidInput, notFound, orgA, orgB, organization } from "./provisioning-test-helpers.ts";
+import { contextFor, forbidden, invalidInput, notFound, orgA, orgB, organization, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 /**
  * Identity of Banquinha's calls (ADR 0004, grilling 2026-12-03): props name
@@ -45,7 +45,7 @@ describe("provisioning caller", () => {
     const before = await auditCount();
     for (const binding of [env.PROVISIONING_UNKNOWN_CALLER, env.PROVISIONING_NO_PROPS]) {
       for (const call of [
-        binding.createInbox(contextFor("org-a"), { schemaVersion: 1, localPart: "unknown-caller" }),
+        binding.createInbox(contextFor("org-a"), { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "unknown-caller" }),
         binding.getSenderPolicy(contextFor("org-a"), { schemaVersion: 1, inboxId: crypto.randomUUID() }),
       ]) {
         expect(await thrownBy(call)).toMatchObject({ message: expect.stringContaining("provisioning caller not allowed") });
@@ -118,8 +118,8 @@ describe("organization context", () => {
     expect(await p.getSenderPolicy(ctx, inboxId as never)).toEqual(invalidInput);
     expect(await p.listQuarantine(ctx, { schemaVersion: 1, inboxId, cursor: { receivedAt: 0, id: "x", more: 1 } } as never)).toEqual(invalidInput);
     expect(await p.addAllowlistEntries(ctx, { schemaVersion: 1, inboxId, entries: [] })).toEqual(invalidInput);
-    expect(await p.createInbox(ctx, { schemaVersion: 1, localPart: 42 } as never)).toEqual(invalidInput);
-    expect(await p.createInbox(ctx, { schemaVersion: 1, localPart: "bad..name" })).toEqual({
+    expect(await p.createInbox(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: 42 } as never)).toEqual(invalidInput);
+    expect(await p.createInbox(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "bad..name" })).toEqual({
       ok: false, error: { code: "address_unavailable", message: "address is not valid", reason: "invalid" },
     });
   });
@@ -175,13 +175,15 @@ describe("roles", () => {
 describe("control audit", () => {
   it("writes one row per call with the context, caller, target and outcome", async () => {
     const ctx = contextFor("org-a", { actorUserId: "audit-user", actorRole: "owner", traceId: "trace-1", correlationId: "corr-1" });
-    const created = await env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, localPart: "audit-created" });
+    const created = await env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "audit-created" });
     const inboxId = inboxIdOf(created);
     const [row, ...more] = await auditRows(ctx.requestId);
     expect(more).toEqual([]);
+    // Written when the inbox became usable, just after it was created.
+    expect(row!.at).toBeGreaterThanOrEqual((created as unknown as { inbox: { createdAt: number } }).inbox.createdAt);
     expect(row).toEqual({
       id: expect.any(Number),
-      at: (created as { createdAt: number }).createdAt,
+      at: row!.at,
       organization_id: "org-a",
       actor_user_id: "audit-user",
       actor_role: "owner",
@@ -194,7 +196,7 @@ describe("control audit", () => {
       target_type: "inbox",
       target_id: inboxId,
       outcome: "ok",
-      details: JSON.stringify({ localPart: "audit-created" }),
+      details: JSON.stringify({ localPart: "audit-created", policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }),
     });
 
     const policyCtx = contextFor("org-a");
@@ -223,7 +225,7 @@ describe("control audit", () => {
       },
       {
         ctx: contextFor("org-a", { impersonating: true }),
-        call: (ctx) => env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, localPart: "audit-impersonated" }),
+        call: (ctx) => env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "audit-impersonated" }),
         row: { method: "createInbox", outcome: "forbidden", impersonating: 1 },
       },
       {
@@ -238,7 +240,7 @@ describe("control audit", () => {
       },
       {
         ctx: contextFor("org-a"),
-        call: (ctx) => env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, localPart: "audit-refusals" }),
+        call: (ctx) => env.PROVISIONING.createInbox(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "audit-refusals" }),
         row: { method: "createInbox", outcome: "address_unavailable", target_id: null },
       },
       {

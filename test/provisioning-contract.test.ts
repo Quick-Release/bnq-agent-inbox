@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "b35db4a102cfc061bf3e4c70e07cd21fb3a27b681e9b2763519090427ab5e5f1";
+const CONTRACT_SHA256 = "16b93588506bcc95e61bad7b7e377b5163686f4d76ad6bbb38f89e1c15ed1668";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -22,6 +22,8 @@ type Same<A, B> = Equal<A, B> extends true ? true : Mutual<A, B>;
 const typeChecks: {
   context: Same<typeof Schemas.ProvisioningContextV1.Type, Contract.ProvisioningContextV1>;
   createInbox: Same<typeof Schemas.CreateInboxInputV1.Type, Contract.CreateInboxInputV1>;
+  listInboxes: Same<typeof Schemas.ListInboxesInputV1.Type, Contract.ListInboxesInputV1>;
+  updateInbox: Same<typeof Schemas.UpdateInboxInputV1.Type, Contract.UpdateInboxInputV1>;
   isAddressAvailable: Same<typeof Schemas.IsAddressAvailableInputV1.Type, Contract.IsAddressAvailableInputV1>;
   inboxRef: Same<typeof Schemas.InboxRefInputV1.Type, Contract.InboxRefInputV1>;
   setPolicyMode: Same<typeof Schemas.SetPolicyModeInputV1.Type, Contract.SetPolicyModeInputV1>;
@@ -34,7 +36,7 @@ const typeChecks: {
   rotateCredential: Same<typeof Schemas.RotateCredentialInputV1.Type, Contract.RotateCredentialInputV1>;
   credentialRef: Same<typeof Schemas.CredentialRefInputV1.Type, Contract.CredentialRefInputV1>;
 } = {
-  context: true, createInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
+  context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true,
 };
 
@@ -51,7 +53,19 @@ const examples: ReadonlyArray<{
   readonly optional: ReadonlyArray<string>;
 }> = [
   { name: "context", schema: Schemas.ProvisioningContextV1, value: { ...context }, optional: ["traceId", "correlationId"] },
-  { name: "createInbox", schema: Schemas.CreateInboxInputV1, value: { schemaVersion: 1, localPart: "name" }, optional: [] },
+  {
+    name: "createInbox", schema: Schemas.CreateInboxInputV1,
+    value: { schemaVersion: 1, localPart: "name", purpose: "Invoices", policyMode: "any_authenticated" }, optional: ["policyMode"],
+  },
+  {
+    name: "listInboxes", schema: Schemas.ListInboxesInputV1,
+    value: { schemaVersion: 1, limit: 100, cursor: { createdAt: 0, inboxId: "i" }, includeDeleted: true },
+    optional: ["limit", "cursor", "includeDeleted"],
+  },
+  {
+    name: "updateInbox", schema: Schemas.UpdateInboxInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), purpose: "Invoices" }, optional: [],
+  },
   { name: "isAddressAvailable", schema: Schemas.IsAddressAvailableInputV1, value: { schemaVersion: 1, localPart: "name" }, optional: [] },
   { name: "inboxRef", schema: Schemas.InboxRefInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID() }, optional: [] },
   {

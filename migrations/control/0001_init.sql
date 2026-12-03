@@ -5,7 +5,18 @@ CREATE TABLE inboxes (
   id TEXT PRIMARY KEY,
   organization_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'deleted')),
+  -- Customer-written (ADR 0004): cleaned, 1 to 500 characters. The audit
+  -- keeps its length only.
+  purpose TEXT NOT NULL,
   created_at INTEGER NOT NULL,
+  -- Makes createInbox idempotent per organization (ADR 0004).
+  created_request_id TEXT NOT NULL,
+  -- Set once the inbox's Durable Object is initialised, after the batch that
+  -- claimed the address. Until then the inbox is hidden: not shown, mail
+  -- refused, skipped by the scheduled run; a createInbox retry with the same
+  -- request id finishes it (ADR 0005).
+  provisioned_at INTEGER,
+  deleted_at INTEGER,
   -- Set while paused; cleared on resume.
   paused_at INTEGER,
   -- One-off catch-up for the next reconciliation sweep after a resume: list
@@ -14,7 +25,8 @@ CREATE TABLE inboxes (
   catch_up_from INTEGER
 );
 
-CREATE INDEX inboxes_organization ON inboxes(organization_id);
+CREATE UNIQUE INDEX inboxes_created_request ON inboxes(organization_id, created_request_id);
+CREATE INDEX inboxes_organization ON inboxes(organization_id, created_at, id);
 
 -- One row per local part ever provisioned. Deleted addresses keep their row
 -- (tombstoned_at set) so they can never be provisioned again (ADR 0005).

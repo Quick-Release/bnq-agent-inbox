@@ -30,13 +30,14 @@ export interface AddressRow {
   readonly over_quota: 0 | 1;
 }
 
+/** The inbox mail to this local part goes to; none for a tombstone or a half-created inbox, so `email()` refuses it. */
 export const lookupAddress = (localPart: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<AddressRow>`
       SELECT a.inbox_id, i.status, i.over_quota
       FROM addresses a JOIN inboxes i ON i.id = a.inbox_id
-      WHERE a.local_part = ${localPart} AND a.tombstoned_at IS NULL`;
+      WHERE a.local_part = ${localPart} AND a.tombstoned_at IS NULL AND i.provisioned_at IS NOT NULL`;
     return rows[0];
   });
 
@@ -82,34 +83,137 @@ export const recordAudit = (row: AuditRow) =>
     yield* auditInsert(sql, row);
   });
 
-/** Creates the inbox and its address, with the call's audit row in the same batch. */
-export const createInbox = (
-  input: { readonly id: string; readonly organizationId: string; readonly localPart: string },
-  audit: (createdAt: number) => AuditRow,
+export interface InboxRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly local_part: string;
+  readonly purpose: string;
+  readonly status: "active" | "paused" | "deleted";
+  readonly created_at: number;
+  readonly provisioned_at: number | null;
+  readonly deleted_at: number | null;
+}
+
+const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at";
+
+/** The inbox an (organization, request id) created, if any, provisioned or not. */
+export const inboxByRequest = (organizationId: string, requestId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<InboxRow>`SELECT ${sql.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
+      WHERE i.organization_id = ${organizationId} AND i.created_request_id = ${requestId}`;
+    return rows[0];
+  });
+
+export const inboxById = (inboxId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<InboxRow>`SELECT ${sql.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
+      WHERE i.id = ${inboxId}`;
+    return rows[0];
+  });
+
+/** One page of an organization's provisioned inboxes, oldest first; `limit + 1` rows tell whether more follow. */
+export const listInboxes = (
+  organizationId: string,
+  page: { readonly limit: number; readonly after?: { readonly createdAt: number; readonly inboxId: string }; readonly includeDeleted: boolean },
 ) =>
   Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const after = page.after;
+    return yield* sql<InboxRow>`SELECT ${sql.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
+      WHERE i.organization_id = ${organizationId} AND i.provisioned_at IS NOT NULL
+        ${sql.literal(page.includeDeleted ? "" : "AND i.status != 'deleted'")}
+        AND (${after === undefined ? 1 : 0} = 1 OR i.created_at > ${after?.createdAt ?? 0}
+          OR (i.created_at = ${after?.createdAt ?? 0} AND i.id > ${after?.inboxId ?? ""}))
+      ORDER BY i.created_at, i.id LIMIT ${page.limit + 1}`;
+  });
+
+export interface NewInbox {
+  readonly id: string;
+  readonly organizationId: string;
+  readonly localPart: string;
+  readonly purpose: string;
+  readonly requestId: string;
+  readonly now: number;
+  /** Inboxes not deleted, and creates in the last `dayMs`, per organization. */
+  readonly limits: { readonly inboxes: number; readonly createsPerDay: number; readonly dayMs: number };
+}
+
+/**
+ * Claims the address and stores the inbox, not yet provisioned, unless the
+ * organization is at a limit; idempotent per (organization, request id). The
+ * limits are checked in the insert itself, so concurrent creates cannot pass
+ * them. No audit row here: the `ok` row goes with `markInboxProvisioned`,
+ * once the inbox is usable.
+ *
+ * Returns the inbox the request id names (this call's or an earlier one's),
+ * whether this call created it, and, when nothing was stored, which limit
+ * was reached.
+ */
+export const claimInbox = (input: NewInbox) =>
+  Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
-    const now = Date.now();
+    const { organizationId: org, now, limits } = input;
+    const since = now - limits.dayMs;
     // D1 has no interactive transactions; a batch is atomic (ADR 0003).
-    yield* d1
+    const [inserted, , existing, counts] = yield* d1
       .batch([
-        d1`INSERT INTO inboxes (id, organization_id, created_at) VALUES (${input.id}, ${input.organizationId}, ${now})`,
-        d1`INSERT INTO addresses (local_part, inbox_id) VALUES (${input.localPart}, ${input.id})`,
-        auditInsert(d1, audit(now)),
+        d1<{ id: string }>`
+          INSERT INTO inboxes (id, organization_id, purpose, created_at, created_request_id)
+          SELECT ${input.id}, ${org}, ${input.purpose}, ${now}, ${input.requestId}
+          WHERE (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND status != 'deleted') < ${limits.inboxes}
+            AND (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND created_at > ${since}) < ${limits.createsPerDay}
+          ON CONFLICT (organization_id, created_request_id) DO NOTHING
+          RETURNING id`,
+        d1`INSERT INTO addresses (local_part, inbox_id)
+          SELECT ${input.localPart}, ${input.id} WHERE EXISTS (SELECT 1 FROM inboxes WHERE id = ${input.id})`,
+        d1<InboxRow>`SELECT ${d1.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
+          WHERE i.organization_id = ${org} AND i.created_request_id = ${input.requestId}`,
+        d1<{ live: number }>`SELECT count(*) AS live FROM inboxes WHERE organization_id = ${org} AND status != 'deleted'`,
       ])
       .pipe(
         Effect.catchTag("SqlError", (error): Effect.Effect<never, AddressTaken | SqlError> =>
           isUniqueViolation(error) ? Effect.fail(new AddressTaken({ localPart: input.localPart })) : Effect.fail(error),
         ),
       );
-    return { inboxId: input.id, localPart: input.localPart, createdAt: now };
+    const inbox = existing[0] as InboxRow | undefined;
+    const limit = inbox !== undefined ? undefined : (counts[0]?.live ?? 0) >= limits.inboxes ? "inboxes" as const : "createsPerDay" as const;
+    return { created: inserted.length === 1, inbox, limit };
   });
 
+/**
+ * Records that the inbox's Durable Object is initialised, with the create's
+ * `ok` audit row in the same batch. False (and no row) when another call
+ * already did.
+ */
+export const markInboxProvisioned = (inboxId: string, now: number, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    const [changed] = yield* d1.batch([
+      d1<{ id: string }>`UPDATE inboxes SET provisioned_at = ${now} WHERE id = ${inboxId} AND provisioned_at IS NULL RETURNING id`,
+      auditInsert(d1, audit, true),
+    ]);
+    return changed.length === 1;
+  });
+
+/** Sets a new purpose on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
+export const updateInboxPurpose = (inboxId: string, purpose: string, audit: AuditRow) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    const [changed] = yield* d1.batch([
+      d1<{ id: string }>`UPDATE inboxes SET purpose = ${purpose} WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+      auditInsert(d1, audit, true),
+    ]);
+    return changed.length === 1;
+  });
+
+/** `provisioned_at` is null while the inbox is half-created (its Durable Object not yet initialised). */
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organization_id: string; status: string; quota_revision: number }>`
-      SELECT organization_id, status, quota_revision FROM inboxes WHERE id = ${inboxId}`;
+    const rows = yield* sql<{ organization_id: string; status: string; quota_revision: number; provisioned_at: number | null }>`
+      SELECT organization_id, status, quota_revision, provisioned_at FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });
 
@@ -146,11 +250,11 @@ export const resumeInbox = (inboxId: string, now: number, sweepWindowMs: number,
     return changed.length === 1;
   });
 
-/** Active inboxes for the reconciliation sweep, with any catch-up start a resume left. */
+/** Active, provisioned inboxes for the reconciliation sweep, with any catch-up start a resume left. */
 export const sweptInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ id: string; organization_id: string; catch_up_from: number | null }>`
-    SELECT id, organization_id, catch_up_from FROM inboxes WHERE status = 'active'`;
+    SELECT id, organization_id, catch_up_from FROM inboxes WHERE status = 'active' AND provisioned_at IS NOT NULL`;
 });
 
 /** Clears a catch-up start the sweep has covered, auditing what it found; a newer start is kept. */
@@ -163,17 +267,17 @@ export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: Audit
     ]);
   });
 
-/** Inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
+/** Provisioned inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
 export const liveInboxIds = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status != 'deleted'`;
+  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
   return rows.map(({ id }) => id);
 });
 
 export const overQuotaInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ id: string; quota_revision: number }>`
-    SELECT id, quota_revision FROM inboxes WHERE over_quota = 1 AND status != 'deleted'`;
+    SELECT id, quota_revision FROM inboxes WHERE over_quota = 1 AND status != 'deleted' AND provisioned_at IS NOT NULL`;
 });
 
 export const reserveReconciliationAttempt = (r2Key: string, limit: number, now: number, spacingMs: number) =>

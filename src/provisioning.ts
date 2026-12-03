@@ -36,6 +36,12 @@ import {
   type RotatedCredentialV1,
   type CreateInboxInputV1,
   type ErrorCode,
+  type InboxListV1,
+  type InboxResultV1,
+  type InboxViewV1,
+  type ListInboxesInputV1,
+  type PolicyModeV1,
+  type UpdateInboxInputV1,
   type InboxRefInputV1,
   type InboxStatusV1,
   type IsAddressAvailableInputV1,
@@ -52,7 +58,8 @@ import {
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
 import {
-  addressEverUsed, ControlLayer, createInbox, inboxOwner, pauseInbox, publishInboxQuota, recordAudit, resumeInbox, type AuditRow,
+  addressEverUsed, claimInbox, ControlLayer, inboxById, inboxByRequest, inboxOwner, listInboxes, markInboxProvisioned, pauseInbox,
+  publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type InboxRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
@@ -70,16 +77,20 @@ import {
   decodeStrict,
   InboxRefInputV1 as InboxRefInput,
   IsAddressAvailableInputV1 as IsAddressAvailableInput,
+  ListInboxesInputV1 as ListInboxesInput,
+  UpdateInboxInputV1 as UpdateInboxInput,
   ListQuarantineInputV1 as ListQuarantineInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
 import * as Principals from "./principals.ts";
+import { cleanPurpose, purposeLength } from "./purpose.ts";
 import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 import { newToken, tokenHash } from "./token.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
+const DEFAULT_INBOX_PAGE = 50;
 const WRITE_ROLES: ReadonlySet<string> = new Set(["owner", "admin"]);
 
 const decodeContext = decodeStrict(ProvisioningContext);
@@ -93,6 +104,8 @@ const fail = (code: ErrorCode, message: string, reason?: ProvisioningError["reas
 const NOT_FOUND = fail("not_found", "inbox not found");
 
 const INBOX_DELETED = fail("invalid_state", "inbox is deleted");
+
+const INVALID_PURPOSE = fail("invalid_input", "purpose must be 1 to 500 characters after clean-up");
 
 const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
   invalid: "address is not valid",
@@ -210,10 +223,11 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     }
   }
 
+  /** A half-created inbox (its Durable Object not yet initialised) is hidden: `undefined`, as for a missing one. */
   async #ownedInbox(ctx: ProvisioningContextV1, inboxId: string, note: AuditNote) {
     note.target = { type: "inbox", id: inboxId };
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
-    return owner?.organization_id === ctx.organizationId
+    return owner?.organization_id === ctx.organizationId && owner.provisioned_at !== null
       ? {
         stub: inboxStub(this.env, inboxId),
         quotaRevision: owner.quota_revision,
@@ -242,33 +256,132 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     }
   }
 
+  /**
+   * Idempotent per (organization, `requestId`). The address is claimed in one
+   * D1 batch, then the inbox's Durable Object is initialised, then one more
+   * batch marks the inbox provisioned with the `ok` audit row (ADR 0005). If
+   * initialising fails, the call is `unavailable` and audited so; the inbox
+   * stays hidden until a retry with the same `requestId` finishes it.
+   */
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>> {
     return this.#call("createInbox", ctx, input, decodeStrict(CreateInboxInput), async ({ ctx, input, note, auditRow }) => {
       const localPart = input.localPart.toLowerCase();
-      note.details = { localPart };
+      const purpose = cleanPurpose(input.purpose);
+      note.details = { localPart, policyMode: input.policyMode ?? "allowlist", purposeLength: purposeLength(input.purpose) };
+      if (purpose === undefined) return INVALID_PURPOSE;
+      note.details = { ...note.details, purposeLength: purposeLength(purpose) };
+
+      const earlier = await this.#control(inboxByRequest(ctx.organizationId, ctx.requestId));
+      if (earlier) {
+        note.details = { ...note.details, localPart: earlier.local_part, retry: true };
+        return this.#finishCreate(earlier, input.policyMode, note, auditRow);
+      }
+
       const verdict = await this.#addressVerdict("createInbox", localPart);
       if ("ok" in verdict) return verdict;
       if (verdict.reason !== undefined) return fail("address_unavailable", ADDRESS_MESSAGES[verdict.reason], verdict.reason);
-      const id = crypto.randomUUID();
-      note.target = { type: "inbox", id };
-      const created = await Effect.runPromise(
-        createInbox({ id, organizationId: ctx.organizationId, localPart }, (at) => auditRow("ok", at)).pipe(
-          Effect.map((r) => ({ ok: true as const, ...r, address: `${localPart}@${this.env.MAIL_DOMAIN}` })),
-          // A create that raced ours between the check and the batch.
-          Effect.catchTag("AddressTaken", () => Effect.succeed(fail("address_unavailable", ADDRESS_MESSAGES.taken, "taken"))),
-          Effect.provide(ControlLayer(this.env.CONTROL)),
-        ),
-      );
-      if (!created.ok) {
-        delete note.target;
-        return created;
+      const { inboxesPerOrganization, inboxCreatesPerDay } = this.env.IDENTITY_LIMITS;
+      const claimed = await this.#control(claimInbox({
+        id: crypto.randomUUID(),
+        organizationId: ctx.organizationId,
+        localPart,
+        purpose,
+        requestId: ctx.requestId,
+        now: Date.now(),
+        limits: { inboxes: inboxesPerOrganization, createsPerDay: inboxCreatesPerDay, dayMs: DAY_MS },
+      }).pipe(
+        // A create that raced ours between the check and the batch.
+        Effect.catchTag("AddressTaken", () => Effect.succeed(undefined)),
+      ));
+      if (!claimed) return fail("address_unavailable", ADDRESS_MESSAGES.taken, "taken");
+      if (!claimed.inbox) {
+        return claimed.limit === "inboxes"
+          ? fail("limit_reached", `organization has the maximum of ${inboxesPerOrganization} inboxes`)
+          : fail("limit_reached", `organization has made the maximum of ${inboxCreatesPerDay} inbox creates in 24 hours`);
       }
-      // The Durable Object refuses every call until it is initialised (ADR
-      // 0005). A failure here throws, so the call returns `unavailable` and is
-      // audited again with that outcome after the batch's `ok` row.
-      await inboxStub(this.env, id).initialise();
+      // Lost a race with a concurrent retry of the same request: same answer as a retry.
+      if (!claimed.created) note.details = { ...note.details, localPart: claimed.inbox.local_part, retry: true };
+      return this.#finishCreate(claimed.inbox, input.policyMode, note, auditRow);
+    });
+  }
+
+  /**
+   * Initialises the inbox's Durable Object (idempotent) and marks the inbox
+   * provisioned. A throw here leaves it half-created and the call `unavailable`.
+   */
+  async #finishCreate(
+    inbox: InboxRow,
+    policyMode: PolicyModeV1 | undefined,
+    note: AuditNote,
+    auditRow: Call<unknown>["auditRow"],
+  ): Promise<ProvisioningResult<CreatedInboxV1>> {
+    note.target = { type: "inbox", id: inbox.id };
+    if (inbox.provisioned_at !== null) return { ok: true, inbox: this.#inboxView(inbox) };
+    // The Durable Object refuses every call until it is initialised (ADR 0005).
+    await inboxStub(this.env, inbox.id).initialise(policyMode);
+    const now = Date.now();
+    if (await this.#control(markInboxProvisioned(inbox.id, now, auditRow("ok", now)))) note.recorded = true;
+    return { ok: true, inbox: this.#inboxView({ ...inbox, provisioned_at: now }) };
+  }
+
+  #inboxView(row: InboxRow): InboxViewV1 {
+    const view = {
+      inboxId: row.id,
+      address: `${row.local_part}@${this.env.MAIL_DOMAIN}`,
+      purpose: row.purpose,
+      status: row.status,
+      createdAt: row.created_at,
+    };
+    return row.status === "deleted" && row.deleted_at !== null ? { ...view, deletedAt: row.deleted_at } : view;
+  }
+
+  /** Deleted inboxes too (ADR 0004); a half-created one is `not_found`. */
+  getInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxResultV1>> {
+    return this.#call("getInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
+      note.target = { type: "inbox", id: input.inboxId };
+      const row = await this.#control(inboxById(input.inboxId));
+      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) return NOT_FOUND;
+      return { ok: true, inbox: this.#inboxView(row) };
+    });
+  }
+
+  listInboxes(ctx: ProvisioningContextV1, input: ListInboxesInputV1): Promise<ProvisioningResult<InboxListV1>> {
+    return this.#call("listInboxes", ctx, input, decodeStrict(ListInboxesInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_INBOX_PAGE;
+      const includeDeleted = input.includeDeleted ?? false;
+      note.details = { limit, includeDeleted };
+      const rows = await this.#control(listInboxes(ctx.organizationId, {
+        limit,
+        includeDeleted,
+        ...(input.cursor === undefined ? {} : { after: input.cursor }),
+      }));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        inboxes: page.map((row) => this.#inboxView(row)),
+        nextCursor: rows.length > limit && last ? { createdAt: last.created_at, inboxId: last.id } : null,
+      };
+    });
+  }
+
+  /** Changes only the purpose; the audit holds the old and new lengths, never the text. */
+  updateInbox(ctx: ProvisioningContextV1, input: UpdateInboxInputV1): Promise<ProvisioningResult<InboxResultV1>> {
+    return this.#call("updateInbox", ctx, input, decodeStrict(UpdateInboxInput), async ({ ctx, input, note, auditRow }) => {
+      note.target = { type: "inbox", id: input.inboxId };
+      const purpose = cleanPurpose(input.purpose);
+      note.details = { purposeLength: purposeLength(input.purpose) };
+      if (purpose === undefined) return INVALID_PURPOSE;
+      const row = await this.#control(inboxById(input.inboxId));
+      if (row?.organization_id !== ctx.organizationId || row.provisioned_at === null) {
+        delete note.details;
+        return NOT_FOUND;
+      }
+      note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose) };
+      if (row.status === "deleted") return INBOX_DELETED;
+      if (!await this.#control(updateInboxPurpose(row.id, purpose, auditRow("ok", Date.now())))) return INBOX_DELETED;
       note.recorded = true;
-      return created;
+      return { ok: true, inbox: this.#inboxView({ ...row, purpose }) };
     });
   }
 

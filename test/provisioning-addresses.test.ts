@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { inboxIdOf } from "./mail-test-helpers.ts";
-import { contextFor, orgA, orgB } from "./provisioning-test-helpers.ts";
+import { contextFor, orgA, orgB, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 /**
  * Address rules (ADR 0001, amended 2026-12-03): syntax, reserved names on a
@@ -91,12 +91,12 @@ describe("host check over DNS-over-HTTPS", () => {
   it("fails closed: a failed lookup is unavailable and creates nothing", async () => {
     for (const localPart of ["dns-down-name", "dns-servfail-name"]) {
       const requestId = crypto.randomUUID();
-      expect(await env.PROVISIONING.createInbox(contextFor("org-a", { requestId }), { schemaVersion: 1, localPart }), localPart)
+      expect(await env.PROVISIONING.createInbox(contextFor("org-a", { requestId }), { schemaVersion: 1, purpose: TEST_PURPOSE, localPart }), localPart)
         .toEqual(lookupFailed);
       // The address row and the inbox row are one batch, so no address means no inbox.
       expect(await addressCount(localPart)).toBe(0);
       expect(await auditRows(requestId)).toEqual([
-        { method: "createInbox", outcome: "unavailable", target_type: null, details: JSON.stringify({ localPart }) },
+        { method: "createInbox", outcome: "unavailable", target_type: null, details: JSON.stringify({ localPart, policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }) },
       ]);
       expect(await orgA.isAddressAvailable(localPart)).toEqual(lookupFailed);
     }
@@ -142,7 +142,7 @@ describe("isAddressAvailable", () => {
   it("refuses an input with unknown keys or a non-string name", async () => {
     const ctx = contextFor("org-a");
     const invalid = { ok: false, error: { code: "invalid_input", message: "invalid input" } };
-    expect(await env.PROVISIONING.isAddressAvailable(ctx, { schemaVersion: 1, localPart: "abc", extra: 1 } as never)).toEqual(invalid);
-    expect(await env.PROVISIONING.isAddressAvailable(ctx, { schemaVersion: 1, localPart: 5 } as never)).toEqual(invalid);
+    expect(await env.PROVISIONING.isAddressAvailable(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "abc", extra: 1 } as never)).toEqual(invalid);
+    expect(await env.PROVISIONING.isAddressAvailable(ctx, { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: 5 } as never)).toEqual(invalid);
   });
 });

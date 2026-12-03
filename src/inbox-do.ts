@@ -553,15 +553,21 @@ export class InboxDO extends DurableObject<Env> {
   /**
    * Runs the migrations and writes the provisioned marker; `createInbox`
    * calls it after its D1 batch. Calling it again is harmless, and it never
-   * moves an inbox back from deleting.
+   * moves an inbox back from deleting. `policyMode` is the initial sender
+   * policy mode: applied only by the call that writes the marker, before any
+   * mail can arrive, so it releases nothing.
    */
-  async initialise(): Promise<void> {
+  async initialise(policyMode?: PolicyMode): Promise<void> {
     this.#assertEu();
     // The migrations yield between statements; hold other calls until the marker is written.
     await this.ctx.blockConcurrencyWhile(() => this.runtime.runPromise(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* SqliteMigrator.run({ loader: migrations });
-      yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at) VALUES (1, 'provisioned', ${Date.now()})`;
+      yield* sql.withTransaction(Effect.gen(function* () {
+        const marked = yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at)
+          VALUES (1, 'provisioned', ${Date.now()}) RETURNING id`;
+        if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
+      }));
     })));
   }
 

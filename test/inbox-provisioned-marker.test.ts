@@ -4,8 +4,8 @@ import type { Env } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { ProvisioningEntrypoint } from "../src/provisioning.ts";
-import { accept, authenticatedMime, consume, createAllowlistedInbox, deliver } from "./mail-test-helpers.ts";
-import { contextFor, listDelivered, orgA } from "./provisioning-test-helpers.ts";
+import { accept, authenticatedMime, consume, createAllowlistedInbox, deliver, inboxIdOf } from "./mail-test-helpers.ts";
+import { contextFor, listDelivered, orgA, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 const NOT_PROVISIONED = /inbox not provisioned/;
 const DELETING = /inbox is being deleted/;
@@ -21,11 +21,15 @@ const storedState = (inboxId: string) =>
     alarm: await state.storage.getAlarm(),
   }));
 
-/** An inbox the control plane knows and routes mail to, whose Durable Object was never initialised. */
+/**
+ * An inbox the control plane believes provisioned and routes mail to, whose
+ * Durable Object was never initialised (or lost its storage).
+ */
 const unprovisionedInbox = async (localPart: string) => {
   const inboxId = crypto.randomUUID();
   await env.CONTROL.batch([
-    env.CONTROL.prepare("INSERT INTO inboxes (id, organization_id, created_at) VALUES (?, 'org-a', ?)").bind(inboxId, Date.now()),
+    env.CONTROL.prepare(`INSERT INTO inboxes (id, organization_id, purpose, created_at, created_request_id, provisioned_at)
+      VALUES (?1, 'org-a', 'fixture', ?2, ?1, ?2)`).bind(inboxId, Date.now()),
     env.CONTROL.prepare("INSERT INTO addresses (local_part, inbox_id) VALUES (?, ?)").bind(localPart, inboxId),
   ]);
   return inboxId;
@@ -116,7 +120,7 @@ describe("inbox Durable Object provisioned marker", () => {
   it("createInbox initialises the inbox's Durable Object and returns unavailable when it cannot", async () => {
     const created = await orgA.createInbox("marker-created");
     expect(created).toMatchObject({ ok: true });
-    expect(await storedState((created as { inboxId: string }).inboxId)).toMatchObject({ tables: expect.arrayContaining(["messages"]) });
+    expect(await storedState(inboxIdOf(created))).toMatchObject({ tables: expect.arrayContaining(["messages"]) });
 
     const failing: Env = {
       ...env,
@@ -129,7 +133,7 @@ describe("inbox Durable Object provisioned marker", () => {
       Object.assign(createExecutionContext(), { props: { caller: "banquinha-dashboard" } }),
       failing,
     );
-    expect(await provisioning.createInbox(contextFor("org-a"), { schemaVersion: 1, localPart: "marker-failed" })).toEqual({
+    expect(await provisioning.createInbox(contextFor("org-a"), { schemaVersion: 1, purpose: TEST_PURPOSE, localPart: "marker-failed" })).toEqual({
       ok: false, error: { code: "unavailable", message: "temporarily unavailable; retry" },
     });
   });

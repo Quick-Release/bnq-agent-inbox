@@ -48,7 +48,13 @@ confirms the platform behaviour they rely on.
   inbox is checked against the context's organization, and another
   organization's inbox answers `not_found`. Reads are open to every role;
   writes need `owner` or `admin` and are refused while impersonating.
-  Failures are values with a closed set of codes. `createInbox`,
+  Failures are values with a closed set of codes. `createInbox` (a purpose
+  of 1–500 characters after clean-up and an optional policy mode; idempotent
+  per `requestId`, so a retry also finishes an inbox whose Durable Object
+  could not be set up; at most 50 inboxes not deleted and 20 creates in 24
+  hours per organization), `getInbox` (deleted inboxes too), `listInboxes`
+  (oldest first, paged, deleted ones only with `includeDeleted`),
+  `updateInbox` (the purpose only; the audit keeps lengths, never the text),
   `isAddressAvailable` (invalid, reserved or taken; the same checks as
   `createInbox`: 3–40 characters, reserved names compared on a skeleton, and
   a DNS-over-HTTPS host check that fails closed), `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,

@@ -48,9 +48,9 @@ export const fakeEmail = (to: string, raw: string) => {
 
 /** RPC return types lose union narrowing through the stub, so read the id explicitly. */
 export const inboxIdOf = (created: unknown): string => {
-  const r = created as { ok: boolean; inboxId?: string };
-  if (!r.ok || !r.inboxId) throw new Error("create failed");
-  return r.inboxId;
+  const r = created as { ok: boolean; inbox?: { inboxId?: string } };
+  if (!r.ok || !r.inbox?.inboxId) throw new Error(`create failed: ${JSON.stringify(created)}`);
+  return r.inbox.inboxId;
 };
 
 export const captureEnqueuedMail = (base: Env = env) => {
