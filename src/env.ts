@@ -18,6 +18,16 @@ export interface IngestionLimits {
   readonly quarantineExpirySeconds: number;
 }
 
+/** Agent principals and credentials (ADR 0004, ADR 0006). */
+export interface IdentityLimits {
+  /** Principals not deleted, per organization. */
+  readonly principalsPerOrganization: number;
+  /** Unexpired, unrevoked credentials per principal. */
+  readonly liveCredentialsPerPrincipal: number;
+  readonly credentialLifetimeDays: { readonly default: number; readonly max: number };
+  readonly rotationOverlapSeconds: { readonly default: number; readonly max: number };
+}
+
 export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
@@ -29,6 +39,7 @@ export interface Env {
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
   readonly DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
+  readonly IDENTITY_LIMITS: IdentityLimits;
   /**
    * DNS-over-HTTPS resolver (JSON API) for the host check on new addresses
    * (ADR 0001). Bound only in tests, to a fake; when absent the Worker asks

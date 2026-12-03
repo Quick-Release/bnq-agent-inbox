@@ -10,6 +10,8 @@
  * logged by the callee runtime as a hung call (spikes 0002 and 0005).
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
+import type { D1Client } from "@effect/sql-d1/D1Client";
+import type { SqlClient } from "effect/sql/SqlClient";
 import { Effect } from "effect";
 import { isReservedName, isValidLocalPart } from "./address.ts";
 import {
@@ -19,6 +21,19 @@ import {
   PROVISIONING_METHODS,
   type AllowlistEntriesInputV1,
   type CreatedInboxV1,
+  type CreatedPrincipalV1,
+  type CreatePrincipalInputV1,
+  type CredentialListV1,
+  type CredentialRefInputV1,
+  type CredentialV1,
+  type IssueCredentialInputV1,
+  type IssuedCredentialV1,
+  type ListPrincipalsInputV1,
+  type PrincipalListV1,
+  type PrincipalRefInputV1,
+  type PrincipalV1,
+  type RotateCredentialInputV1,
+  type RotatedCredentialV1,
   type CreateInboxInputV1,
   type ErrorCode,
   type InboxRefInputV1,
@@ -46,6 +61,12 @@ import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
   contextFieldsForAudit,
   CreateInboxInputV1 as CreateInboxInput,
+  CreatePrincipalInputV1 as CreatePrincipalInput,
+  CredentialRefInputV1 as CredentialRefInput,
+  IssueCredentialInputV1 as IssueCredentialInput,
+  ListPrincipalsInputV1 as ListPrincipalsInput,
+  PrincipalRefInputV1 as PrincipalRefInput,
+  RotateCredentialInputV1 as RotateCredentialInput,
   decodeStrict,
   InboxRefInputV1 as InboxRefInput,
   IsAddressAvailableInputV1 as IsAddressAvailableInput,
@@ -53,8 +74,10 @@ import {
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
+import * as Principals from "./principals.ts";
 import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
+import { newToken, tokenHash } from "./token.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
 const WRITE_ROLES: ReadonlySet<string> = new Set(["owner", "admin"]);
@@ -76,6 +99,14 @@ const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
   reserved: "address is reserved",
   taken: "address is taken",
 };
+
+const PRINCIPAL_NOT_FOUND = fail("not_found", "principal not found");
+const PRINCIPAL_DELETED = fail("invalid_state", "principal is deleted");
+const CREDENTIAL_NOT_FOUND = fail("not_found", "credential not found");
+const CREDENTIAL_NOT_LIVE = fail("invalid_state", "credential is not live");
+const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum number of live credentials");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 
@@ -362,6 +393,163 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   removeAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>> {
     return this.#changeAllowlist("removeAllowlistEntries", ctx, input);
   }
+
+  /** Runs a control-plane query against D1. */
+  #control<A, E>(effect: Effect.Effect<A, E, D1Client | SqlClient>): Promise<A> {
+    return Effect.runPromise(effect.pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
+  }
+
+  async #ownedPrincipal(ctx: ProvisioningContextV1, principalId: string, note: AuditNote) {
+    note.target = { type: "principal", id: principalId };
+    const principal = await this.#control(Principals.principalById(principalId));
+    return principal?.organization_id === ctx.organizationId ? principal : undefined;
+  }
+
+  async #ownedCredential(ctx: ProvisioningContextV1, keyId: string, note: AuditNote) {
+    note.target = { type: "credential", id: keyId };
+    const credential = await this.#control(Principals.credentialByKeyId(keyId));
+    return credential?.organization_id === ctx.organizationId ? credential : undefined;
+  }
+
+  /** Idempotent per (organization, `requestId`); the limit counts principals not deleted. */
+  createPrincipal(ctx: ProvisioningContextV1, input: CreatePrincipalInputV1): Promise<ProvisioningResult<CreatedPrincipalV1>> {
+    return this.#call("createPrincipal", ctx, input, decodeStrict(CreatePrincipalInput), async ({ ctx, input, note, auditRow }) => {
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      note.target = { type: "principal", id };
+      note.details = { name: input.name, descriptionLength: input.description?.length ?? 0 };
+      const { created, principal } = await this.#control(Principals.createPrincipal({
+        id,
+        organizationId: ctx.organizationId,
+        name: input.name,
+        description: input.description ?? null,
+        requestId: ctx.requestId,
+        now,
+        limit: this.env.IDENTITY_LIMITS.principalsPerOrganization,
+      }, auditRow("ok", now)));
+      if (!principal) {
+        delete note.target;
+        return fail("limit_reached", "organization has the maximum number of principals");
+      }
+      if (created) note.recorded = true;
+      else {
+        note.target = { type: "principal", id: principal.id };
+        note.details = { ...note.details, retry: true };
+      }
+      return { ok: true, principal: principalView(principal) };
+    });
+  }
+
+  listPrincipals(ctx: ProvisioningContextV1, input: ListPrincipalsInputV1): Promise<ProvisioningResult<PrincipalListV1>> {
+    return this.#call("listPrincipals", ctx, input, decodeStrict(ListPrincipalsInput), async ({ ctx, input }) => {
+      const rows = await this.#control(Principals.listPrincipals(ctx.organizationId, input.includeDeleted ?? false));
+      return { ok: true, principals: rows.map(principalView) };
+    });
+  }
+
+  /** Marks the principal deleted (the row stays for the audit) and revokes its credentials in the same batch (ADR 0006). */
+  deletePrincipal(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("deletePrincipal", ctx, input, decodeStrict(PrincipalRefInput), async ({ ctx, input, note, auditRow }) => {
+      const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
+      if (!principal) return PRINCIPAL_NOT_FOUND;
+      if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
+      const credentials = await this.#control(Principals.credentialsOf(principal.id));
+      const now = Date.now();
+      note.details = { name: principal.name, credentialsRevoked: credentials.filter((c) => c.revoked_at === null).length };
+      if (!await this.#control(Principals.deletePrincipal(principal.id, now, auditRow("ok", now)))) {
+        delete note.details;
+        return PRINCIPAL_DELETED;
+      }
+      note.recorded = true;
+      return { ok: true };
+    });
+  }
+
+  /** The token is in this reply only; we keep its SHA-256 (ADR 0006). Not idempotent. */
+  issueCredential(ctx: ProvisioningContextV1, input: IssueCredentialInputV1): Promise<ProvisioningResult<IssuedCredentialV1>> {
+    return this.#call("issueCredential", ctx, input, decodeStrict(IssueCredentialInput), async ({ ctx, input, note, auditRow }) => {
+      const { credentialLifetimeDays, liveCredentialsPerPrincipal } = this.env.IDENTITY_LIMITS;
+      const ttlDays = input.ttlDays ?? credentialLifetimeDays.default;
+      note.target = { type: "principal", id: input.principalId };
+      note.details = { ttlDays };
+      if (ttlDays > credentialLifetimeDays.max) return fail("invalid_input", `ttlDays is over the maximum of ${credentialLifetimeDays.max}`);
+      const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
+      if (!principal) return PRINCIPAL_NOT_FOUND;
+      if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
+      const now = Date.now();
+      const { token, credential } = await newCredential(principal.id, input.label ?? null, now, now + ttlDays * DAY_MS);
+      note.target = { type: "credential", id: credential.keyId };
+      note.details = { principalId: principal.id, expiresAt: credential.expiresAt, ttlDays };
+      if (!await this.#control(Principals.issueCredential(credential, liveCredentialsPerPrincipal, auditRow("ok", now)))) {
+        note.target = { type: "principal", id: principal.id };
+        note.details = { ttlDays };
+        const current = await this.#control(Principals.principalById(principal.id));
+        return current?.deleted_at === null ? CREDENTIALS_AT_LIMIT : PRINCIPAL_DELETED;
+      }
+      note.recorded = true;
+      return { ok: true, token, credential: credentialView(credential) };
+    });
+  }
+
+  /**
+   * Issues a replacement and shortens the old credential to
+   * `min(its expiry, now + overlap)`; both work during the overlap (ADR 0006).
+   */
+  rotateCredential(ctx: ProvisioningContextV1, input: RotateCredentialInputV1): Promise<ProvisioningResult<RotatedCredentialV1>> {
+    return this.#call("rotateCredential", ctx, input, decodeStrict(RotateCredentialInput), async ({ ctx, input, note, auditRow }) => {
+      const { credentialLifetimeDays, rotationOverlapSeconds, liveCredentialsPerPrincipal } = this.env.IDENTITY_LIMITS;
+      const overlapSeconds = input.overlapSeconds ?? rotationOverlapSeconds.default;
+      note.target = { type: "credential", id: input.keyId };
+      note.details = { overlapSeconds };
+      if (overlapSeconds > rotationOverlapSeconds.max) {
+        return fail("invalid_input", `overlapSeconds is over the maximum of ${rotationOverlapSeconds.max}`);
+      }
+      const old = await this.#ownedCredential(ctx, input.keyId, note);
+      if (!old) return CREDENTIAL_NOT_FOUND;
+      const now = Date.now();
+      if (!Principals.isLive(old, now)) return CREDENTIAL_NOT_LIVE;
+      const overlapEnd = now + overlapSeconds * 1000;
+      const previousExpiresAt = Math.min(old.expires_at, overlapEnd);
+      const { token, credential } = await newCredential(old.principal_id, old.label, now, now + credentialLifetimeDays.default * DAY_MS);
+      note.details = {
+        principalId: old.principal_id, keyId: credential.keyId, expiresAt: credential.expiresAt, previousExpiresAt, overlapSeconds,
+      };
+      if (!await this.#control(Principals.rotateCredential(old.key_id, overlapEnd, credential, liveCredentialsPerPrincipal, auditRow("ok", now)))) {
+        note.details = { overlapSeconds };
+        const current = await this.#control(Principals.credentialByKeyId(old.key_id));
+        return current && Principals.isLive(current, now) ? CREDENTIALS_AT_LIMIT : CREDENTIAL_NOT_LIVE;
+      }
+      note.recorded = true;
+      return {
+        ok: true,
+        token,
+        credential: credentialView(credential),
+        previous: credentialView({ ...rowView(old), expiresAt: previousExpiresAt }),
+      };
+    });
+  }
+
+  /** Takes effect on the next request: there is no credential cache (ADR 0006). */
+  revokeCredential(ctx: ProvisioningContextV1, input: CredentialRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("revokeCredential", ctx, input, decodeStrict(CredentialRefInput), async ({ ctx, input, note, auditRow }) => {
+      const credential = await this.#ownedCredential(ctx, input.keyId, note);
+      if (!credential) return CREDENTIAL_NOT_FOUND;
+      const now = Date.now();
+      note.details = { principalId: credential.principal_id };
+      if (await this.#control(Principals.revokeCredential(credential.key_id, now, auditRow("ok", now)))) note.recorded = true;
+      else note.details = { principalId: credential.principal_id, alreadyRevoked: true };
+      return { ok: true };
+    });
+  }
+
+  listCredentials(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<CredentialListV1>> {
+    return this.#call("listCredentials", ctx, input, decodeStrict(PrincipalRefInput), async ({ ctx, input, note }) => {
+      const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
+      if (!principal) return PRINCIPAL_NOT_FOUND;
+      const rows = await this.#control(Principals.credentialsOf(principal.id));
+      return { ok: true, credentials: rows.map((row) => credentialView(rowView(row))) };
+    });
+  }
 }
 
 const policyActor = (ctx: ProvisioningContextV1): PolicyActor => ({
@@ -369,3 +557,41 @@ const policyActor = (ctx: ProvisioningContextV1): PolicyActor => ({
   actorUserId: ctx.actorUserId,
   requestId: ctx.requestId,
 });
+
+const principalView = (row: Principals.PrincipalRow): PrincipalV1 => ({
+  principalId: row.id,
+  name: row.name,
+  description: row.description,
+  createdAt: row.created_at,
+  deletedAt: row.deleted_at,
+});
+
+type CredentialFields = Omit<Principals.NewCredential, "hash"> & { readonly revokedAt: number | null; readonly lastUsedAt: number | null };
+
+const rowView = (row: Principals.CredentialRow): CredentialFields => ({
+  keyId: row.key_id,
+  principalId: row.principal_id,
+  label: row.label,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  revokedAt: row.revoked_at,
+  lastUsedAt: row.last_used_at,
+});
+
+/** Picks the public fields only, so no hash can reach a reply. */
+const credentialView = (credential: Omit<CredentialFields, "revokedAt" | "lastUsedAt"> & Partial<CredentialFields>): CredentialV1 => ({
+  keyId: credential.keyId,
+  principalId: credential.principalId,
+  label: credential.label,
+  createdAt: credential.createdAt,
+  expiresAt: credential.expiresAt,
+  revokedAt: credential.revokedAt ?? null,
+  lastUsedAt: credential.lastUsedAt ?? null,
+});
+
+/** A fresh token and the row to store for it. The token itself is never logged or stored. */
+const newCredential = async (principalId: string, label: string | null, createdAt: number, expiresAt: number) => {
+  const { token, keyId } = newToken();
+  const credential: Principals.NewCredential = { keyId, principalId, hash: await tokenHash(token), label, createdAt, expiresAt };
+  return { token, credential };
+};

@@ -67,7 +67,7 @@ export interface AuditRow {
 }
 
 /** With `onlyIfChanged`, the row is written only when the batch's previous statement changed one row. */
-const auditInsert = (sql: SqlClient.SqlClient, row: AuditRow, onlyIfChanged = false) => sql`
+export const auditInsert = (sql: SqlClient.SqlClient, row: AuditRow, onlyIfChanged = false) => sql`
   INSERT INTO control_audit (at, organization_id, actor_user_id, actor_role, impersonating, caller,
     request_id, trace_id, correlation_id, method, target_type, target_id, outcome, details)
   SELECT ${row.at}, ${row.organizationId}, ${row.actorUserId}, ${row.actorRole},

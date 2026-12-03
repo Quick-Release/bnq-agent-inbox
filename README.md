@@ -59,8 +59,18 @@ confirms the platform behaviour they rely on.
   mail is refused; agents keep reading and acting) and `resumeInbox` lets
   mail in again; the next scheduled sweep then stores any mail held while
   paused, however long the pause ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)).
-  Quarantine expiry and the quota refresh run for paused inboxes too. Every call, refusals included, writes
-  one `control_audit` row in D1.
+  Quarantine expiry and the quota refresh run for paused inboxes too.
+  Agent principals ([ADR 0006](docs/adr/0006-agent-identity-and-credentials.md)):
+  `createPrincipal` (idempotent per `requestId`, at most 50 not deleted per
+  organization), `listPrincipals`, `deletePrincipal` (marks it deleted and
+  revokes its credentials in one batch). Credentials are `bnqai_` tokens
+  stored only as SHA-256: `issueCredential` (90 days by default, 365 at most)
+  and `rotateCredential` (the old one keeps working for the overlap, 24 hours
+  by default, 7 days at most) are the only replies with a token;
+  `revokeCredential`, and `listCredentials` with key ids, never a hash. A
+  principal has at most two live credentials. The numbers are config in
+  [`identity-limits.ts`](identity-limits.ts). Every call, refusals included, writes
+  one `control_audit` row in D1, with key ids and expiries, never a token or hash.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

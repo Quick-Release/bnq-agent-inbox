@@ -8,6 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
+import { identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
@@ -69,6 +70,7 @@ export default Stack(
       MAIL_DOMAIN,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
       INGESTION_LIMITS: ingestionLimits,
+      IDENTITY_LIMITS: identityLimits,
     };
     yield* assertNoSecretValues(workerEnv);
 

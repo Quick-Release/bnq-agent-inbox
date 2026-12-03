@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "339319c21e07f203038e4ce0ef293b9939b845e1065fdf0b4c4fd4acf27f0ac6";
+const CONTRACT_SHA256 = "b35db4a102cfc061bf3e4c70e07cd21fb3a27b681e9b2763519090427ab5e5f1";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -27,7 +27,16 @@ const typeChecks: {
   setPolicyMode: Same<typeof Schemas.SetPolicyModeInputV1.Type, Contract.SetPolicyModeInputV1>;
   allowlist: Same<typeof Schemas.AllowlistEntriesInputV1.Type, Contract.AllowlistEntriesInputV1>;
   listQuarantine: Same<typeof Schemas.ListQuarantineInputV1.Type, Contract.ListQuarantineInputV1>;
-} = { context: true, createInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true };
+  createPrincipal: Same<typeof Schemas.CreatePrincipalInputV1.Type, Contract.CreatePrincipalInputV1>;
+  listPrincipals: Same<typeof Schemas.ListPrincipalsInputV1.Type, Contract.ListPrincipalsInputV1>;
+  principalRef: Same<typeof Schemas.PrincipalRefInputV1.Type, Contract.PrincipalRefInputV1>;
+  issueCredential: Same<typeof Schemas.IssueCredentialInputV1.Type, Contract.IssueCredentialInputV1>;
+  rotateCredential: Same<typeof Schemas.RotateCredentialInputV1.Type, Contract.RotateCredentialInputV1>;
+  credentialRef: Same<typeof Schemas.CredentialRefInputV1.Type, Contract.CredentialRefInputV1>;
+} = {
+  context: true, createInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
+  createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true,
+};
 
 const context: Contract.ProvisioningContextV1 = {
   schemaVersion: 1, organizationId: "org_01H.x:y-z", actorUserId: "user-1", actorRole: "viewer",
@@ -58,6 +67,21 @@ const examples: ReadonlyArray<{
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), limit: 100, cursor: { receivedAt: 0, id: "m" } },
     optional: ["limit", "cursor"],
   },
+  {
+    name: "createPrincipal", schema: Schemas.CreatePrincipalInputV1,
+    value: { schemaVersion: 1, name: "Invoice agent", description: "" }, optional: ["description"],
+  },
+  { name: "listPrincipals", schema: Schemas.ListPrincipalsInputV1, value: { schemaVersion: 1, includeDeleted: true }, optional: ["includeDeleted"] },
+  { name: "principalRef", schema: Schemas.PrincipalRefInputV1, value: { schemaVersion: 1, principalId: crypto.randomUUID() }, optional: [] },
+  {
+    name: "issueCredential", schema: Schemas.IssueCredentialInputV1,
+    value: { schemaVersion: 1, principalId: crypto.randomUUID(), label: "prod", ttlDays: 30 }, optional: ["label", "ttlDays"],
+  },
+  {
+    name: "rotateCredential", schema: Schemas.RotateCredentialInputV1,
+    value: { schemaVersion: 1, keyId: "Ab3dEf6hIj9L", overlapSeconds: 0 }, optional: ["overlapSeconds"],
+  },
+  { name: "credentialRef", schema: Schemas.CredentialRefInputV1, value: { schemaVersion: 1, keyId: "0123456789az" }, optional: [] },
 ];
 
 describe("provisioning contract", () => {

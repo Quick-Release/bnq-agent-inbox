@@ -110,6 +110,47 @@ export interface ListQuarantineInputV1 {
   readonly cursor?: QuarantineCursorV1;
 }
 
+/** Names, descriptions and labels may hold no control characters. */
+export interface CreatePrincipalInputV1 {
+  readonly schemaVersion: 1;
+  /** 1 to 100 characters. */
+  readonly name: string;
+  /** Up to 500 characters. */
+  readonly description?: string;
+}
+
+export interface ListPrincipalsInputV1 {
+  readonly schemaVersion: 1;
+  /** Deleted principals are left out unless asked for. */
+  readonly includeDeleted?: boolean;
+}
+
+export interface PrincipalRefInputV1 {
+  readonly schemaVersion: 1;
+  readonly principalId: string;
+}
+
+export interface IssueCredentialInputV1 {
+  readonly schemaVersion: 1;
+  readonly principalId: string;
+  /** 1 to 100 characters. */
+  readonly label?: string;
+  /** Whole days, 90 when left out; over the maximum (365) is `invalid_input`. */
+  readonly ttlDays?: number;
+}
+
+export interface RotateCredentialInputV1 {
+  readonly schemaVersion: 1;
+  readonly keyId: string;
+  /** How long the old credential keeps working: 24 hours when left out; over the maximum (7 days) is `invalid_input`. */
+  readonly overlapSeconds?: number;
+}
+
+export interface CredentialRefInputV1 {
+  readonly schemaVersion: 1;
+  readonly keyId: string;
+}
+
 // Outputs
 
 export interface CreatedInboxV1 {
@@ -173,6 +214,49 @@ export interface InboxStatusV1 {
   readonly lastDeliveredAt: number | null;
 }
 
+/** An agent principal (ADR 0006). A deleted one is kept for the audit, with `deletedAt` set. */
+export interface PrincipalV1 {
+  readonly principalId: string;
+  readonly name: string;
+  readonly description: string | null;
+  readonly createdAt: number;
+  readonly deletedAt: number | null;
+}
+
+export interface CreatedPrincipalV1 {
+  readonly principal: PrincipalV1;
+}
+
+export interface PrincipalListV1 {
+  readonly principals: ReadonlyArray<PrincipalV1>;
+}
+
+/** A credential as anyone may see it: its public key id, never the token or its hash. */
+export interface CredentialV1 {
+  readonly keyId: string;
+  readonly principalId: string;
+  readonly label: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly revokedAt: number | null;
+  readonly lastUsedAt: number | null;
+}
+
+/** `token` appears only in this reply: shown once, never stored by either side. */
+export interface IssuedCredentialV1 {
+  readonly token: string;
+  readonly credential: CredentialV1;
+}
+
+export interface RotatedCredentialV1 extends IssuedCredentialV1 {
+  /** The rotated credential, with its shortened expiry. */
+  readonly previous: CredentialV1;
+}
+
+export interface CredentialListV1 {
+  readonly credentials: ReadonlyArray<CredentialV1>;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -195,6 +279,26 @@ export interface ProvisioningMethodsV1 {
   resumeInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>>;
   /** `invalid_state` for a deleted inbox. */
   getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>>;
+  /** Idempotent per `requestId`: a retry gets the principal the first call created. `limit_reached` past 50 live principals. */
+  createPrincipal(ctx: ProvisioningContextV1, input: CreatePrincipalInputV1): Promise<ProvisioningResult<CreatedPrincipalV1>>;
+  listPrincipals(ctx: ProvisioningContextV1, input: ListPrincipalsInputV1): Promise<ProvisioningResult<PrincipalListV1>>;
+  /** Marks the principal deleted and revokes its credentials at once. `invalid_state` if already deleted. */
+  deletePrincipal(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<{}>>;
+  /**
+   * Not idempotent: a retry issues another credential. `limit_reached` when
+   * the principal already has two unexpired, unrevoked credentials.
+   */
+  issueCredential(ctx: ProvisioningContextV1, input: IssueCredentialInputV1): Promise<ProvisioningResult<IssuedCredentialV1>>;
+  /**
+   * Issues a new credential (same principal and label, default lifetime) and
+   * sets the old one's expiry to `min(its expiry, now + overlap)`.
+   * `invalid_state` unless the old one is live; `limit_reached` past two live.
+   */
+  rotateCredential(ctx: ProvisioningContextV1, input: RotateCredentialInputV1): Promise<ProvisioningResult<RotatedCredentialV1>>;
+  /** Takes effect on the next request. Revoking a revoked credential changes nothing and is `ok`. */
+  revokeCredential(ctx: ProvisioningContextV1, input: CredentialRefInputV1): Promise<ProvisioningResult<{}>>;
+  /** Every credential of the principal, revoked and expired ones included. */
+  listCredentials(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<CredentialListV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -211,4 +315,11 @@ export const PROVISIONING_METHODS = {
   pauseInbox: "write",
   resumeInbox: "write",
   getInboxStatus: "read",
+  createPrincipal: "write",
+  listPrincipals: "read",
+  deletePrincipal: "write",
+  issueCredential: "write",
+  rotateCredential: "write",
+  revokeCredential: "write",
+  listCredentials: "read",
 } as const satisfies Record<ProvisioningMethodName, "read" | "write">;

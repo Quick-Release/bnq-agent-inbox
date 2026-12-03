@@ -6,6 +6,7 @@
  */
 import { Option, Schema } from "effect";
 import { ACTOR_ROLES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
+import { KEY_ID_PATTERN } from "./token.ts";
 
 const SafeId = Schema.String.check(Schema.isPattern(new RegExp(SAFE_ID_PATTERN)));
 
@@ -55,6 +56,47 @@ export const ListQuarantineInputV1 = Schema.Struct({
     receivedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
     id: Schema.NonEmptyString,
   })),
+});
+
+/** Names, descriptions and labels: bounded, and no control characters. */
+const Text = (minimum: number, maximum: number) =>
+  Schema.String.check(Schema.isMinLength(minimum), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}]*$/u));
+
+const KeyId = Schema.String.check(Schema.isPattern(new RegExp(KEY_ID_PATTERN)));
+
+export const CreatePrincipalInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  name: Text(1, 100),
+  description: Schema.optionalKey(Text(0, 500)),
+});
+
+export const ListPrincipalsInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  includeDeleted: Schema.optionalKey(Schema.Boolean),
+});
+
+export const PrincipalRefInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  principalId: SafeId,
+});
+
+/** The maximum lifetime and overlap are config values, checked by the methods. */
+export const IssueCredentialInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  principalId: SafeId,
+  label: Schema.optionalKey(Text(1, 100)),
+  ttlDays: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+
+export const RotateCredentialInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  keyId: KeyId,
+  overlapSeconds: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+
+export const CredentialRefInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  keyId: KeyId,
 });
 
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */

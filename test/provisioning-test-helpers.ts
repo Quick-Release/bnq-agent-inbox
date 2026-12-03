@@ -37,6 +37,16 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
     pauseInbox: (inboxId: string) => binding.pauseInbox(ctx(), { schemaVersion: 1, inboxId }),
     resumeInbox: (inboxId: string) => binding.resumeInbox(ctx(), { schemaVersion: 1, inboxId }),
     getInboxStatus: (inboxId: string) => binding.getInboxStatus(ctx(), { schemaVersion: 1, inboxId }),
+    createPrincipal: (name: string, more: { readonly description?: string } = {}, requestId?: string) =>
+      binding.createPrincipal(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, name, ...more }),
+    listPrincipals: (more: { readonly includeDeleted?: boolean } = {}) => binding.listPrincipals(ctx(), { schemaVersion: 1, ...more }),
+    deletePrincipal: (principalId: string) => binding.deletePrincipal(ctx(), { schemaVersion: 1, principalId }),
+    issueCredential: (principalId: string, more: { readonly label?: string; readonly ttlDays?: number } = {}) =>
+      binding.issueCredential(ctx(), { schemaVersion: 1, principalId, ...more }),
+    rotateCredential: (keyId: string, more: { readonly overlapSeconds?: number } = {}) =>
+      binding.rotateCredential(ctx(), { schemaVersion: 1, keyId, ...more }),
+    revokeCredential: (keyId: string) => binding.revokeCredential(ctx(), { schemaVersion: 1, keyId }),
+    listCredentials: (principalId: string) => binding.listCredentials(ctx(), { schemaVersion: 1, principalId }),
   };
 };
 
