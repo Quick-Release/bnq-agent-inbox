@@ -22,6 +22,7 @@ import {
   type CreateInboxInputV1,
   type ErrorCode,
   type InboxRefInputV1,
+  type InboxStatusV1,
   type IsAddressAvailableInputV1,
   type ListQuarantineInputV1,
   type ProvisioningCaller,
@@ -177,7 +178,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     note.target = { type: "inbox", id: inboxId };
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
     return owner?.organization_id === ctx.organizationId
-      ? { stub: inboxStub(this.env, inboxId), quotaRevision: owner.quota_revision }
+      ? { stub: inboxStub(this.env, inboxId), quotaRevision: owner.quota_revision, deleted: owner.status === "deleted" }
       : undefined;
   }
 
@@ -257,6 +258,24 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const limit = input.limit ?? DEFAULT_QUARANTINE_PAGE;
       note.details = { limit };
       return { ok: true, ...await inbox.stub.listQuarantine(limit, input.cursor) };
+    });
+  }
+
+  /** Counts only, never mail (ADR 0007). A deleted inbox has no status to read. */
+  getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>> {
+    return this.#call("getInboxStatus", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return fail("invalid_state", "inbox is deleted");
+      const { delivered, quarantine, overQuota, lastDeliveredAt } = await inbox.stub.status();
+      const { messages, bytes } = this.env.INGESTION_LIMITS.quarantineBudget;
+      return {
+        ok: true,
+        delivered: { messages: delivered.messages, bytes: delivered.bytes },
+        quarantine: { messages: quarantine.messages, bytes: quarantine.bytes, budget: { messages, bytes } },
+        overQuota,
+        lastDeliveredAt,
+      };
     });
   }
 

@@ -153,6 +153,26 @@ export interface QuarantinePageV1 {
   readonly usage: QuarantineUsageV1;
 }
 
+/** Counts and bytes of one kind of stored mail in an inbox. */
+export interface MailUsageV1 {
+  readonly messages: number;
+  readonly bytes: number;
+}
+
+/**
+ * An inbox's health as counts only: never a subject, sender or body, since
+ * Banquinha sees no delivered mail (ADR 0007). Quarantine counts cover full
+ * quarantined messages, the ones that use the budget; stubs do not.
+ */
+export interface InboxStatusV1 {
+  readonly delivered: MailUsageV1;
+  readonly quarantine: MailUsageV1 & { readonly budget: MailUsageV1 };
+  /** True while delivered mail exceeds the storage quota, so new mail is deferred. */
+  readonly overQuota: boolean;
+  /** When the newest delivered message was delivered; `null` before any. */
+  readonly lastDeliveredAt: number | null;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -163,6 +183,8 @@ export interface ProvisioningMethodsV1 {
   addAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>>;
   removeAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>>;
   listQuarantine(ctx: ProvisioningContextV1, input: ListQuarantineInputV1): Promise<ProvisioningResult<QuarantinePageV1>>;
+  /** `invalid_state` for a deleted inbox. */
+  getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -176,4 +198,5 @@ export const PROVISIONING_METHODS = {
   addAllowlistEntries: "write",
   removeAllowlistEntries: "write",
   listQuarantine: "read",
+  getInboxStatus: "read",
 } as const satisfies Record<ProvisioningMethodName, "read" | "write">;

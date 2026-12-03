@@ -241,6 +241,14 @@ interface QuarantineUsage {
   readonly stubs: number;
 }
 
+export interface InboxUsageStatus {
+  readonly delivered: { readonly messages: number; readonly bytes: number };
+  /** Full quarantined messages only: stubs do not use the budget. */
+  readonly quarantine: { readonly messages: number; readonly bytes: number };
+  readonly overQuota: boolean;
+  readonly lastDeliveredAt: number | null;
+}
+
 export interface MessageSummary {
   readonly id: string;
   readonly subject: string | null;
@@ -868,6 +876,29 @@ export class InboxDO extends DurableObject<Env> {
             ({ ...metadata, body_dropped: body_dropped === 1 })),
           nextCursor: last ? { receivedAt: last.received_at, id: last.id } : null,
           usage: yield* readQuarantineUsage,
+        };
+      }));
+    }));
+  }
+
+  /**
+   * Counts and bytes from the usage counters, the stored over-quota flag and
+   * the newest delivery time: no attacker-written text (ADR 0007).
+   */
+  status(): Promise<InboxUsageStatus> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const [delivered] = yield* sql<{ bytes: number; messages: number; over_quota: 0 | 1 }>`
+          SELECT bytes, messages, over_quota FROM delivered_usage WHERE id = 1`;
+        const quarantine = yield* readQuarantineUsage;
+        const [last] = yield* sql<{ delivered_at: number }>`
+          SELECT delivered_at FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 1`;
+        return {
+          delivered: { messages: delivered!.messages, bytes: delivered!.bytes },
+          quarantine: { messages: quarantine.messages, bytes: quarantine.bytes },
+          overQuota: delivered!.over_quota === 1,
+          lastDeliveredAt: last?.delivered_at ?? null,
         };
       }));
     }));

@@ -17,6 +17,7 @@ describe("provisioning RPC surface", () => {
     expect(methods).toEqual([
       "addAllowlistEntries",
       "createInbox",
+      "getInboxStatus",
       "getSenderPolicy",
       "isAddressAvailable",
       "listQuarantine",
