@@ -26,6 +26,13 @@ import {
   type CredentialListV1,
   type CredentialRefInputV1,
   type CredentialV1,
+  type GrantListV1,
+  type GrantRefInputV1,
+  type GrantResultV1,
+  type GrantScopeV1,
+  type GrantV1,
+  type ListGrantsInputV1,
+  type SetGrantInputV1,
   type IssueCredentialInputV1,
   type IssuedCredentialV1,
   type ListPrincipalsInputV1,
@@ -70,6 +77,9 @@ import {
   CreateInboxInputV1 as CreateInboxInput,
   CreatePrincipalInputV1 as CreatePrincipalInput,
   CredentialRefInputV1 as CredentialRefInput,
+  GrantRefInputV1 as GrantRefInput,
+  ListGrantsInputV1 as ListGrantsInput,
+  SetGrantInputV1 as SetGrantInput,
   IssueCredentialInputV1 as IssueCredentialInput,
   ListPrincipalsInputV1 as ListPrincipalsInput,
   PrincipalRefInputV1 as PrincipalRefInput,
@@ -83,6 +93,7 @@ import {
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
+import * as Grants from "./grants.ts";
 import * as Principals from "./principals.ts";
 import { cleanPurpose, purposeLength } from "./purpose.ts";
 import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
@@ -560,15 +571,23 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
-  /** Marks the principal deleted (the row stays for the audit) and revokes its credentials in the same batch (ADR 0006). */
+  /**
+   * Marks the principal deleted (the row stays for the audit), and in the same
+   * batch revokes its credentials and removes its grants (ADR 0006).
+   */
   deletePrincipal(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<{}>> {
     return this.#call("deletePrincipal", ctx, input, decodeStrict(PrincipalRefInput), async ({ ctx, input, note, auditRow }) => {
       const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
       if (!principal) return PRINCIPAL_NOT_FOUND;
       if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
       const credentials = await this.#control(Principals.credentialsOf(principal.id));
+      const grants = await this.#control(Grants.listGrants({ principalId: principal.id }));
       const now = Date.now();
-      note.details = { name: principal.name, credentialsRevoked: credentials.filter((c) => c.revoked_at === null).length };
+      note.details = {
+        name: principal.name,
+        credentialsRevoked: credentials.filter((c) => c.revoked_at === null).length,
+        grantsRemoved: grants.length,
+      };
       if (!await this.#control(Principals.deletePrincipal(principal.id, now, auditRow("ok", now)))) {
         delete note.details;
         return PRINCIPAL_DELETED;
@@ -663,7 +682,96 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       return { ok: true, credentials: rows.map((row) => credentialView(rowView(row))) };
     });
   }
+
+  /**
+   * Creates or replaces a grant joining a principal and an inbox of the
+   * context's organization, on an active or paused inbox (ADR 0006). The
+   * audit holds the old and new scopes.
+   */
+  setGrant(ctx: ProvisioningContextV1, input: SetGrantInputV1): Promise<ProvisioningResult<GrantResultV1>> {
+    return this.#call("setGrant", ctx, input, decodeStrict(SetGrantInput), async ({ ctx, input, note, auditRow }) => {
+      const { principalId, inboxId } = input;
+      const target = grantTarget(principalId, inboxId);
+      note.target = target;
+      note.details = { principalId, inboxId, scopes: input.scopes };
+      const scopes = new Set(input.scopes);
+      if (scopes.size !== input.scopes.length) return fail("invalid_input", "each scope may appear once");
+      if (scopes.has("act") && !scopes.has("read")) return fail("invalid_input", "act requires read");
+      const stored = Grants.storedScopes(scopes);
+
+      const refused = await this.#grantRefusal(ctx, principalId, inboxId);
+      note.target = target;
+      if (refused) return refused;
+      const previous = await this.#control(Grants.grantOf(principalId, inboxId));
+      note.details = { principalId, inboxId, previousScopes: previous ? Grants.scopeList(previous.scopes) : null, scopes: Grants.scopeList(stored) };
+      const now = Date.now();
+      const written = await this.#control(Grants.setGrant(
+        { organizationId: ctx.organizationId, principalId, inboxId, scopes: stored, now },
+        auditRow("ok", now),
+      ));
+      if (!written) {
+        // A delete won the race between our checks and the write.
+        note.details = { principalId, inboxId, scopes: input.scopes };
+        const after = await this.#grantRefusal(ctx, principalId, inboxId);
+        note.target = target;
+        return after ?? fail("unavailable", "temporarily unavailable; retry");
+      }
+      note.recorded = true;
+      return { ok: true, grant: grantView(written) };
+    });
+  }
+
+  /** Why a grant may not join this principal and inbox now, or `undefined` if it may. */
+  async #grantRefusal(ctx: ProvisioningContextV1, principalId: string, inboxId: string): Promise<Failure | undefined> {
+    const principal = await this.#ownedPrincipal(ctx, principalId, {});
+    if (!principal) return PRINCIPAL_NOT_FOUND;
+    const inbox = await this.#ownedInbox(ctx, inboxId, {});
+    if (!inbox) return NOT_FOUND;
+    if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
+    if (inbox.deleted) return INBOX_DELETED;
+    return undefined;
+  }
+
+  /** Repeatable: removing a grant that is not there is `ok`. Works for deleted principals and inboxes too. */
+  removeGrant(ctx: ProvisioningContextV1, input: GrantRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("removeGrant", ctx, input, decodeStrict(GrantRefInput), async ({ ctx, input, note, auditRow }) => {
+      const { principalId, inboxId } = input;
+      note.target = grantTarget(principalId, inboxId);
+      if (!await this.#ownedPrincipal(ctx, principalId, {})) return PRINCIPAL_NOT_FOUND;
+      if (!await this.#ownedInbox(ctx, inboxId, {})) return NOT_FOUND;
+      const previous = await this.#control(Grants.grantOf(principalId, inboxId));
+      note.details = { principalId, inboxId, previousScopes: previous ? Grants.scopeList(previous.scopes) : null, scopes: null };
+      const now = Date.now();
+      if (previous && await this.#control(Grants.removeGrant(principalId, inboxId, auditRow("ok", now)))) note.recorded = true;
+      else note.details = { principalId, inboxId, previousScopes: null, scopes: null };
+      return { ok: true };
+    });
+  }
+
+  /** By principal or by inbox, oldest first. */
+  listGrants(ctx: ProvisioningContextV1, input: ListGrantsInputV1): Promise<ProvisioningResult<GrantListV1>> {
+    return this.#call("listGrants", ctx, input, decodeStrict(ListGrantsInput), async ({ ctx, input, note }) => {
+      if ("principalId" in input) {
+        if (!await this.#ownedPrincipal(ctx, input.principalId, note)) return PRINCIPAL_NOT_FOUND;
+      } else if (!await this.#ownedInbox(ctx, input.inboxId, note)) {
+        return NOT_FOUND;
+      }
+      const rows = await this.#control(Grants.listGrants("principalId" in input ? { principalId: input.principalId } : { inboxId: input.inboxId }));
+      return { ok: true, grants: rows.map(grantView) };
+    });
+  }
 }
+
+/** `/` is not allowed in ids, so the pair reads back unambiguously. */
+const grantTarget = (principalId: string, inboxId: string) => ({ type: "grant", id: `${principalId}/${inboxId}` });
+
+const grantView = (row: Grants.GrantRow): GrantV1 => ({
+  principalId: row.principal_id,
+  inboxId: row.inbox_id,
+  scopes: [...Grants.scopeList(row.scopes)] satisfies Array<GrantScopeV1>,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
 
 const policyActor = (ctx: ProvisioningContextV1): PolicyActor => ({
   organizationId: ctx.organizationId,

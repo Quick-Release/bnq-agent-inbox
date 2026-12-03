@@ -25,14 +25,17 @@ describe("provisioning RPC surface", () => {
       "isAddressAvailable",
       "issueCredential",
       "listCredentials",
+      "listGrants",
       "listInboxes",
       "listPrincipals",
       "listQuarantine",
       "pauseInbox",
       "removeAllowlistEntries",
+      "removeGrant",
       "resumeInbox",
       "revokeCredential",
       "rotateCredential",
+      "setGrant",
       "setPolicyMode",
       "updateInbox",
     ]);
@@ -46,7 +49,7 @@ describe("provisioning RPC surface", () => {
     const inboxId = inboxIdOf(await orgA.createInbox("surface-probe"));
     const client = env.PROVISIONING as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     const ctx = contextFor("org-a");
-    for (const name of ["ownedInbox", "caller", "call", "decideAndRun", "changeAllowlist", "addressVerdict", "control", "ownedPrincipal", "ownedCredential", "finishCreate", "inboxView", "clientId", "whoAmI", "listMessages", "searchMessages"]) {
+    for (const name of ["ownedInbox", "caller", "call", "decideAndRun", "changeAllowlist", "addressVerdict", "control", "ownedPrincipal", "ownedCredential", "finishCreate", "inboxView", "grantRefusal", "clientId", "whoAmI", "listMessages", "searchMessages"]) {
       // Settle the RPC promise here: handing it to `expect().rejects` leaves an unhandled rejection.
       const outcome = await client[name]!(ctx, { schemaVersion: 1, inboxId }).then(() => "resolved", (error: unknown) => error);
       expect(outcome, name).toBeInstanceOf(Error);

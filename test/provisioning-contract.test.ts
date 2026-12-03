@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "16b93588506bcc95e61bad7b7e377b5163686f4d76ad6bbb38f89e1c15ed1668";
+const CONTRACT_SHA256 = "6ef626c2c0191583a87801386c988c2097ddd900784b6d14ab38077b82a1c403";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -35,9 +35,13 @@ const typeChecks: {
   issueCredential: Same<typeof Schemas.IssueCredentialInputV1.Type, Contract.IssueCredentialInputV1>;
   rotateCredential: Same<typeof Schemas.RotateCredentialInputV1.Type, Contract.RotateCredentialInputV1>;
   credentialRef: Same<typeof Schemas.CredentialRefInputV1.Type, Contract.CredentialRefInputV1>;
+  setGrant: Same<typeof Schemas.SetGrantInputV1.Type, Contract.SetGrantInputV1>;
+  grantRef: Same<typeof Schemas.GrantRefInputV1.Type, Contract.GrantRefInputV1>;
+  listGrants: Same<typeof Schemas.ListGrantsInputV1.Type, Contract.ListGrantsInputV1>;
 } = {
   context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true,
+  setGrant: true, grantRef: true, listGrants: true,
 };
 
 const context: Contract.ProvisioningContextV1 = {
@@ -96,6 +100,16 @@ const examples: ReadonlyArray<{
     value: { schemaVersion: 1, keyId: "Ab3dEf6hIj9L", overlapSeconds: 0 }, optional: ["overlapSeconds"],
   },
   { name: "credentialRef", schema: Schemas.CredentialRefInputV1, value: { schemaVersion: 1, keyId: "0123456789az" }, optional: [] },
+  {
+    name: "setGrant", schema: Schemas.SetGrantInputV1,
+    value: { schemaVersion: 1, principalId: crypto.randomUUID(), inboxId: crypto.randomUUID(), scopes: ["read", "act"] }, optional: [],
+  },
+  {
+    name: "grantRef", schema: Schemas.GrantRefInputV1,
+    value: { schemaVersion: 1, principalId: crypto.randomUUID(), inboxId: crypto.randomUUID() }, optional: [],
+  },
+  { name: "listGrants by principal", schema: Schemas.ListGrantsInputV1, value: { schemaVersion: 1, principalId: crypto.randomUUID() }, optional: [] },
+  { name: "listGrants by inbox", schema: Schemas.ListGrantsInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID() }, optional: [] },
 ];
 
 describe("provisioning contract", () => {

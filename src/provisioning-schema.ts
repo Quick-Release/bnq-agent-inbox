@@ -5,7 +5,7 @@
  * with an extra field is `invalid_input` (ADR 0004).
  */
 import { Option, Schema } from "effect";
-import { ACTOR_ROLES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
+import { ACTOR_ROLES, GRANT_SCOPES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
 import { KEY_ID_PATTERN } from "./token.ts";
 
 const SafeId = Schema.String.check(Schema.isPattern(new RegExp(SAFE_ID_PATTERN)));
@@ -117,6 +117,26 @@ export const CredentialRefInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   keyId: KeyId,
 });
+
+/** One or two scopes; that each appears once and `act` comes with `read` is checked by `setGrant`. */
+export const SetGrantInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  principalId: SafeId,
+  inboxId: SafeId,
+  scopes: Schema.Array(Schema.Literals(GRANT_SCOPES)).check(Schema.isMinLength(1), Schema.isMaxLength(GRANT_SCOPES.length)),
+});
+
+export const GrantRefInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  principalId: SafeId,
+  inboxId: SafeId,
+});
+
+/** Both keys at once match neither member, so the strict decode refuses them. */
+export const ListGrantsInputV1 = Schema.Union([
+  Schema.Struct({ schemaVersion: Schema.Literal(1), principalId: SafeId }),
+  Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId }),
+]);
 
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */
 export const decodeStrict = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {

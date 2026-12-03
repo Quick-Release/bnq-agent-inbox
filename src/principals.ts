@@ -8,6 +8,7 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { auditInsert, type AuditRow } from "./control.ts";
+import { removePrincipalGrants } from "./grants.ts";
 
 export interface PrincipalRow {
   readonly id: string;
@@ -87,9 +88,9 @@ export const principalById = (principalId: string) =>
   });
 
 /**
- * Marks the principal deleted and revokes its credentials in one batch, with
- * the audit row. False when it was already deleted; then no audit row is
- * written here. Removing its grants joins this batch when grants exist (#27).
+ * Marks the principal deleted, revokes its credentials and removes its grants
+ * in one batch, with the audit row. False when it was already deleted; then
+ * no audit row is written here.
  */
 export const deletePrincipal = (principalId: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
@@ -98,6 +99,7 @@ export const deletePrincipal = (principalId: string, now: number, audit: AuditRo
       d1<{ id: string }>`UPDATE principals SET deleted_at = ${now} WHERE id = ${principalId} AND deleted_at IS NULL RETURNING id`,
       auditInsert(d1, audit, true),
       d1`UPDATE credentials SET revoked_at = ${now} WHERE principal_id = ${principalId} AND revoked_at IS NULL`,
+      removePrincipalGrants(d1, principalId),
     ]);
     return deleted.length === 1;
   });

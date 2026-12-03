@@ -180,6 +180,32 @@ export interface CredentialRefInputV1 {
   readonly keyId: string;
 }
 
+export const GRANT_SCOPES = ["read", "act"] as const;
+/** `read`: list, search and read mail. `act`: change state, labels, decisions; needs `read` too (ADR 0006). */
+export type GrantScopeV1 = (typeof GRANT_SCOPES)[number];
+
+/**
+ * Sets the principal's scopes on the inbox, replacing any it had: `["read"]`
+ * or `["read", "act"]`, each scope once. `act` alone is `invalid_input`.
+ */
+export interface SetGrantInputV1 {
+  readonly schemaVersion: 1;
+  readonly principalId: string;
+  readonly inboxId: string;
+  readonly scopes: ReadonlyArray<GrantScopeV1>;
+}
+
+export interface GrantRefInputV1 {
+  readonly schemaVersion: 1;
+  readonly principalId: string;
+  readonly inboxId: string;
+}
+
+/** Exactly one of `principalId` or `inboxId`. */
+export type ListGrantsInputV1 =
+  | { readonly schemaVersion: 1; readonly principalId: string }
+  | { readonly schemaVersion: 1; readonly inboxId: string };
+
 // Outputs
 
 export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
@@ -306,6 +332,23 @@ export interface CredentialListV1 {
   readonly credentials: ReadonlyArray<CredentialV1>;
 }
 
+/** One principal's scopes on one inbox, `read` first. */
+export interface GrantV1 {
+  readonly principalId: string;
+  readonly inboxId: string;
+  readonly scopes: ReadonlyArray<GrantScopeV1>;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface GrantResultV1 {
+  readonly grant: GrantV1;
+}
+
+export interface GrantListV1 {
+  readonly grants: ReadonlyArray<GrantV1>;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -345,7 +388,7 @@ export interface ProvisioningMethodsV1 {
   /** Idempotent per `requestId`: a retry gets the principal the first call created. `limit_reached` past 50 live principals. */
   createPrincipal(ctx: ProvisioningContextV1, input: CreatePrincipalInputV1): Promise<ProvisioningResult<CreatedPrincipalV1>>;
   listPrincipals(ctx: ProvisioningContextV1, input: ListPrincipalsInputV1): Promise<ProvisioningResult<PrincipalListV1>>;
-  /** Marks the principal deleted and revokes its credentials at once. `invalid_state` if already deleted. */
+  /** Marks the principal deleted, revokes its credentials and removes its grants at once. `invalid_state` if already deleted. */
   deletePrincipal(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<{}>>;
   /**
    * Not idempotent: a retry issues another credential. `limit_reached` when
@@ -362,6 +405,16 @@ export interface ProvisioningMethodsV1 {
   revokeCredential(ctx: ProvisioningContextV1, input: CredentialRefInputV1): Promise<ProvisioningResult<{}>>;
   /** Every credential of the principal, revoked and expired ones included. */
   listCredentials(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<CredentialListV1>>;
+  /**
+   * Creates or replaces the grant. The principal and the inbox must both be
+   * the organization's (`not_found` otherwise); `invalid_state` for a deleted
+   * principal or a deleted inbox.
+   */
+  setGrant(ctx: ProvisioningContextV1, input: SetGrantInputV1): Promise<ProvisioningResult<GrantResultV1>>;
+  /** Takes effect on the next agent request. Removing a grant that does not exist changes nothing and is `ok`. */
+  removeGrant(ctx: ProvisioningContextV1, input: GrantRefInputV1): Promise<ProvisioningResult<{}>>;
+  /** Oldest first; grants of deleted principals and on deleted inboxes never appear. */
+  listGrants(ctx: ProvisioningContextV1, input: ListGrantsInputV1): Promise<ProvisioningResult<GrantListV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -388,4 +441,7 @@ export const PROVISIONING_METHODS = {
   rotateCredential: "write",
   revokeCredential: "write",
   listCredentials: "read",
+  setGrant: "write",
+  removeGrant: "write",
+  listGrants: "read",
 } as const satisfies Record<ProvisioningMethodName, "read" | "write">;

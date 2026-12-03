@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import type { InboxCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
+import type { GrantScopeV1, InboxCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 
 /** A valid context for one organization, as Banquinha's dashboard builds it; a fresh `requestId` per call. */
@@ -58,6 +58,10 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
       binding.rotateCredential(ctx(), { schemaVersion: 1, keyId, ...more }),
     revokeCredential: (keyId: string) => binding.revokeCredential(ctx(), { schemaVersion: 1, keyId }),
     listCredentials: (principalId: string) => binding.listCredentials(ctx(), { schemaVersion: 1, principalId }),
+    setGrant: (principalId: string, inboxId: string, scopes: ReadonlyArray<GrantScopeV1>) =>
+      binding.setGrant(ctx(), { schemaVersion: 1, principalId, inboxId, scopes }),
+    removeGrant: (principalId: string, inboxId: string) => binding.removeGrant(ctx(), { schemaVersion: 1, principalId, inboxId }),
+    listGrants: (by: { readonly principalId: string } | { readonly inboxId: string }) => binding.listGrants(ctx(), { schemaVersion: 1, ...by }),
   };
 };
 

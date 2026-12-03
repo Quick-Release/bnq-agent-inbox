@@ -116,7 +116,7 @@ describe("agent principals", () => {
 
     const rows = (await auditRows(org.organizationId)).filter((row) => row.method === "deletePrincipal");
     expect(rows).toEqual([
-      { method: "deletePrincipal", target_type: "principal", target_id: principalId, outcome: "ok", details: JSON.stringify({ name: "agent", credentialsRevoked: 2 }) },
+      { method: "deletePrincipal", target_type: "principal", target_id: principalId, outcome: "ok", details: JSON.stringify({ name: "agent", credentialsRevoked: 2, grantsRemoved: 0 }) },
       { method: "deletePrincipal", target_type: "principal", target_id: principalId, outcome: "invalid_state", details: null },
     ]);
   });
