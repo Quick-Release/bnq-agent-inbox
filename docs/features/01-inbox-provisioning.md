@@ -1,8 +1,7 @@
 # 01 — Inbox provisioning and lifecycle
 
 **Status:** researched in the [research note](../research/identity-and-provisioning-contract.md)
-(step 5, 2026-12-03); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md)
-planned. Transport decided in [ADR 0004](../adr/0004-banquinha-service-binding.md).
+(step 5, 2026-12-03) and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) (done the same day). Transport decided in [ADR 0004](../adr/0004-banquinha-service-binding.md).
 
 ## What it must do
 
@@ -66,11 +65,23 @@ address is never reissued (ADR 0005).
 - From Ingestion: the acting-user argument on policy RPCs becomes part of the
   context; what Banquinha shows from `listQuarantine` stays as ADR 0007 says.
 
-## Open questions
+## Spike 0005 answers
 
-- Answers from spike 0005: the deletion Workflow at scale, `deleteAll()`
-  followed by a stray call, thrown errors across RPC, resume after a long
-  pause.
+- **Deletion Workflow confirmed:** an EU-jurisdiction Workflow deleted 20,000
+  R2 objects in 38 s (about 1.5 s and 2 subrequests per step, no retries).
+  R2 `list` returned 862 keys per page at `limit: 1000`, so the loop follows
+  `truncated`. A second `create` with the same instance id is refused, so the
+  inbox id can be the instance id.
+- **The DO needs the provisioned marker:** after `deleteAll()`, a stray call
+  re-ran the constructor's migration and accepted writes. With migrations in
+  an explicit `initialise()` and a marker it writes, stray calls were refused
+  and the object stayed empty.
+- **Resume needs a catch-up:** mail in flight at pause time is never stored
+  after a pause longer than the sweep's 7 days; a sweep of the whole prefix on
+  resume stored it once (decision: catch-up on resume, or drain on pause).
+- **Errors across RPC:** a throw arrives with its class and own properties
+  (`code`), but across Workers the callee logs it as "code had hung". Keep
+  expected failures as return values (ADR 0004).
 
 ## Start from
 

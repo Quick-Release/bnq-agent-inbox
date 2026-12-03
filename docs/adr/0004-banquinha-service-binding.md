@@ -40,7 +40,10 @@ other through service bindings to named RPC entrypoints (for example
   "missing". Every input is validated with Effect Schema.
 - **Expected failures are return values** (`{ ok: false, error }`), not thrown
   errors: an error thrown across RPC was logged by the runtime as a hung
-  request in spike 0002.
+  request in spike 0002. Spike 0005 (2026-12-03) confirmed it at
+  compatibility date 2026-11-25: the caller receives the error with its class
+  and own properties (`code`), but the callee Worker logs each throw as an
+  exception saying the code "had hung".
 - The public `fetch` handler serves only the agent API and MCP.
 
 ## Trust boundary

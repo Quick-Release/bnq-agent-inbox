@@ -12,6 +12,18 @@
   - RFCs from rfc-editor.org; NIST SP 800-63B-4; GitHub docs at [`3307f9d`](https://github.com/github/docs/tree/3307f9dad9f9392d39c84fdb612f0c4046bbcc41); GitLab docs at [`0d0943e`](https://gitlab.com/gitlab-org/gitlab/-/tree/0d0943ec567bc668f6e2cb3a61e93fdbf456655e/doc); Stripe's [API keys](https://docs.stripe.com/keys) page and GitHub's [token-format post](https://github.blog/engineering/platform-security/behind-githubs-new-authentication-token-formats/), both unversioned (fetched 2026-12-03); Anthropic's [MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector) page (fetched 2026-12-03).
 - **Builds on:** [spike 0002](../spikes/0002-walking-skeleton.md) (question 12: `ctx.props` is fixed per binding), [threat-model-mail-security.md](threat-model-mail-security.md) (scopes, A4–A6, rate limiting), [ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md) (deletion sweep, paused inboxes).
 
+> **Spike 0005 (2026-12-03) answered the open items.** Local: item 3 is
+> confirmed (the returned `InboxDO` stub works for the caller); the shared
+> `authenticate()` works behind both front doors; Effect's `401` needs a
+> wrapper for `WWW-Authenticate`. Deployed: D1 lookup 42 ms p50 from Iberia,
+> replicas unused (item 5); five Rate Limiting bindings count separately
+> (item 6); RPC throws keep `code` but are still logged as hung across Workers;
+> the EU deletion Workflow works (item 8); a stray call after `deleteAll()`
+> revives the DO unless guarded (item 8); resume loses mail without a
+> catch-up (item 9). Still open: latency from other continents; whether
+> claude.ai custom connectors need OAuth; the CA/B Forum reserved names
+> (item 10). See [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md).
+
 ## Summary: what this implies
 
 1. **`ctx.props` can name the calling Worker, never the Banquinha organization.** Props on a service binding to another Worker are static JSON in the binding's configuration ([workerd.capnp L707-L715](https://github.com/cloudflare/workerd/blob/d37a9a309131fec5c6c3a6ea6db15fe42904cd6a/src/workerd/server/workerd.capnp#L707-L715)). The only per-call props are on **loopback** bindings in `ctx.exports`, which a Worker gets for its *own* exports, "because the caller is the same Worker" ([context, `exports`](https://developers.cloudflare.com/workers/runtime-apis/context/#specifying-ctxprops-when-using-ctxexports)). Worker Loader props apply only to dynamic Workers the caller loads itself. Banquinha's dashboard serves every organization, so the organization must come from a call argument. That is how Banquinha already does it: its tickets Worker takes a `CustomerRpcContext` argument, validates it strictly, and does not read `ctx.props` at all ([rpc.ts L194-L298](#banquinhas-pattern)). **Recommend:** option (a). `ctx.props` names the caller Worker (for example `{ caller: "banquinha-dashboard" }`). A validated, versioned context argument carries the organization and the acting user. **This contradicts ADR 0004's 2026-12-02 amendment** ("the acting client is never a call argument; it is the client in `ctx.props`"), so ADR 0004 must change (decision 1).
