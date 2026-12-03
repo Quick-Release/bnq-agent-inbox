@@ -1,7 +1,8 @@
 // Local test configuration only (spike 0002, question 13). Not deployable:
 // Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
-// Vitest injects INGESTION_LIMITS and the INBOX_RATE_LIMIT binding from the
-// same configuration as Alchemy (ingestion-limits.ts).
+// Vitest injects INGESTION_LIMITS, IDENTITY_LIMITS and the Rate Limiting bindings
+// (INBOX_RATE_LIMIT, AGENT_READ_LIMIT, AGENT_ACT_LIMIT, AUTH_FAIL_LIMIT) from the
+// same configuration as Alchemy (ingestion-limits.ts, identity-limits.ts).
 {
   "name": "bnq-agent-inbox-local-test",
   "main": "src/index.ts",

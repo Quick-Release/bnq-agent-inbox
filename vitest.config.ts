@@ -1,7 +1,7 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
-import { identityLimits } from "./identity-limits.ts";
+import { agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { fakeDoh } from "./test/fake-doh.ts";
 
 export default defineConfig(async () => {
@@ -20,6 +20,12 @@ export default defineConfig(async () => {
               namespace_id: INBOX_RATE_LIMIT_NAMESPACE_ID,
               simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },
             },
+            ...Object.fromEntries(
+              Object.entries(agentRateLimits).map(([name, { namespaceId, limit, period }]) => [
+                name,
+                { namespace_id: namespaceId, simple: { limit, period } },
+              ]),
+            ),
           },
         },
       }),

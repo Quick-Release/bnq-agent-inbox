@@ -30,6 +30,8 @@ export interface IdentityLimits {
   readonly liveCredentialsPerPrincipal: number;
   readonly credentialLifetimeDays: { readonly default: number; readonly max: number };
   readonly rotationOverlapSeconds: { readonly default: number; readonly max: number };
+  /** `credentials.last_used_at` is written at most this often per credential (ADR 0006). */
+  readonly lastUsedWriteIntervalSeconds: number;
 }
 
 export interface Env {
@@ -37,6 +39,12 @@ export interface Env {
   readonly MAIL: R2Bucket;
   readonly INGEST: Queue<IngestMessage>;
   readonly INBOX_RATE_LIMIT: RateLimit;
+  /** Agent API reads, keyed by principal id (ADR 0006). */
+  readonly AGENT_READ_LIMIT: RateLimit;
+  /** Agent API state changes, keyed by principal id (ADR 0006). */
+  readonly AGENT_ACT_LIMIT: RateLimit;
+  /** Failed agent authentications, keyed by client IP (ADR 0006). */
+  readonly AUTH_FAIL_LIMIT: RateLimit;
   readonly INBOX: DurableObjectNamespace<InboxDO>;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;

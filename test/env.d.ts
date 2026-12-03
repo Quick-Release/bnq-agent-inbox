@@ -10,5 +10,10 @@ declare global {
       readonly PROVISIONING_UNKNOWN_CALLER: Service<ProvisioningEntrypoint>;
       readonly PROVISIONING_NO_PROPS: Service<ProvisioningEntrypoint>;
     }
+    /** Types `exports` from `cloudflare:workers`: the Worker's own handlers, as a caller reaches them. */
+    interface GlobalProps {
+      mainModule: typeof import("../src/index.ts");
+      durableNamespaces: "InboxDO";
+    }
   }
 }

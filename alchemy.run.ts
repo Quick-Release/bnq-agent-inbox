@@ -8,7 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
-import { identityLimits } from "./identity-limits.ts";
+import { agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
@@ -29,6 +29,18 @@ const assertNoSecretValues = (env: Record<string, unknown>) => {
   return offending.length === 0
     ? Effect.void
     : Effect.die(`Secret values in Worker env (${offending.join(", ")}); bind them from Secrets Store instead (ADR 0008)`);
+};
+
+/** The agent API's Rate Limiting bindings (ADR 0006), from the same configuration as the tests. */
+const agentRateLimitBindings = () => ({
+  AGENT_READ_LIMIT: rateLimit("AGENT_READ_LIMIT"),
+  AGENT_ACT_LIMIT: rateLimit("AGENT_ACT_LIMIT"),
+  AUTH_FAIL_LIMIT: rateLimit("AUTH_FAIL_LIMIT"),
+});
+
+const rateLimit = (name: keyof typeof agentRateLimits) => {
+  const { namespaceId, limit, period } = agentRateLimits[name];
+  return Cloudflare.RateLimit(name, { namespaceId, simple: { limit, period } });
 };
 
 export default Stack(
@@ -61,6 +73,7 @@ export default Stack(
         namespaceId: INBOX_RATE_LIMIT_NAMESPACE_ID,
         simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },
       }),
+      ...agentRateLimitBindings(),
       INBOX: {
         kind: "Cloudflare.DurableObject" as const,
         name: "InboxDO",
