@@ -11,15 +11,18 @@
  */
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { Effect } from "effect";
-import { isValidLocalPart } from "./address.ts";
+import { isReservedName, isValidLocalPart } from "./address.ts";
 import {
   PROVISIONING_CALLERS,
+  type AddressAvailabilityV1,
+  type AddressUnavailableReason,
   PROVISIONING_METHODS,
   type AllowlistEntriesInputV1,
   type CreatedInboxV1,
   type CreateInboxInputV1,
   type ErrorCode,
   type InboxRefInputV1,
+  type IsAddressAvailableInputV1,
   type ListQuarantineInputV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
@@ -32,8 +35,9 @@ import {
   type SenderPolicyV1,
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
-import { ControlLayer, createInbox, inboxOwner, publishInboxQuota, recordAudit, type AuditRow } from "./control.ts";
+import { addressEverUsed, ControlLayer, createInbox, inboxOwner, publishInboxQuota, recordAudit, type AuditRow } from "./control.ts";
 import type { Env } from "./env.ts";
+import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -41,6 +45,7 @@ import {
   CreateInboxInputV1 as CreateInboxInput,
   decodeStrict,
   InboxRefInputV1 as InboxRefInput,
+  IsAddressAvailableInputV1 as IsAddressAvailableInput,
   ListQuarantineInputV1 as ListQuarantineInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
@@ -59,6 +64,14 @@ const fail = (code: ErrorCode, message: string, reason?: ProvisioningError["reas
 
 /** Same answer for "missing" and "not yours", so callers cannot probe ids. */
 const NOT_FOUND = fail("not_found", "inbox not found");
+
+const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
+  invalid: "address is not valid",
+  reserved: "address is reserved",
+  taken: "address is taken",
+};
+
+const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 
 /** What a method tells the audit about its call; set as the call learns it. */
 interface AuditNote {
@@ -168,17 +181,39 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       : undefined;
   }
 
+  /**
+   * The checks every new address passes (ADR 0001), cheapest first: syntax,
+   * reserved names, ever used (taken or tombstoned), then the DNS host check.
+   * A failed DNS lookup fails closed: `unavailable`, never "available".
+   */
+  async #addressVerdict(method: ProvisioningMethodName, localPart: string): Promise<{ readonly reason?: AddressUnavailableReason } | Failure> {
+    if (!isValidLocalPart(localPart)) return { reason: "invalid" };
+    if (isReservedName(localPart)) return { reason: "reserved" };
+    const used = await Effect.runPromise(addressEverUsed(localPart).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
+    if (used) return { reason: "taken" };
+    try {
+      return await hostLookup(this.env).hasRecords(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
+    } catch (error) {
+      if (!(error instanceof HostLookupFailed)) throw error;
+      console.error(JSON.stringify({ event: "host_lookup_failed", method, error: error.message }));
+      return LOOKUP_FAILED;
+    }
+  }
+
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>> {
     return this.#call("createInbox", ctx, input, decodeStrict(CreateInboxInput), async ({ ctx, input, note, auditRow }) => {
       const localPart = input.localPart.toLowerCase();
       note.details = { localPart };
-      if (!isValidLocalPart(localPart)) return fail("address_unavailable", "address is not valid", "invalid");
+      const verdict = await this.#addressVerdict("createInbox", localPart);
+      if ("ok" in verdict) return verdict;
+      if (verdict.reason !== undefined) return fail("address_unavailable", ADDRESS_MESSAGES[verdict.reason], verdict.reason);
       const id = crypto.randomUUID();
       note.target = { type: "inbox", id };
       const created = await Effect.runPromise(
         createInbox({ id, organizationId: ctx.organizationId, localPart }, (at) => auditRow("ok", at)).pipe(
           Effect.map((r) => ({ ok: true as const, ...r, address: `${localPart}@${this.env.MAIL_DOMAIN}` })),
-          Effect.catchTag("AddressTaken", () => Effect.succeed(fail("address_unavailable", "address is taken", "taken"))),
+          // A create that raced ours between the check and the batch.
+          Effect.catchTag("AddressTaken", () => Effect.succeed(fail("address_unavailable", ADDRESS_MESSAGES.taken, "taken"))),
           Effect.provide(ControlLayer(this.env.CONTROL)),
         ),
       );
@@ -192,6 +227,19 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       await inboxStub(this.env, id).initialise();
       note.recorded = true;
       return created;
+    });
+  }
+
+  /** The same checks as `createInbox`, writing nothing but the audit row. */
+  isAddressAvailable(ctx: ProvisioningContextV1, input: IsAddressAvailableInputV1): Promise<ProvisioningResult<AddressAvailabilityV1>> {
+    return this.#call("isAddressAvailable", ctx, input, decodeStrict(IsAddressAvailableInput), async ({ input, note }) => {
+      const localPart = input.localPart.toLowerCase();
+      note.details = { localPart };
+      const verdict = await this.#addressVerdict("isAddressAvailable", localPart);
+      if ("ok" in verdict) return verdict;
+      const answer = verdict.reason === undefined ? { available: true } : { available: false, reason: verdict.reason };
+      note.details = { localPart, ...answer };
+      return { ok: true, ...answer };
     });
   }
 

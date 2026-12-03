@@ -49,7 +49,9 @@ confirms the platform behaviour they rely on.
   organization's inbox answers `not_found`. Reads are open to every role;
   writes need `owner` or `admin` and are refused while impersonating.
   Failures are values with a closed set of codes. `createInbox`,
-  `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
+  `isAddressAvailable` (invalid, reserved or taken; the same checks as
+  `createInbox`: 3–40 characters, reserved names compared on a skeleton, and
+  a DNS-over-HTTPS host check that fails closed), `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
   `removeAllowlistEntries` and `listQuarantine` (quarantine metadata newest
   first, `limit` 1–100, default 50, with a `nextCursor`). Adding allowlist
   entries or switching to `any_authenticated` releases matching mail

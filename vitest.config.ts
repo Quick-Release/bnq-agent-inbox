@@ -1,6 +1,7 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
+import { fakeDoh } from "./test/fake-doh.ts";
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations/control");
@@ -10,6 +11,8 @@ export default defineConfig(async () => {
         wrangler: { configPath: "./wrangler.test.jsonc" },
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations, INGESTION_LIMITS: ingestionLimits },
+          // Tests never reach a real resolver: DNS-over-HTTPS answers come from a fake.
+          serviceBindings: { DNS_RESOLVER: fakeDoh },
           // The same limiter as the Alchemy stack, from the same configuration.
           ratelimits: {
             INBOX_RATE_LIMIT: {

@@ -40,6 +40,14 @@ export const lookupAddress = (localPart: string) =>
     return rows[0];
   });
 
+/** True when the local part was ever provisioned: in use or tombstoned (ADR 0005). */
+export const addressEverUsed = (localPart: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM addresses WHERE local_part = ${localPart}`;
+    return (rows[0]?.n ?? 0) > 0;
+  });
+
 /** One `control_audit` row (ADR 0004). Context fields are null when the call did not carry a valid value. */
 export interface AuditRow {
   readonly at: number;

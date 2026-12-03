@@ -25,6 +25,7 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
     organizationId,
     as: (more: Partial<ProvisioningContextV1>) => organization(organizationId, { ...overrides, ...more }, binding),
     createInbox: (localPart: string) => binding.createInbox(ctx(), { schemaVersion: 1, localPart }),
+    isAddressAvailable: (localPart: string) => binding.isAddressAvailable(ctx(), { schemaVersion: 1, localPart }),
     getSenderPolicy: (inboxId: string) => binding.getSenderPolicy(ctx(), { schemaVersion: 1, inboxId }),
     setPolicyMode: (inboxId: string, mode: PolicyModeV1) => binding.setPolicyMode(ctx(), { schemaVersion: 1, inboxId, mode }),
     addAllowlistEntries: (inboxId: string, entries: ReadonlyArray<string>) =>

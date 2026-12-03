@@ -73,6 +73,12 @@ export interface CreateInboxInputV1 {
   readonly localPart: string;
 }
 
+/** The name is lower-cased before any check, as `createInbox` does. */
+export interface IsAddressAvailableInputV1 {
+  readonly schemaVersion: 1;
+  readonly localPart: string;
+}
+
 export interface InboxRefInputV1 {
   readonly schemaVersion: 1;
   readonly inboxId: string;
@@ -113,6 +119,12 @@ export interface CreatedInboxV1 {
   readonly createdAt: number;
 }
 
+/** `reason` only when not available; a failed host check is the error `unavailable` instead. */
+export interface AddressAvailabilityV1 {
+  readonly available: boolean;
+  readonly reason?: AddressUnavailableReason;
+}
+
 export interface SenderPolicyV1 {
   readonly mode: PolicyModeV1;
   readonly allowlist: ReadonlyArray<string>;
@@ -145,6 +157,7 @@ export interface QuarantinePageV1 {
 
 export interface ProvisioningMethodsV1 {
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>>;
+  isAddressAvailable(ctx: ProvisioningContextV1, input: IsAddressAvailableInputV1): Promise<ProvisioningResult<AddressAvailabilityV1>>;
   getSenderPolicy(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<SenderPolicyV1>>;
   setPolicyMode(ctx: ProvisioningContextV1, input: SetPolicyModeInputV1): Promise<ProvisioningResult<{}>>;
   addAllowlistEntries(ctx: ProvisioningContextV1, input: AllowlistEntriesInputV1): Promise<ProvisioningResult<{}>>;
@@ -157,6 +170,7 @@ export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
 /** Reads are open to every role, impersonating or not; writes need owner or admin, never impersonating. */
 export const PROVISIONING_METHODS = {
   createInbox: "write",
+  isAddressAvailable: "read",
   getSenderPolicy: "read",
   setPolicyMode: "write",
   addAllowlistEntries: "write",

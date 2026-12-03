@@ -60,7 +60,8 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   `postmaster`) as proof of domain control (CA/B Forum Baseline Requirements
   §3.2.2.4.4), so with a catch-all such an inbox could obtain a certificate
   for `bnq.pt`. Names are compared on a skeleton (dots and hyphens removed,
-  `0`→`o`, `1`→`l`, `rn`→`m`, `vv`→`w`), against reserved names only.
+  `0`→`o`, `1` and `i`→`l`, `rn`→`m`, `vv`→`w`; `i` was added when building
+  it, so that `adm1n` meets `admin`), against reserved names only.
   Host names on `bnq.pt` are caught by a DNS-over-HTTPS lookup of
   `<name>.bnq.pt` when an inbox is created, since client sites exist only as
   DNS records today; any A, AAAA or CNAME record makes the name reserved, and

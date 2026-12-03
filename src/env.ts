@@ -30,6 +30,12 @@ export interface Env {
   readonly DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
   /**
+   * DNS-over-HTTPS resolver (JSON API) for the host check on new addresses
+   * (ADR 0001). Bound only in tests, to a fake; when absent the Worker asks
+   * Cloudflare's public resolver (`host-lookup.ts`).
+   */
+  readonly DNS_RESOLVER?: Fetcher;
+  /**
    * Set to "1" only in `wrangler.test.jsonc`. Local workerd does not implement
    * Durable Object jurisdictions, so tests use the default namespace.
    */

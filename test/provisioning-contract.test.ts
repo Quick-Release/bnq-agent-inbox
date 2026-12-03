@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "b39b78e84b80eb25a8a90bcbaaff6faed7d875a970614a67e89ecb4628a326ae";
+const CONTRACT_SHA256 = "cccc2db2d8f3a043986e870562d4374c32f908c10fa8a243176449f203371736";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -22,11 +22,12 @@ type Same<A, B> = Equal<A, B> extends true ? true : Mutual<A, B>;
 const typeChecks: {
   context: Same<typeof Schemas.ProvisioningContextV1.Type, Contract.ProvisioningContextV1>;
   createInbox: Same<typeof Schemas.CreateInboxInputV1.Type, Contract.CreateInboxInputV1>;
+  isAddressAvailable: Same<typeof Schemas.IsAddressAvailableInputV1.Type, Contract.IsAddressAvailableInputV1>;
   inboxRef: Same<typeof Schemas.InboxRefInputV1.Type, Contract.InboxRefInputV1>;
   setPolicyMode: Same<typeof Schemas.SetPolicyModeInputV1.Type, Contract.SetPolicyModeInputV1>;
   allowlist: Same<typeof Schemas.AllowlistEntriesInputV1.Type, Contract.AllowlistEntriesInputV1>;
   listQuarantine: Same<typeof Schemas.ListQuarantineInputV1.Type, Contract.ListQuarantineInputV1>;
-} = { context: true, createInbox: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true };
+} = { context: true, createInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true };
 
 const context: Contract.ProvisioningContextV1 = {
   schemaVersion: 1, organizationId: "org_01H.x:y-z", actorUserId: "user-1", actorRole: "viewer",
@@ -42,6 +43,7 @@ const examples: ReadonlyArray<{
 }> = [
   { name: "context", schema: Schemas.ProvisioningContextV1, value: { ...context }, optional: ["traceId", "correlationId"] },
   { name: "createInbox", schema: Schemas.CreateInboxInputV1, value: { schemaVersion: 1, localPart: "name" }, optional: [] },
+  { name: "isAddressAvailable", schema: Schemas.IsAddressAvailableInputV1, value: { schemaVersion: 1, localPart: "name" }, optional: [] },
   { name: "inboxRef", schema: Schemas.InboxRefInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID() }, optional: [] },
   {
     name: "setPolicyMode", schema: Schemas.SetPolicyModeInputV1,

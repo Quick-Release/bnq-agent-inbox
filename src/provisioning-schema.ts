@@ -25,6 +25,11 @@ export const CreateInboxInputV1 = Schema.Struct({
   localPart: Schema.String,
 });
 
+export const IsAddressAvailableInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  localPart: Schema.String,
+});
+
 export const InboxRefInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
