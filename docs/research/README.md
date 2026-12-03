@@ -16,13 +16,13 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Build the Provisioning and identity unit** (features 01, 05): spec
-[#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19), tickets
-#20–#29 (sub-issues with blocking links). `/implement` one ticket per fresh
-session, frontier first: **#20** (organization context, closed contract,
-control audit) blocks everything else; then #21, #22, #24, #25 and #26 can go
-in any order. The grilling (2026-12-03) settled every decision in ADRs 0001,
-0004–0007 and GLOSSARY.md.
+**Review and merge the Provisioning and identity unit** (features 01, 05):
+spec [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19),
+tickets #20–#29 all built, one commit each, on draft
+[PR #32](https://github.com/Quick-Release/bnq-agent-inbox/pull/32) (stacked on
+PR #31, the grilling docs; merge #31 first, then retarget #32 to `main`). The
+PR lists the choices to review, including a contract change for Banquinha
+(`createInbox` returns `{ inbox }` and needs `purpose`). Not deployed.
 
 The next research is step 7 (agent read API), which the Agent API unit needs
 together with steps 8 and 9. That unit inherits from this grilling: MCP behind
@@ -42,7 +42,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
-| Provisioning and identity | 01, 05 | 5 ✓ | **tickets** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | — |
+| Provisioning and identity | 01, 05 | 5 ✓ | **tickets** (built on draft PR #32) | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
@@ -208,3 +208,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | `1b9fb62` |
 | 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `d140ede` |
 | 2026-12-03 | PRs #18 (RPC exposure fix) and #17 (step 5) merged; Provisioning and identity unit grilled (31 decisions; GLOSSARY.md gains organization, acting user, inbox status, tombstone, reserved name, credential; ADRs 0001, 0004–0007 amended); spec #19 and tickets #20–#29; deferred #30 | (this commit) |
+| 2026-12-03 | Provisioning and identity built: tickets #20–#29 implemented one commit each by delegated threads, `/code-review` (standards + spec) fixes in one commit, ADRs 0005 (abandoned creates) and 0006 (failed-authentication IP block list) amended; 377 tests; draft PR #32, not deployed | (this commit) |
