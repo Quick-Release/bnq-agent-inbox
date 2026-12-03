@@ -127,8 +127,8 @@ allowlist), written only through provisioning RPCs (`getSenderPolicy`,
 release (policy change → re-check releasable mail → state, search index,
 counters) is then one atomic DO transaction, and ingestion cannot race a
 policy change. Considered: policy in D1, decided by the consumer (a release
-would span D1 and the DO). Each policy change (acting client from
-`ctx.props`, acting user, time, what changed) is stored in the same DO, not
+would span D1 and the DO). Each policy change (organization and acting user from
+the provisioning context, ADR 0004, time, what changed) is stored in the same DO, not
 in D1's control-plane audit (ADR 0002), so a change and the release it causes
 commit together and each released message points at its change (amended
 2026-12-02, #8). Removing an entry affects only later mail; it never
@@ -199,3 +199,16 @@ Attachments are never rendered or run anyway (above) and carry a risky-type
 label. Each attachment records a scan state (`not_scanned` for now), so an
 asynchronous scanner (our own container) can be added later without a schema
 change (reminder issue in the deferred list).
+
+## Provisioning and identity grilling (2026-12-03)
+
+**Banquinha sees no delivered mail.** The skeleton's `listMessages` and
+`searchMessages` (subjects, `From` headers, full-text search over attacker
+text) are removed. Banquinha gets `getInboxStatus` instead: counts and bytes
+of delivered and quarantined mail, the quarantine budget, the over-quota
+flag and the last delivery time, and no attacker-written text.
+`listQuarantine` stays as above (metadata only). Any human view of delivered
+mail belongs to the deferred operator path (#4). The acting user of a policy
+change now comes from the provisioning context (ADR 0004), not a separate
+argument; the policy-change record keeps the organization and the acting
+user.

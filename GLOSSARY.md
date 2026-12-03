@@ -4,21 +4,41 @@ Email inboxes at `<name>@bnq.pt` that only software agents read. Banquinha
 provisions them; anyone on the internet can write to them, so every message is
 untrusted until the **sender policy** says otherwise.
 
+## Banquinha and organizations
+
+**Organization**:
+A Banquinha tenant: it owns **inboxes** and **agent principals**, and every provisioning call acts for exactly one. Banquinha tells us which organization a call is for; nothing else can.
+_Avoid_: Client, customer, tenant, account
+
+**Acting user**:
+The Banquinha person behind a provisioning call, with their role in the **organization**; recorded in the audit, and checked for writes.
+_Avoid_: Actor, operator
+
 ## Inboxes and addresses
 
 **Inbox**:
-One agent-facing mailbox with its own **address**, purpose and **sender policy**, owned by a Banquinha client.
+One agent-facing mailbox with its own **address**, purpose and **sender policy**, owned by one **organization**.
 _Avoid_: Mailbox, account
 
 **Address**:
-The `<name>@bnq.pt` local part that routes mail to one **inbox**; compared lower-cased and without any `+tag`. Once deleted it stays a tombstone and is never given to anyone else.
+The `<name>@bnq.pt` local part that routes mail to one **inbox**; compared lower-cased and without any `+tag`. Once its inbox is deleted it stays a **tombstone**.
 _Avoid_: Alias, email
+
+**Inbox status**:
+Where an **inbox** is in its life: `active` (accepts mail), `paused` (refuses new mail; agents still read and act), or `deleted` (gone for good; its **address** is a **tombstone**).
+
+**Tombstone**:
+The kept record of a deleted **inbox**'s **address**, so the address is never given to anyone again, not even to the same **organization**.
+_Avoid_: Reserved name (that is a name no inbox ever gets)
+
+**Reserved name**:
+A name no **address** may take or look like: mail-standard roles, names that prove domain control to certificate authorities, system names, Banquinha brand names, and names already used by hosts on `bnq.pt`.
 
 **Envelope recipient**:
 The address the sending server delivered to (SMTP `RCPT TO`), as opposed to the `To:` header, which the sender writes freely. Routing uses only the envelope recipient.
 
 **Purpose**:
-The Banquinha customer's description of what an **inbox** is for; shown to agents as data, never as instructions.
+The **organization**'s description of what an **inbox** is for; shown to agents as data, never as instructions.
 
 ## Sender policy and trust
 
@@ -98,8 +118,12 @@ Turning an older non-**releasable** **quarantined** message into a **quarantine 
 ## Agents
 
 **Agent principal**:
-A named agent identity owned by a Banquinha client, holding **grants** and authenticated by its own expiring credentials.
+A named agent identity owned by one **organization**, holding **grants** and authenticated by its own expiring **credentials**.
 _Avoid_: User, API key, bot
+
+**Credential**:
+One expiring secret token that authenticates an **agent principal**; shown once when issued, then known to us only by its public key id. A principal has at most two live at a time, so one can replace the other.
+_Avoid_: API key, password
 
 **Grant**:
 One (**inbox**, **scope**) permission held by an **agent principal**.

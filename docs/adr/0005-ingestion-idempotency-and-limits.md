@@ -180,3 +180,43 @@ provisioned again, so a new owner never receives a previous owner's mail.
 - **Per-inbox rate limit:** Alchemy now has a `Cloudflare.RateLimit` binding,
   so the first gate lives in the stack (spike 0004 used Wrangler because the
   binding was missing then).
+
+## Provisioning and identity grilling (2026-12-03)
+
+- **Resume catches up; pause does not drain.** Mail accepted just before a
+  pause stays in R2, and the sweep skips paused inboxes and looks back only
+  seven days, so a long pause would lose it (spike 0005, question 5). Resuming
+  records a one-off catch-up window for the inbox, from the pause time minus
+  the sweep window; the next scheduled sweep covers that window for the inbox,
+  then clears it. Only mail accepted before the pause can be missing, since a
+  paused inbox rejects new mail. Resume stays a cheap D1 write and reuses the
+  sweep's re-enqueue caps.
+  Considered: draining the queue in `pauseInbox` (unbounded when the queue is
+  backed up) and listing the whole prefix inside `resumeInbox` (grows with the
+  inbox).
+- **The inbox DO has a provisioned marker.** Migrations run only in an
+  explicit, idempotent `initialise()`, which `createInbox` calls after its D1
+  batch and which writes the marker; every other method refuses while the
+  marker is missing or says the inbox is being deleted. Without it, any stray
+  call after `deleteAll()` recreated an empty, working inbox (spike 0005,
+  question 10). The marker moves one way: not provisioned, provisioned,
+  deleting.
+- **Deleting an inbox** (a Workflow in the EU jurisdiction, instance id = the
+  inbox id, so a repeated delete cannot start a second run):
+  1. `deleteInbox`, in one D1 batch: status `deleted` and `deleted_at`, the
+     address tombstoned, the inbox's grants deleted, an audit row; then it
+     starts the Workflow.
+  2. The DO is marked deleting and refuses writes.
+  3. Sleep about 20 minutes, past any consumer that read the status before
+     the delete.
+  4. Delete the `<inboxId>/` prefix, re-listing each step and following
+     `truncated` (pages were not full in spike 0005).
+  5. `deleteAll()`, then `ctx.abort()`.
+  6. Delete the inbox's reconciliation records; set `purged_at`.
+  7. Sleep a day, sweep the prefix again, log anything found.
+
+  The scheduled job starts the Workflow for any deleted inbox that has no
+  `purged_at` and no running instance. Pausing first is not required.
+- **Tombstones are never reclaimed**, not even by the organization that
+  deleted the inbox. To stop anyone burning names they do not own into
+  tombstones, each organization has a cap on inbox creates per day (config).

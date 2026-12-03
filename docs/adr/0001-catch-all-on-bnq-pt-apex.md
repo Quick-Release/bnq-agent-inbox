@@ -54,6 +54,20 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
     `banquinha`, and similar);
   - names of `bnq.pt` client-site subdomains.
   The full list is designed in 01.
+  (Amended in the Provisioning and identity grilling, 2026-12-03.) The list
+  lives in code and adds `administrator`, `webmaster` and `hostmaster`:
+  certificate authorities accept mail to those (and to `admin` and
+  `postmaster`) as proof of domain control (CA/B Forum Baseline Requirements
+  §3.2.2.4.4), so with a catch-all such an inbox could obtain a certificate
+  for `bnq.pt`. Names are compared on a skeleton (dots and hyphens removed,
+  `0`→`o`, `1`→`l`, `rn`→`m`, `vv`→`w`), against reserved names only.
+  Host names on `bnq.pt` are caught by a DNS-over-HTTPS lookup of
+  `<name>.bnq.pt` when an inbox is created, since client sites exist only as
+  DNS records today. A table that Banquinha feeds through an RPC waits until
+  Banquinha creates sites in code. Local parts are 3 to 40 characters of
+  `a-z`, `0-9`, `.` and `-`, with no leading, trailing or double dot; one
+  address per inbox, no rename, no aliases (changing the address means a new
+  inbox).
 - **DMARC, rolled out in steps.** A policy on the apex also applies to every
   subdomain unless `sp=` says otherwise, and the client sites on `*.bnq.pt`
   (WordPress defaults to `wordpress@<site-domain>`) may send mail today:

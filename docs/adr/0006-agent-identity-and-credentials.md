@@ -1,6 +1,9 @@
 # 0006 — Agent identity and credentials
 
-**Status:** accepted (2026-12-01).
+**Status:** accepted (2026-12-01); details settled in the Provisioning and
+identity grilling (2026-12-03), from the
+[research note](../research/identity-and-provisioning-contract.md) and
+[spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md).
 
 ## Context
 
@@ -11,7 +14,7 @@ cannot simply assert.
 
 ## Decision
 
-- An **agent principal** is a first-class entity, owned by a Banquinha client
+- An **agent principal** is a first-class entity, owned by an organization
   and created through the provisioning entrypoint (ADR 0004).
 - A principal holds **grants**: (inbox, scope) pairs. Scopes separate at least
   **read** from **act** (state changes, labels, decisions). Sending, when built
@@ -47,6 +50,55 @@ mail to itself.
 ## Consequences
 
 - Revoking a principal revokes all its access at once.
-- Rate limits apply per credential.
+- Rate limits apply per principal (amended 2026-12-03; see below).
 - Inbox and message lookups answer the same `404` for "does not exist" and "no
   grant", so a tenant cannot probe another tenant's IDs.
+
+## Provisioning and identity grilling (2026-12-03)
+
+**Token format:** `bnqai_<keyId>_<secret><crc>`, all base62: a 12-character
+public key id (the lookup key, shown in logs and the audit), a 43-character
+secret (256 bits) and a 6-character CRC32 of everything before it, 68
+characters in all. The prefix and checksum make leaked tokens findable by
+secret scanners and let us drop garbage before any lookup. We store
+`SHA-256(token)` with no pepper: NIST SP 800-63B-4 asks for a password-hashing
+scheme only below 112 bits, and a pepper would be one more secret to manage
+(ADR 0008) for no gain. Hashes are compared with
+`crypto.subtle.timingSafeEqual`.
+
+**Lifetime:** 90 days by default, 365 at most. Rotation gives the old
+credential `min(its expiry, now + overlap)`, with an overlap of 24 hours by
+default and 7 days at most (Stripe's limit). A principal has at most two
+unexpired credentials. All four numbers are config values.
+
+**No cache for credential lookups in v1.** Every authenticated request reads
+D1 once (credential, principal and grants in one query), so revocation takes
+effect on the next request. Spike 0005 measured 42 ms p50 from Iberia; read
+replicas did not help. Failed lookups are never cached. `last_used_at` is
+updated at most every few minutes, in the background. If latency outside
+Europe turns out to matter, an in-isolate cache with a TTL of at most 30 s is
+the fallback, and that TTL becomes the documented revocation delay.
+Considered: KV (60 s or more of staleness) and the Cache API (purges one data
+centre only), both of which leave revocation unbounded.
+
+**Rate limits are keyed by principal, not credential**, so the two live
+credentials of a rotation do not double the budget. Separate Rate Limiting
+bindings for read and act, plus one keyed by client IP for failed
+authentications, checked before D1. Over a limit: `429` with
+`Retry-After` set to the window. The bindings are approximate and per
+location (spikes 0004, 0005); exact daily act budgets, when needed, belong in
+the inbox DO.
+
+**One `authenticate(token)`** serves both front doors: the Effect `HttpApi`
+bearer middleware (with a wrapper that adds the `WWW-Authenticate` challenge
+Effect's `401` lacks) and, in the Agent API unit, MCP through
+`requireBearerAuth`. Clients see one answer for every authentication failure.
+
+**Plain bearer tokens on MCP in v1, no OAuth.** The MCP specification makes
+authorization optional. Still unconfirmed: whether claude.ai custom
+connectors accept a static bearer token; if they need OAuth, that is a later
+decision.
+
+**GitHub's secret scanning partner programme: later**, once agents are in
+real use. The token format is ready for it; it needs a public revoke
+endpoint.
