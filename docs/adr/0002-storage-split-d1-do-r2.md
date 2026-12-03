@@ -52,5 +52,7 @@ on one shared database, and so per-inbox activity does not fill D1's 10 GB cap.
 
 - Cross-inbox queries over messages are not possible in one SQL query.
 - Deleting an inbox touches all three stores, so it runs as a Workflow.
-- Residency of Workers Logs, Analytics Engine and Workflows state is not yet
-  verified.
+- Residency of Workers Logs and Analytics Engine is not yet verified.
+  Workflows can be created in the EU jurisdiction, and Alchemy's `Workflow`
+  takes `jurisdiction` (step 5 research, 2026-12-03); the deletion Workflow
+  (01) uses it, to be confirmed by spike 0005.
