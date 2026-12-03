@@ -18,7 +18,6 @@ describe("walking skeleton (local)", () => {
   });
 
   it("provisions through the entrypoint with caller identity from props", async () => {
-    expect(await env.CLIENT_A.whoAmI()).toEqual({ props: { clientId: "client-a" } });
     const created = await env.CLIENT_A.createInbox({ localPart: "local-one" });
     expect(created.ok).toBe(true);
     const again = await env.CLIENT_B.createInbox({ localPart: "local-one" });

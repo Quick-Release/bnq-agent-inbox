@@ -32,7 +32,7 @@ export interface CallerProps {
 }
 
 export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
-  private clientId(): string {
+  #clientId(): string {
     const id = this.ctx.props?.clientId;
     if (typeof id !== "string" || id.length === 0) throw new Error("caller has no clientId in props");
     return id;
@@ -40,12 +40,14 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
 
   /**
    * Same answer for "missing" and "not yours", so callers cannot probe ids.
+   * Helpers are `#private`: TypeScript `private` methods stay callable over
+   * RPC, and this one returns an `InboxDO` stub (spike 0005).
    * Expected failures are returned as values: an error thrown across RPC was
    * logged by the runtime as an uncaught rejection ("code had hung") in
    * spike 0002.
    */
-  private async ownedInbox(inboxId: string) {
-    const clientId = this.clientId();
+  async #ownedInbox(inboxId: string) {
+    const clientId = this.#clientId();
     if (!isString(inboxId)) return undefined;
     const owner = await Effect.runPromise(inboxOwner(inboxId).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
     return owner?.client_id === clientId
@@ -53,13 +55,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
       : undefined;
   }
 
-  /** Returns the props the platform delivered (spike question 12). */
-  whoAmI(): { readonly props: unknown } {
-    return { props: this.ctx.props };
-  }
-
   async createInbox(input: { readonly localPart: string }) {
-    const clientId = this.clientId();
+    const clientId = this.#clientId();
     const localPart = String(input.localPart).toLowerCase();
     if (!isValidLocalPart(localPart)) throw new Error("invalid local part");
     const result = await Effect.runPromise(
@@ -78,42 +75,42 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
   }
 
   async listMessages(inboxId: string) {
-    const inbox = await this.ownedInbox(inboxId);
+    const inbox = await this.#ownedInbox(inboxId);
     return inbox ? { ok: true as const, messages: await inbox.stub.list() } : NOT_FOUND;
   }
 
   async searchMessages(inboxId: string, query: string) {
-    const inbox = await this.ownedInbox(inboxId);
+    const inbox = await this.#ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     const hits = await inbox.stub.search(String(query));
     return hits ? { ok: true as const, hits } : { ok: false as const, error: "invalid query" };
   }
 
   async getSenderPolicy(inboxId: string) {
-    const inbox = await this.ownedInbox(inboxId);
+    const inbox = await this.#ownedInbox(inboxId);
     return inbox ? { ok: true as const, ...await inbox.stub.getSenderPolicy() } : NOT_FOUND;
   }
 
   async listQuarantine(inboxId: string, page: typeof QuarantinePageOptions.Type = {}) {
-    const inbox = await this.ownedInbox(inboxId);
+    const inbox = await this.#ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isQuarantinePageOptions(page)) return { ok: false as const, error: "invalid quarantine page" };
     return { ok: true as const, ...await inbox.stub.listQuarantine(page.limit ?? 50, page.cursor) };
   }
 
   async setPolicyMode(inboxId: string, mode: PolicyMode, actingUserId: string) {
-    const inbox = await this.ownedInbox(inboxId);
+    const inbox = await this.#ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isPolicyMode(mode)) return { ok: false as const, error: "invalid policy mode" };
     if (!isActingUserId(actingUserId)) return INVALID_ACTING_USER;
-    const actor = { clientId: this.clientId(), userId: actingUserId };
+    const actor = { clientId: this.#clientId(), userId: actingUserId };
     const quota = await inbox.stub.setPolicyMode(mode, actor, this.env.INGESTION_LIMITS.storageQuota);
     await publishInboxQuota(this.env.CONTROL, inboxId, inbox.quotaRevision, quota);
     return { ok: true as const };
   }
 
-  private async changeAllowlist(inboxId: string, change: "add" | "remove", entries: ReadonlyArray<string>, actingUserId: string) {
-    const inbox = await this.ownedInbox(inboxId);
+  async #changeAllowlist(inboxId: string, change: "add" | "remove", entries: ReadonlyArray<string>, actingUserId: string) {
+    const inbox = await this.#ownedInbox(inboxId);
     if (!inbox) return NOT_FOUND;
     if (!isStringArray(entries)) return INVALID_ENTRY;
     if (!isActingUserId(actingUserId)) return INVALID_ACTING_USER;
@@ -123,17 +120,17 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, CallerProps> {
       if (entry === undefined) return INVALID_ENTRY;
       normalised.push(entry);
     }
-    const actor = { clientId: this.clientId(), userId: actingUserId };
+    const actor = { clientId: this.#clientId(), userId: actingUserId };
     const quota = await inbox.stub.changeAllowlist(change, normalised, actor, this.env.INGESTION_LIMITS.storageQuota);
     await publishInboxQuota(this.env.CONTROL, inboxId, inbox.quotaRevision, quota);
     return { ok: true as const };
   }
 
   addAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>, actingUserId: string) {
-    return this.changeAllowlist(inboxId, "add", entries, actingUserId);
+    return this.#changeAllowlist(inboxId, "add", entries, actingUserId);
   }
 
   removeAllowlistEntries(inboxId: string, entries: ReadonlyArray<string>, actingUserId: string) {
-    return this.changeAllowlist(inboxId, "remove", entries, actingUserId);
+    return this.#changeAllowlist(inboxId, "remove", entries, actingUserId);
   }
 }
