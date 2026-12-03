@@ -16,22 +16,19 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Grill the Provisioning and identity unit** (features 01, 05). Research
-step 5 is done: the [research note](identity-and-provisioning-contract.md)
-and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md). Follow the
-build path. The grilling takes the decisions listed in features 05 and 01
-(recommendations in the note). The first is how Banquinha's organization
-reaches us: `ctx.props` is fixed per binding, so it cannot name the
-organization (ADR 0004 is marked open). The spike adds: whether to cache
-credential lookups (42 ms per D1 read), a catch-up sweep on resume, and the
-inbox DO's provisioned marker. Before grilling, the RPC exposure fix
-(`#private` helpers) should be merged. Bring also the open items Ingestion
-left for unit 01:
-- inbox pause, resume and deletion (deletion must sweep the inbox's R2 prefix
-  after marking it inactive, ADR 0005);
-- the acting-user argument on policy RPCs (ADR 0004) and what Banquinha shows
-  from `listQuarantine`;
-- replacing the skeleton `listMessages` and `searchMessages` diagnostics.
+**Build the Provisioning and identity unit** (features 01, 05): spec
+[#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19), tickets
+#20–#29 (sub-issues with blocking links). `/implement` one ticket per fresh
+session, frontier first: **#20** (organization context, closed contract,
+control audit) blocks everything else; then #21, #22, #24, #25 and #26 can go
+in any order. The grilling (2026-12-03) settled every decision in ADRs 0001,
+0004–0007 and GLOSSARY.md.
+
+The next research is step 7 (agent read API), which the Agent API unit needs
+together with steps 8 and 9. That unit inherits from this grilling: MCP behind
+the same `authenticate()`, plain bearer tokens (whether claude.ai custom
+connectors need OAuth is unconfirmed), exact daily act budgets in the inbox
+DO, and the agent API's hostname (not `api`, a reserved name).
 
 ## Build pipeline
 
@@ -45,7 +42,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
-| Provisioning and identity | 01, 05 | 5 ✓ | **ready to grill** | — | — | — |
+| Provisioning and identity | 01, 05 | 5 ✓ | **tickets** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | — |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
@@ -72,11 +69,11 @@ specs build on it rather than starting over.
 
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
-| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | ready to grill | Researched and spiked; RPC surface drafted; deletion Workflow confirmed; resume catch-up and DO provisioned marker needed |
+| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | tickets (#19) | Grilled 2026-12-03: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
-| 05 | [Authentication and authorization](../features/05-auth.md) | ready to grill | Model decided (ADR 0006); token format and shared auth tested; organization identity open (ADR 0004) |
+| 05 | [Authentication and authorization](../features/05-auth.md) | tickets (#19) | Grilled 2026-12-03: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
@@ -92,13 +89,13 @@ specs build on it rather than starting over.
 
 | ADR | Decision | Status |
 | --- | --- | --- |
-| [0001](../adr/0001-catch-all-on-bnq-pt-apex.md) | Apex catch-all on `bnq.pt` to one Worker | accepted, confirmed by spike 0001 |
+| [0001](../adr/0001-catch-all-on-bnq-pt-apex.md) | Apex catch-all on `bnq.pt` to one Worker | accepted, confirmed by spike 0001; reserved names amended in the Provisioning and identity grilling |
 | [0002](../adr/0002-storage-split-d1-do-r2.md) | D1 control plane, a Durable Object per inbox, R2; EU storage | accepted, confirmed by spike 0002 |
 | [0003](../adr/0003-alchemy-and-effect.md) | Alchemy for infrastructure; Effect for HTTP, SQL, schemas | accepted, friction list checked in spike 0002 |
-| [0004](../adr/0004-banquinha-service-binding.md) | Banquinha provisions through a service binding | accepted, confirmed by spike 0002; organization identity reopened by step 5 |
-| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spikes 0003, 0004 and the Ingestion grilling |
-| [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details in step 5 |
-| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004 and the Ingestion grilling |
+| [0004](../adr/0004-banquinha-service-binding.md) | Banquinha provisions through a service binding | accepted, confirmed by spike 0002; amended in the Provisioning and identity grilling (organization as a context argument) |
+| [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spikes 0003, 0004, the Ingestion and the Provisioning and identity grillings |
+| [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details settled in the Provisioning and identity grilling |
+| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004, the Ingestion and the Provisioning and identity grillings |
 | [0008](../adr/0008-runtime-secrets-in-secrets-store.md) | Runtime secrets in Secrets Store, bound by reference | accepted, verified by probe |
 
 ## Spikes and research notes
@@ -152,7 +149,8 @@ Outbound mail [#1](https://github.com/Quick-Release/bnq-agent-inbox/issues/1),
 webhooks [#2](https://github.com/Quick-Release/bnq-agent-inbox/issues/2),
 claims and leases [#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3),
 operator path [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4),
-attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issues/16).
+attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issues/16),
+GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/bnq-agent-inbox/issues/30).
 `gh issue list --label deferred`.
 
 ## How to work
@@ -207,5 +205,6 @@ attachment scanning [#16](https://github.com/Quick-Release/bnq-agent-inbox/issue
 | 2026-12-02 | Ingestion built on archive PR #17: tickets #6–#15 implemented (GPT 6.2 Sol) and each reviewed (Claude); whole-PR review by Muse Wonder Full 1.0; ADRs 0004, 0005, 0007 amended along the way | `b25fa01` |
 | 2026-12-02 | Ingestion merged; unit shipped (not deployed); next up research step 5 | `e2eb481` |
 | 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with archive PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | `ae25d14` |
-| 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | `5f2faa1` |
-| 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `526d6e9` |
+| 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | `1b9fb62` |
+| 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `d140ede` |
+| 2026-12-03 | PRs #18 (RPC exposure fix) and #17 (step 5) merged; Provisioning and identity unit grilled (31 decisions; GLOSSARY.md gains organization, acting user, inbox status, tombstone, reserved name, credential; ADRs 0001, 0004–0007 amended); spec #19 and tickets #20–#29; deferred #30 | (this commit) |

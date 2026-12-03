@@ -5,6 +5,7 @@
 details researched in the
 [research note](../research/identity-and-provisioning-contract.md) (step 5, 2026-12-03) and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) (done the same day); decisions go to the
 Provisioning and identity grilling.
+Grilled 2026-12-03 (Provisioning and identity unit): decisions in ADRs 0004 and 0006; spec [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19), tickets #20–#29 (MCP and the message endpoints are in the Agent API unit).
 
 ## What it must do
 

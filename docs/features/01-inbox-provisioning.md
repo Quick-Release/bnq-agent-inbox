@@ -2,6 +2,7 @@
 
 **Status:** researched in the [research note](../research/identity-and-provisioning-contract.md)
 (step 5, 2026-12-03) and [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) (done the same day). Transport decided in [ADR 0004](../adr/0004-banquinha-service-binding.md).
+Grilled 2026-12-03 (Provisioning and identity unit): decisions in ADRs 0001, 0004, 0005 and 0007; spec [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19), tickets #20–#29.
 
 ## What it must do
 
