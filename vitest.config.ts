@@ -20,6 +20,13 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    test: { include: ["test/**/*.test.ts"], setupFiles: ["test/setup.ts"] },
+    test: {
+      include: ["test/**/*.test.ts"],
+      setupFiles: ["test/setup.ts"],
+      // The inbox Durable Object runs in the test's isolate, so workerd also
+      // reports each refusal it throws across RPC as an uncaught exception.
+      // The tests assert those refusals at the caller; ignore only them.
+      onUnhandledError: (error) => !isInboxRefusal(error),
+    },
   };
 });

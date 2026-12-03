@@ -182,8 +182,15 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
           Effect.provide(ControlLayer(this.env.CONTROL)),
         ),
       );
-      if (created.ok) note.recorded = true;
-      else delete note.target;
+      if (!created.ok) {
+        delete note.target;
+        return created;
+      }
+      // The Durable Object refuses every call until it is initialised (ADR
+      // 0005). A failure here throws, so the call returns `unavailable` and is
+      // audited again with that outcome after the batch's `ok` row.
+      await inboxStub(this.env, id).initialise();
+      note.recorded = true;
       return created;
     });
   }

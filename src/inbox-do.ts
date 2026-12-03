@@ -32,10 +32,21 @@ const QUARANTINE_CLEANUP_NEXT_BATCH_MS = 1_000;
  * No inbox Durable Object has been deployed yet, so the schema lives in one
  * initial migration, edited in place until the first deploy; after that,
  * never edit `1_init`: add numbered migrations.
+ *
+ * Migrations run only in `initialise()`, never in the constructor (ADR 0005).
  */
 const migrations = SqliteMigrator.fromRecord({
   "1_init": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // The provisioned marker (ADR 0005): one row, written by `initialise()`
+    // after the migrations; it moves one way, provisioned → deleting, and a
+    // missing row (or table) means not provisioned.
+    yield* sql`CREATE TABLE provisioning_marker (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      state TEXT NOT NULL CHECK (state IN ('provisioned', 'deleting')),
+      provisioned_at INTEGER NOT NULL,
+      deleting_at INTEGER
+    )`;
     // Every policy change is kept here, in the same object as the mail it
     // releases, so a change and its release are one transaction (ADR 0007).
     yield* sql`CREATE TABLE sender_policy_changes (
@@ -479,40 +490,104 @@ const releaseMessages = Effect.fnUntraced(function* (
   }
 });
 
+/**
+ * Why the inbox's Durable Object refused a call. A refusal is thrown, not
+ * returned: a call that meets it is a bug or a race with a deletion, and the
+ * queue consumer retries it. Within one Worker a throw across RPC logs `ok`
+ * (spike 0005, question 8). The `code` survives RPC.
+ */
+export type InboxRefusalCode = "inbox_not_provisioned" | "inbox_deleting" | "inbox_not_deleting";
+
+const refusal = (code: InboxRefusalCode, message: string) => Object.assign(new Error(message), { code });
+
+/** Where an inbox's Durable Object is in its life (ADR 0005); it only moves forward. */
+export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
+
 export class InboxDO extends DurableObject<Env> {
+  // Only the SQL client: migrations run in `initialise()`, so a stray call to
+  // an id that was never provisioned (or was purged) creates no schema.
   private readonly runtime;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const client = SqliteClient.layer({ storage: ctx.storage });
-    this.runtime = ManagedRuntime.make(
-      SqliteMigrator.layer({ loader: migrations }).pipe(Layer.provideMerge(client), Layer.orDie),
-    );
-    // Build the layer (and run migrations) before the first RPC is served.
-    ctx.blockConcurrencyWhile(() => this.runtime.runPromise(Effect.void));
+    this.runtime = ManagedRuntime.make(SqliteClient.layer({ storage: ctx.storage }));
   }
 
   /** Refuse to serve unless this object lives in the EU jurisdiction (ADR 0002). */
-  private assertEu(): void {
+  #assertEu(): void {
     if (this.ctx.id.jurisdiction !== "eu" && this.env.LOCAL_TEST !== "1") {
       throw new Error(`InboxDO outside EU jurisdiction: ${String(this.ctx.id.jurisdiction)}`);
     }
   }
 
-  private run<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
-    this.assertEu();
+  /** Reads the marker without writing anything, not even the schema. */
+  #state(): ProvisioningState {
+    const sql = this.ctx.storage.sql;
+    const table = sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'provisioning_marker'").toArray();
+    if (table.length === 0) return "not_provisioned";
+    const [marker] = sql.exec<{ state: "provisioned" | "deleting" }>("SELECT state FROM provisioning_marker WHERE id = 1").toArray();
+    return marker?.state ?? "not_provisioned";
+  }
+
+  /** Every method except the lifecycle ones runs only on a provisioned inbox. */
+  #assertProvisioned(): void {
+    this.#assertEu();
+    const state = this.#state();
+    if (state === "not_provisioned") throw refusal("inbox_not_provisioned", "inbox not provisioned");
+    if (state === "deleting") throw refusal("inbox_deleting", "inbox is being deleted");
+  }
+
+  #run<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
+    this.#assertProvisioned();
     return this.runtime.runPromise(effect);
   }
 
+  /**
+   * Runs the migrations and writes the provisioned marker; `createInbox`
+   * calls it after its D1 batch. Calling it again is harmless, and it never
+   * moves an inbox back from deleting.
+   */
+  async initialise(): Promise<void> {
+    this.#assertEu();
+    // The migrations yield between statements; hold other calls until the marker is written.
+    await this.ctx.blockConcurrencyWhile(() => this.runtime.runPromise(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* SqliteMigrator.run({ loader: migrations });
+      yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at) VALUES (1, 'provisioned', ${Date.now()})`;
+    })));
+  }
+
+  /** First step of a deletion (ADR 0005): from here on the inbox refuses ingestion and policy writes. */
+  markDeleting(): void {
+    this.#assertEu();
+    if (this.#state() !== "provisioned") return;
+    this.ctx.storage.sql.exec("UPDATE provisioning_marker SET state = 'deleting', deleting_at = ? WHERE id = 1", Date.now());
+  }
+
+  /**
+   * Deletes all of this object's storage (alarm included, from compatibility
+   * date 2026-02-24), then resets the object, so the call that purges fails.
+   * A purged or never-provisioned object has nothing to purge. Safe to retry.
+   */
+  async purge(): Promise<void> {
+    this.#assertEu();
+    const state = this.#state();
+    if (state === "not_provisioned") return;
+    if (state === "provisioned") throw refusal("inbox_not_deleting", "inbox must be marked deleting before purge");
+    await this.ctx.storage.deleteAll();
+    // The SQL client and this instance outlive the storage; start afresh.
+    this.ctx.abort("inbox purged");
+  }
+
   getSenderPolicy() {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(readSenderPolicy);
     }));
   }
 
   setPolicyMode(mode: PolicyMode, actor: PolicyActor, quota: IngestionLimits["storageQuota"]): Promise<QuotaState> {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const [policy] = yield* sql<{ mode: PolicyMode }>`SELECT mode FROM sender_policy WHERE id = 1`;
@@ -532,7 +607,7 @@ export class InboxDO extends DurableObject<Env> {
     actor: PolicyActor,
     quota: IngestionLimits["storageQuota"],
   ): Promise<QuotaState> {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const values = JSON.stringify(entries);
@@ -560,7 +635,7 @@ export class InboxDO extends DurableObject<Env> {
    */
   expireQuarantine(now: number, expirySeconds: number): Promise<number> {
     const storage = this.ctx.storage;
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         // Age is measured against the scheduled time; the cleanup time is real time.
@@ -584,7 +659,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   refreshQuota(quota: IngestionLimits["storageQuota"]): Promise<QuotaState> {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(refreshQuotaState(quota));
     }));
@@ -594,7 +669,7 @@ export class InboxDO extends DurableObject<Env> {
   ingest(input: IngestInput, limits: Pick<IngestionLimits, "storageQuota" | "quarantineBudget">): Promise<IngestResult> {
     const { storageQuota, quarantineBudget } = limits;
     const storage = this.ctx.storage;
-    return this.run(
+    return this.#run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(
@@ -657,7 +732,7 @@ export class InboxDO extends DurableObject<Env> {
 
   /** A replay of a stub can finish cleanup even after its raw object is gone. */
   replayQuarantineStub(id: string, quota: IngestionLimits["storageQuota"]): Promise<IngestResult | null> {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const [stub] = yield* sql<{ r2_key: string }>`SELECT r2_key FROM messages WHERE id = ${id} AND body_dropped = 1`;
       if (!stub) return null;
@@ -672,11 +747,13 @@ export class InboxDO extends DurableObject<Env> {
 
   /** Queue cleanup is immediate. The alarm also covers exhausted retries and late attachment writes. */
   async alarm(): Promise<void> {
-    this.assertEu();
+    this.#assertEu();
     const storage = this.ctx.storage;
+    // A deleting inbox's R2 prefix is purged by the deletion; nothing to clean up.
+    if (this.#state() !== "provisioned") return;
     // Keep an alarm scheduled even if R2 stays unavailable beyond the platform's automatic retries.
     await storage.setAlarm(Date.now() + QUARANTINE_CLEANUP_RETRY_MS);
-    const batch = await this.run(Effect.gen(function* () {
+    const batch = await this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup
         WHERE recheck_at <= ${Date.now()} ORDER BY recheck_at, prefix LIMIT ${QUARANTINE_CLEANUP_BATCH_SIZE}`;
@@ -693,7 +770,7 @@ export class InboxDO extends DurableObject<Env> {
         failed.push(prefix);
       }
     }
-    await this.run(Effect.gen(function* () {
+    await this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql.withTransaction(Effect.gen(function* () {
         if (deleted.length > 0) {
@@ -714,7 +791,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   missingMessages(ids: string[]): Promise<string[]> {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const missing: string[] = [];
       // Bound the size of each SQLite parameter even for a large inbox.
@@ -731,7 +808,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   getMessage(id: string): Promise<MessageRecord | null> {
-    return this.run(
+    return this.#run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const rows = yield* sql<Omit<MessageRecord, "auth_record" | "release" | "body_dropped" | "text_truncated" | "headers_truncated" | "attachments"> & {
@@ -777,7 +854,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   listQuarantine(limit: number, cursor?: QuarantineCursor) {
-    return this.run(Effect.gen(function* () {
+    return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const before = cursor ? sql`AND (received_at, id) < (${cursor.receivedAt}, ${cursor.id})` : sql``;
@@ -797,7 +874,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   list(): Promise<ReadonlyArray<MessageSummary>> {
-    return this.run(
+    return this.#run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<MessageSummary>`
@@ -809,7 +886,7 @@ export class InboxDO extends DurableObject<Env> {
 
   /** Null when the query is not valid FTS5 syntax (an expected failure, ADR 0004). */
   search(query: string): Promise<ReadonlyArray<{ readonly id: string; readonly subject: string }> | null> {
-    return this.run(
+    return this.#run(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<{ id: string; subject: string }>`
