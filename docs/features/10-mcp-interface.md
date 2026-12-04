@@ -1,6 +1,8 @@
 # 10 — MCP interface
 
-**Status:** not researched.
+**Status:** researched (step 9, 2026-12-04):
+[mcp-interface.md](../research/mcp-interface.md). Client checks in
+[spike 0006](../spikes/0006-agent-api-on-the-platform.md) (planned).
 
 ## What it must do
 
@@ -10,17 +12,43 @@ without custom HTTP code. Use the stateless `createMcpHandler` from the
 as the HTTP API (ADR 0006). Do not use Effect's MCP HTTP transport on Workers
 (in-memory sessions).
 
-## Open questions
+## What the research found
 
-- Tool input schemas from Effect Schema: the MCP SDK v2 accepts Standard
-  Schema with JSON Schema, and Effect has `toStandardJSONSchemaV1`; confirm by
-  running it.
-- Tool list: start from agentic-inbox's 13 tools minus `mailboxId` (see
-  `docs/research/cloudflare-agentic-inbox.md`).
-- How tool output marks untrusted fields (11).
+- **Plain bearer reaches the clients that matter.** claude.ai custom
+  connectors (web, Desktop, mobile, Cowork) accept a fixed
+  `Authorization: Bearer …` value through "Request headers" on every plan;
+  so do Claude Code, the Messages API MCP connector, Codex, Cursor and VS
+  Code. ChatGPT accepts only OAuth or no auth. A claude.ai connector's
+  authentication cannot be edited after it is added, so rotating its token
+  means removing and re-adding it (an Owner on Team and Enterprise). Sources
+  in the note §1.
+- **OAuth can come later on the same endpoint**, routed on the `bnqai_`
+  prefix. Until then a `401` must not carry `resource_metadata`, or clients
+  try an OAuth flow that does not exist.
+- **Transport:** MCP 2026-07-28 is stateless (no sessions, no `initialize`,
+  no GET stream, no batching). `@modelcontextprotocol/server` 2.4.0 serves it
+  plus a stateless lane for 2025-era clients; both worked in a local check.
+- **Auth gate:** our own gate in front of `createMcpHandler`, shared with
+  `/v1`, rather than `requireBearerAuth`: the SDK verifier cannot see the
+  client IP (the per-IP failed-auth limit) and refuses tokens without
+  `expiresAt`. The gate refuses JSON-RPC batch bodies (the 2025 lane still
+  accepts them), so one request cannot run many calls for one charge.
+- **Handler options** for a custom domain: `allowedHostnames`,
+  `allowedOriginHostnames: []`, `corsOptions: false` (the default allows any
+  origin).
+- **Schemas:** Effect Schema works as tool input and output schemas only
+  through `toStandardJSONSchemaV1(toStandardSchemaV1(s))`; use
+  `Schema.optionalKey`, not `optional` (ADR 0003).
+- **Tools** mirror the HTTP API; a per-principal tool list is allowed by the
+  spec, so act tools are registered only for principals with an `act` grant.
+  Annotations are set explicitly (the spec defaults `destructiveHint` and
+  `openWorldHint` to true). Not-found and no-grant give the same tool error.
+  No resources or prompts in v1; `/mcp` on the agent API's hostname.
 
-## Start from
+## Decisions for the grilling
 
-- MCP on Cloudflare (`createMcpHandler`): https://developers.cloudflare.com/agents/model-context-protocol/
-- `.claude/skills/agents-sdk/references/mcp.md`
-- MCP specification: https://modelcontextprotocol.io/specification
+Credential lifetime for claude.ai connectors (365 days recommended);
+ChatGPT unsupported in v1 or OAuth now; attachment bytes over MCP (metadata
+and the HTTP path recommended); keep the 2025 lane; `add_labels` and
+`remove_labels` or `set_labels`; the hostname (not `api`). Details in the
+note's "Decisions for the user".
