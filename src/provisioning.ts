@@ -293,16 +293,19 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>> {
     return this.#call("createInbox", ctx, input, decodeStrict(CreateInboxInput), async ({ ctx, input, note, auditRow }) => {
       const localPart = input.localPart.toLowerCase();
-      const purpose = cleanPurpose(input.purpose);
       note.details = { localPart, policyMode: input.policyMode ?? "allowlist", purposeLength: purposeLength(input.purpose) };
-      if (purpose === undefined) return INVALID_PURPOSE;
-      note.details = { ...note.details, purposeLength: purposeLength(purpose) };
 
+      // A retry gets the first call's inbox whatever its input (contract), so
+      // the lookup comes before the purpose is checked.
       const earlier = await this.#control(inboxByRequest(ctx.organizationId, ctx.requestId));
       if (earlier) {
         note.details = { ...note.details, localPart: earlier.local_part, retry: true };
         return this.#finishCreate(earlier, input.policyMode, note, auditRow);
       }
+
+      const purpose = cleanPurpose(input.purpose);
+      if (purpose === undefined) return INVALID_PURPOSE;
+      note.details = { ...note.details, purposeLength: purposeLength(purpose) };
 
       const verdict = await this.#addressVerdict("createInbox", localPart);
       if ("ok" in verdict) return verdict;
@@ -556,6 +559,12 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
+  // Policy writes are three steps: the D1 check, the DO write, the quota
+  // publish. A deleteInbox landing between the first two lets one change
+  // reach a deleted inbox's DO, which the deletion Workflow purges anyway
+  // (mail is refused from D1 and its grants are gone). A publish failure
+  // after the DO write answers `unavailable` for an applied change; every
+  // policy write is safe to repeat, so Banquinha's retry converges.
   #changeAllowlist(method: "addAllowlistEntries" | "removeAllowlistEntries", rawContext: unknown, rawInput: unknown) {
     return this.#call(method, rawContext, rawInput, decodeStrict(AllowlistEntriesInput), async ({ ctx, input, note }): Promise<ProvisioningResult<{}>> => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);

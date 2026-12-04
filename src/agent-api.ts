@@ -139,8 +139,14 @@ const isBlocked = (ip: string, now: number) => {
 const block = (ip: string, now: number) => {
   if (blockedUntil.size >= MAX_BLOCKED) {
     for (const [key, until] of blockedUntil) if (until <= now) blockedUntil.delete(key);
-    if (blockedUntil.size >= MAX_BLOCKED) blockedUntil.clear();
+    // Evict the oldest blocks, never all of them: a clear would let an
+    // attacker rotating addresses wipe its own blocks.
+    for (const key of blockedUntil.keys()) {
+      if (blockedUntil.size < MAX_BLOCKED) break;
+      blockedUntil.delete(key);
+    }
   }
+  blockedUntil.delete(ip);
   blockedUntil.set(ip, now + RETRY_AFTER_SECONDS * 1000);
 };
 
@@ -152,9 +158,12 @@ const AuthorizationLive = (env: Env) =>
         const ctx = yield* Effect.serviceOption(RequestContext).pipe(
           Effect.flatMap((option) => option._tag === "Some" ? Effect.succeed(option.value) : Effect.die("agent API called without its ExecutionContext")),
         );
-        const ip = request.headers["cf-connecting-ip"] ?? "unknown";
+        // Cloudflare sets this on every request from the internet. Without it
+        // (only internal callers) there is no address to count failures
+        // against, and one shared bucket would let one caller lock out all.
+        const ip = request.headers["cf-connecting-ip"];
         const now = Date.now();
-        if (isBlocked(ip, now)) return yield* new TooManyRequests({});
+        if (ip !== undefined && isBlocked(ip, now)) return yield* new TooManyRequests({});
 
         const result = yield* Effect.promise(() =>
           authenticate(env.CONTROL, Redacted.value(credential), {
@@ -165,6 +174,7 @@ const AuthorizationLive = (env: Env) =>
         );
         if (!result.ok) {
           log("agent_auth_failed", { reason: result.reason });
+          if (ip === undefined) return yield* new HttpApiError.Unauthorized();
           const { success } = yield* Effect.promise(() => env.AUTH_FAIL_LIMIT.limit({ key: ip }));
           if (!success) {
             block(ip, now);

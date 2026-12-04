@@ -27,11 +27,16 @@ export const ProvisioningContextV1 = Schema.Struct({
  */
 const LocalPart = Schema.String.check(Schema.isMaxLength(64));
 
-/** The purpose's length is checked after clean-up, by the methods (`inbox.ts`). */
+/**
+ * The purpose's length (1 to 500) is checked after clean-up, by the methods;
+ * this raw bound only keeps the clean-up and the audit cheap.
+ */
+const RawPurpose = Schema.String.check(Schema.isMaxLength(5_000));
+
 export const CreateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   localPart: LocalPart,
-  purpose: Schema.String,
+  purpose: RawPurpose,
   policyMode: Schema.optionalKey(Schema.Literals(POLICY_MODES)),
 });
 
@@ -48,7 +53,7 @@ export const ListInboxesInputV1 = Schema.Struct({
 export const UpdateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
-  purpose: Schema.String,
+  purpose: RawPurpose,
 });
 
 export const IsAddressAvailableInputV1 = Schema.Struct({
@@ -70,7 +75,7 @@ export const SetPolicyModeInputV1 = Schema.Struct({
 export const AllowlistEntriesInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
-  entries: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+  entries: Schema.Array(Schema.String.check(Schema.isMaxLength(320))).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
 });
 
 export const ListQuarantineInputV1 = Schema.Struct({
@@ -79,7 +84,7 @@ export const ListQuarantineInputV1 = Schema.Struct({
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
   cursor: Schema.optionalKey(Schema.Struct({
     receivedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    id: Schema.NonEmptyString,
+    id: Schema.NonEmptyString.check(Schema.isMaxLength(128)),
   })),
 });
 

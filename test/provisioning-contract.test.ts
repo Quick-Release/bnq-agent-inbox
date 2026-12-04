@@ -138,6 +138,20 @@ describe("provisioning contract", () => {
     }
   });
 
+  it("bounds every caller string before the methods clean or audit it", () => {
+    const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => Schemas.decodeStrict(schema);
+    const inboxId = crypto.randomUUID();
+    const purpose = (length: number) => "x".repeat(length);
+    expect(decode(Schemas.CreateInboxInputV1)({ schemaVersion: 1, localPart: "name", purpose: purpose(5_000) })).toBeDefined();
+    expect(decode(Schemas.CreateInboxInputV1)({ schemaVersion: 1, localPart: "name", purpose: purpose(5_001) })).toBeUndefined();
+    expect(decode(Schemas.UpdateInboxInputV1)({ schemaVersion: 1, inboxId, purpose: purpose(5_001) })).toBeUndefined();
+    expect(decode(Schemas.AllowlistEntriesInputV1)({ schemaVersion: 1, inboxId, entries: ["x".repeat(320)] })).toBeDefined();
+    expect(decode(Schemas.AllowlistEntriesInputV1)({ schemaVersion: 1, inboxId, entries: ["x".repeat(321)] })).toBeUndefined();
+    const cursor = (id: string) => ({ schemaVersion: 1, inboxId, cursor: { receivedAt: 0, id } });
+    expect(decode(Schemas.ListQuarantineInputV1)(cursor("m".repeat(128)))).toBeDefined();
+    expect(decode(Schemas.ListQuarantineInputV1)(cursor("m".repeat(129)))).toBeUndefined();
+  });
+
   it("checks ids against the contract's safe-id pattern and roles against its list", () => {
     const decode = Schemas.decodeStrict(Schemas.ProvisioningContextV1);
     const pattern = new RegExp(contractSourcePattern());

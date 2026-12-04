@@ -288,3 +288,38 @@ describe("updateInbox", () => {
     expect(ok(await orgA.getInbox(inbox.inboxId)).inbox.purpose).toBe(TEST_PURPOSE);
   });
 });
+
+describe("createInbox under retries and concurrency (review fixes)", () => {
+  it("returns the first call's inbox to a retry whose purpose is no longer valid", async () => {
+    const org = freshOrganization();
+    const requestId = crypto.randomUUID();
+    const first = ok(await org.createInbox(`registry-retry-purpose-${crypto.randomUUID().slice(0, 8)}`, {}, requestId));
+    for (const purpose of ["", " ", "x".repeat(501)]) {
+      expect(await org.createInbox("registry-whatever", { purpose }, requestId), JSON.stringify(purpose)).toEqual(first);
+    }
+  });
+
+  it("refuses a raw purpose over 5,000 characters before cleaning it, on create and update", async () => {
+    const org = freshOrganization();
+    const long = "x".repeat(5_001);
+    expect(await org.createInbox("registry-long-purpose", { purpose: long })).toEqual(failure("invalid_input", "invalid input"));
+    const inbox = await created(org, "registry-long-update");
+    expect(await org.updateInbox(inbox.inboxId, long)).toEqual(failure("invalid_input", "invalid input"));
+  });
+
+  it("gives an address to only one of two simultaneous creates", async () => {
+    const localPart = `registry-race-${crypto.randomUUID().slice(0, 8)}`;
+    const results = await Promise.all([freshOrganization().createInbox(localPart), freshOrganization().createInbox(localPart)]);
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(results.filter((result) => !result.ok)).toEqual([taken]);
+  });
+
+  it("does not let simultaneous creates pass the creates-per-day limit", async () => {
+    const org = freshOrganization();
+    const { inboxCreatesPerDay } = env.IDENTITY_LIMITS;
+    for (let i = 0; i < inboxCreatesPerDay - 1; i++) await created(org, `registry-cap-${crypto.randomUUID().slice(0, 8)}`);
+    const results = await Promise.all([0, 1, 2].map(() => org.createInbox(`registry-cap-${crypto.randomUUID().slice(0, 8)}`)));
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(await inboxCount(org.organizationId)).toBe(inboxCreatesPerDay);
+  });
+});

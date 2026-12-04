@@ -335,3 +335,14 @@ const contextOf = (org: TestOrganization) => ({
   schemaVersion: 1 as const, organizationId: org.organizationId, actorUserId: "user-a", actorRole: "admin" as const,
   impersonating: false, requestId: crypto.randomUUID(),
 });
+
+describe("credential cap under concurrency (review fix)", () => {
+  it("does not let simultaneous issues pass the two-live-credentials cap", async () => {
+    const org = freshOrganization();
+    const principalId = await newPrincipal(org);
+    await issued(org, principalId);
+    const results = await Promise.all([0, 1, 2].map(() => org.issueCredential(principalId)));
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    expect(ok(await org.listCredentials(principalId)).credentials).toHaveLength(2);
+  });
+});

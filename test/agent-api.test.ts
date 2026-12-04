@@ -218,6 +218,18 @@ describe("agent limits", () => {
     expect(keys).toEqual([limited.principalId, fine.principalId, limited.principalId]);
   });
 
+  it("never blocks requests without a client IP: they cannot share one bucket", async () => {
+    const { token } = await agent(freshOrganization());
+    const noIp = (bearer: string) =>
+      worker.fetch(
+        new Request("https://agents.example.test/v1/inboxes", { headers: { authorization: `Bearer ${bearer}` } }) as Request<unknown, IncomingRequestCfProperties>,
+        env,
+        createExecutionContext(),
+      );
+    for (let i = 0; i < 25; i++) await expectChallenge(await noIp(newToken().token));
+    expect((await noIp(token)).status).toBe(200);
+  });
+
   it("limits failed authentications per client IP, then refuses that IP before any D1 read", async () => {
     const ip = freshIp();
     const { token } = await agent(freshOrganization());
