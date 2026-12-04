@@ -1,0 +1,10 @@
+// Type-checks the probes: npx tsc -p spikes/agent-api/local-read-actions
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
+    "lib": ["es2024"]
+  },
+  "include": ["./*.ts", "../../../test/raw.d.ts"],
+  "exclude": ["./vitest.config.ts"]
+}
