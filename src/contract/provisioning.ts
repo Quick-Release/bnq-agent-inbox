@@ -148,8 +148,16 @@ export interface CreatePrincipalInputV1 {
   readonly description?: string;
 }
 
+export interface PrincipalCursorV1 {
+  readonly createdAt: number;
+  readonly principalId: string;
+}
+
 export interface ListPrincipalsInputV1 {
   readonly schemaVersion: 1;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: PrincipalCursorV1;
   /** Deleted principals are left out unless asked for. */
   readonly includeDeleted?: boolean;
 }
@@ -180,6 +188,20 @@ export interface CredentialRefInputV1 {
   readonly keyId: string;
 }
 
+export interface CredentialCursorV1 {
+  readonly createdAt: number;
+  readonly keyId: string;
+}
+
+/** A `PrincipalRefInputV1` is one too: the first page at the default size. */
+export interface ListCredentialsInputV1 {
+  readonly schemaVersion: 1;
+  readonly principalId: string;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: CredentialCursorV1;
+}
+
 export const GRANT_SCOPES = ["read", "act"] as const;
 /** `read`: list, search and read mail. `act`: change state, labels, decisions; needs `read` too (ADR 0006). */
 export type GrantScopeV1 = (typeof GRANT_SCOPES)[number];
@@ -201,10 +223,21 @@ export interface GrantRefInputV1 {
   readonly inboxId: string;
 }
 
-/** Exactly one of `principalId` or `inboxId`. */
+/**
+ * A grant's place in the listing order: its creation time, then the pair that
+ * names it. Replacing a grant's scopes keeps its `createdAt`, so a cursor stays
+ * valid across `setGrant`; a removed and re-set grant is a new one and comes later.
+ */
+export interface GrantCursorV1 {
+  readonly createdAt: number;
+  readonly principalId: string;
+  readonly inboxId: string;
+}
+
+/** Exactly one of `principalId` or `inboxId`. `limit` is 1 to 100, 50 when left out. */
 export type ListGrantsInputV1 =
-  | { readonly schemaVersion: 1; readonly principalId: string }
-  | { readonly schemaVersion: 1; readonly inboxId: string };
+  | { readonly schemaVersion: 1; readonly principalId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 }
+  | { readonly schemaVersion: 1; readonly inboxId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 };
 
 // Outputs
 
@@ -310,6 +343,7 @@ export interface CreatedPrincipalV1 {
 
 export interface PrincipalListV1 {
   readonly principals: ReadonlyArray<PrincipalV1>;
+  readonly nextCursor: PrincipalCursorV1 | null;
 }
 
 /** A credential as anyone may see it: its public key id, never the token or its hash. */
@@ -336,6 +370,7 @@ export interface RotatedCredentialV1 extends IssuedCredentialV1 {
 
 export interface CredentialListV1 {
   readonly credentials: ReadonlyArray<CredentialV1>;
+  readonly nextCursor: CredentialCursorV1 | null;
 }
 
 /** One principal's scopes on one inbox, `read` first. */
@@ -353,6 +388,7 @@ export interface GrantResultV1 {
 
 export interface GrantListV1 {
   readonly grants: ReadonlyArray<GrantV1>;
+  readonly nextCursor: GrantCursorV1 | null;
 }
 
 // Method table
@@ -401,8 +437,13 @@ export interface ProvisioningMethodsV1 {
   deleteInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<DeletedInboxV1>>;
   /** `invalid_state` for a deleted inbox. */
   getInboxStatus(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxStatusV1>>;
-  /** Idempotent per `requestId`: a retry gets the principal the first call created. `limit_reached` past 50 live principals. */
+  /**
+   * Idempotent per `requestId`: a retry gets the principal the first call
+   * created. `limit_reached` past 50 live principals or 20 creates in 24
+   * hours, deleted principals included.
+   */
   createPrincipal(ctx: ProvisioningContextV1, input: CreatePrincipalInputV1): Promise<ProvisioningResult<CreatedPrincipalV1>>;
+  /** Oldest first. */
   listPrincipals(ctx: ProvisioningContextV1, input: ListPrincipalsInputV1): Promise<ProvisioningResult<PrincipalListV1>>;
   /** Marks the principal deleted, revokes its credentials and removes its grants at once. `invalid_state` if already deleted. */
   deletePrincipal(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<{}>>;
@@ -419,8 +460,8 @@ export interface ProvisioningMethodsV1 {
   rotateCredential(ctx: ProvisioningContextV1, input: RotateCredentialInputV1): Promise<ProvisioningResult<RotatedCredentialV1>>;
   /** Takes effect on the next request. Revoking a revoked credential changes nothing and is `ok`. */
   revokeCredential(ctx: ProvisioningContextV1, input: CredentialRefInputV1): Promise<ProvisioningResult<{}>>;
-  /** Every credential of the principal, revoked and expired ones included. */
-  listCredentials(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<CredentialListV1>>;
+  /** Every credential of the principal, revoked and expired ones included; oldest first. */
+  listCredentials(ctx: ProvisioningContextV1, input: ListCredentialsInputV1): Promise<ProvisioningResult<CredentialListV1>>;
   /**
    * Creates or replaces the grant. The principal and the inbox must both be
    * the organization's (`not_found` otherwise); `invalid_state` for a deleted

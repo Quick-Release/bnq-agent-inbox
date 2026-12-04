@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import type { GrantScopeV1, InboxCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
+import type { CredentialCursorV1, GrantCursorV1, GrantScopeV1, InboxCursorV1, PrincipalCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 
 /** A valid context for one organization, as Banquinha's dashboard builds it; a fresh `requestId` per call. */
@@ -51,18 +51,23 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
     getInboxStatus: (inboxId: string) => binding.getInboxStatus(ctx(), { schemaVersion: 1, inboxId }),
     createPrincipal: (name: string, more: { readonly description?: string } = {}, requestId?: string) =>
       binding.createPrincipal(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, name, ...more }),
-    listPrincipals: (more: { readonly includeDeleted?: boolean } = {}) => binding.listPrincipals(ctx(), { schemaVersion: 1, ...more }),
+    listPrincipals: (more: { readonly limit?: number; readonly cursor?: PrincipalCursorV1; readonly includeDeleted?: boolean } = {}) =>
+      binding.listPrincipals(ctx(), { schemaVersion: 1, ...more }),
     deletePrincipal: (principalId: string) => binding.deletePrincipal(ctx(), { schemaVersion: 1, principalId }),
     issueCredential: (principalId: string, more: { readonly label?: string; readonly ttlDays?: number } = {}) =>
       binding.issueCredential(ctx(), { schemaVersion: 1, principalId, ...more }),
     rotateCredential: (keyId: string, more: { readonly overlapSeconds?: number } = {}) =>
       binding.rotateCredential(ctx(), { schemaVersion: 1, keyId, ...more }),
     revokeCredential: (keyId: string) => binding.revokeCredential(ctx(), { schemaVersion: 1, keyId }),
-    listCredentials: (principalId: string) => binding.listCredentials(ctx(), { schemaVersion: 1, principalId }),
+    listCredentials: (principalId: string, page: { readonly limit?: number; readonly cursor?: CredentialCursorV1 } = {}) =>
+      binding.listCredentials(ctx(), { schemaVersion: 1, principalId, ...page }),
     setGrant: (principalId: string, inboxId: string, scopes: ReadonlyArray<GrantScopeV1>) =>
       binding.setGrant(ctx(), { schemaVersion: 1, principalId, inboxId, scopes }),
     removeGrant: (principalId: string, inboxId: string) => binding.removeGrant(ctx(), { schemaVersion: 1, principalId, inboxId }),
-    listGrants: (by: { readonly principalId: string } | { readonly inboxId: string }) => binding.listGrants(ctx(), { schemaVersion: 1, ...by }),
+    listGrants: (
+      by: { readonly principalId: string } | { readonly inboxId: string },
+      page: { readonly limit?: number; readonly cursor?: GrantCursorV1 } = {},
+    ) => binding.listGrants(ctx(), { schemaVersion: 1, ...by, ...page }),
   };
 };
 

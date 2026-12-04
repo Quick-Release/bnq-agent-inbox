@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "cf119e82254ff20fc30b302229d6a64392268caad3dcc8c34a19951c047e41b2";
+const CONTRACT_SHA256 = "0421cca699fac37ebe05025680db33647ef1922646c191a5a4947b0e1f02fac1";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -35,12 +35,13 @@ const typeChecks: {
   issueCredential: Same<typeof Schemas.IssueCredentialInputV1.Type, Contract.IssueCredentialInputV1>;
   rotateCredential: Same<typeof Schemas.RotateCredentialInputV1.Type, Contract.RotateCredentialInputV1>;
   credentialRef: Same<typeof Schemas.CredentialRefInputV1.Type, Contract.CredentialRefInputV1>;
+  listCredentials: Same<typeof Schemas.ListCredentialsInputV1.Type, Contract.ListCredentialsInputV1>;
   setGrant: Same<typeof Schemas.SetGrantInputV1.Type, Contract.SetGrantInputV1>;
   grantRef: Same<typeof Schemas.GrantRefInputV1.Type, Contract.GrantRefInputV1>;
   listGrants: Same<typeof Schemas.ListGrantsInputV1.Type, Contract.ListGrantsInputV1>;
 } = {
   context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
-  createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true,
+  createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true,
 };
 
@@ -89,7 +90,11 @@ const examples: ReadonlyArray<{
     name: "createPrincipal", schema: Schemas.CreatePrincipalInputV1,
     value: { schemaVersion: 1, name: "Invoice agent", description: "" }, optional: ["description"],
   },
-  { name: "listPrincipals", schema: Schemas.ListPrincipalsInputV1, value: { schemaVersion: 1, includeDeleted: true }, optional: ["includeDeleted"] },
+  {
+    name: "listPrincipals", schema: Schemas.ListPrincipalsInputV1,
+    value: { schemaVersion: 1, limit: 100, cursor: { createdAt: 0, principalId: "p" }, includeDeleted: true },
+    optional: ["limit", "cursor", "includeDeleted"],
+  },
   { name: "principalRef", schema: Schemas.PrincipalRefInputV1, value: { schemaVersion: 1, principalId: crypto.randomUUID() }, optional: [] },
   {
     name: "issueCredential", schema: Schemas.IssueCredentialInputV1,
@@ -101,6 +106,11 @@ const examples: ReadonlyArray<{
   },
   { name: "credentialRef", schema: Schemas.CredentialRefInputV1, value: { schemaVersion: 1, keyId: "0123456789az" }, optional: [] },
   {
+    name: "listCredentials", schema: Schemas.ListCredentialsInputV1,
+    value: { schemaVersion: 1, principalId: crypto.randomUUID(), limit: 1, cursor: { createdAt: 0, keyId: "0123456789az" } },
+    optional: ["limit", "cursor"],
+  },
+  {
     name: "setGrant", schema: Schemas.SetGrantInputV1,
     value: { schemaVersion: 1, principalId: crypto.randomUUID(), inboxId: crypto.randomUUID(), scopes: ["read", "act"] }, optional: [],
   },
@@ -108,8 +118,16 @@ const examples: ReadonlyArray<{
     name: "grantRef", schema: Schemas.GrantRefInputV1,
     value: { schemaVersion: 1, principalId: crypto.randomUUID(), inboxId: crypto.randomUUID() }, optional: [],
   },
-  { name: "listGrants by principal", schema: Schemas.ListGrantsInputV1, value: { schemaVersion: 1, principalId: crypto.randomUUID() }, optional: [] },
-  { name: "listGrants by inbox", schema: Schemas.ListGrantsInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID() }, optional: [] },
+  {
+    name: "listGrants by principal", schema: Schemas.ListGrantsInputV1,
+    value: { schemaVersion: 1, principalId: crypto.randomUUID(), limit: 100, cursor: { createdAt: 0, principalId: "p", inboxId: "i" } },
+    optional: ["limit", "cursor"],
+  },
+  {
+    name: "listGrants by inbox", schema: Schemas.ListGrantsInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), limit: 1, cursor: { createdAt: 0, principalId: "p", inboxId: "i" } },
+    optional: ["limit", "cursor"],
+  },
 ];
 
 describe("provisioning contract", () => {

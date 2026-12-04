@@ -97,7 +97,9 @@ and an inbox of the same organization, on an active or paused inbox, never a
 deleted one. Deleting a principal marks it deleted (the row stays for the
 audit) and, in the same batch, revokes its credentials and removes its
 grants. A principal left without grants stays valid and simply sees no
-inboxes.
+inboxes. Principal creates are capped at 20 per organization in any 24 hours,
+deleted ones included (config, like inbox creates), and `listPrincipals`,
+`listCredentials` and `listGrants` are paged like `listInboxes` (#33).
 
 **Failed authentications per IP** (settled while building, 2026-12-03). A
 Rate Limiting binding cannot be checked without counting a request, so each

@@ -31,6 +31,7 @@ import {
   type GrantResultV1,
   type GrantScopeV1,
   type GrantV1,
+  type ListCredentialsInputV1,
   type ListGrantsInputV1,
   type SetGrantInputV1,
   type IssueCredentialInputV1,
@@ -80,6 +81,7 @@ import {
   CreatePrincipalInputV1 as CreatePrincipalInput,
   CredentialRefInputV1 as CredentialRefInput,
   GrantRefInputV1 as GrantRefInput,
+  ListCredentialsInputV1 as ListCredentialsInput,
   ListGrantsInputV1 as ListGrantsInput,
   SetGrantInputV1 as SetGrantInput,
   IssueCredentialInputV1 as IssueCredentialInput,
@@ -103,7 +105,8 @@ import { normaliseAllowlistEntry } from "./sender-policy.ts";
 import { newToken, tokenHash } from "./token.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
-const DEFAULT_INBOX_PAGE = 50;
+/** The default page of every listing: inboxes, principals, credentials and grants. */
+const DEFAULT_PAGE = 50;
 const WRITE_ROLES: ReadonlySet<string> = new Set(["owner", "admin"]);
 
 const decodeContext = decodeStrict(ProvisioningContext);
@@ -386,7 +389,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
 
   listInboxes(ctx: ProvisioningContextV1, input: ListInboxesInputV1): Promise<ProvisioningResult<InboxListV1>> {
     return this.#call("listInboxes", ctx, input, decodeStrict(ListInboxesInput), async ({ ctx, input, note }) => {
-      const limit = input.limit ?? DEFAULT_INBOX_PAGE;
+      const limit = input.limit ?? DEFAULT_PAGE;
       const includeDeleted = input.includeDeleted ?? false;
       note.details = { limit, includeDeleted };
       const rows = await this.#control(listInboxes(ctx.organizationId, {
@@ -524,9 +527,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!row) return NOT_FOUND;
       let deleted = row;
       if (row.status !== "deleted") {
-        const grants = await this.#control(Grants.listGrants({ inboxId: row.id }));
+        const grantsRemoved = await this.#control(Grants.grantCount({ inboxId: row.id }));
         const now = Date.now();
-        note.details = { localPart: row.local_part, previousStatus: row.status, grantsRemoved: grants.length };
+        note.details = { localPart: row.local_part, previousStatus: row.status, grantsRemoved };
         if (await this.#control(deleteInbox(row.id, now, auditRow("ok", now)))) {
           note.recorded = true;
           deleted = { ...row, status: "deleted", deleted_at: now };
@@ -610,25 +613,32 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return credential?.organization_id === ctx.organizationId ? credential : undefined;
   }
 
-  /** Idempotent per (organization, `requestId`); the limit counts principals not deleted. */
+  /**
+   * Idempotent per (organization, `requestId`). Limits: principals not
+   * deleted, and creates in 24 hours, deleted principals included, so a
+   * create and delete loop cannot grow the control plane without bound.
+   */
   createPrincipal(ctx: ProvisioningContextV1, input: CreatePrincipalInputV1): Promise<ProvisioningResult<CreatedPrincipalV1>> {
     return this.#call("createPrincipal", ctx, input, decodeStrict(CreatePrincipalInput), async ({ ctx, input, note, auditRow }) => {
       const id = crypto.randomUUID();
       const now = Date.now();
       note.target = { type: "principal", id };
       note.details = { name: input.name, descriptionLength: input.description?.length ?? 0 };
-      const { created, principal } = await this.#control(Principals.createPrincipal({
+      const { principalsPerOrganization, principalCreatesPerDay } = this.env.IDENTITY_LIMITS;
+      const { created, principal, limit } = await this.#control(Principals.createPrincipal({
         id,
         organizationId: ctx.organizationId,
         name: input.name,
         description: input.description ?? null,
         requestId: ctx.requestId,
         now,
-        limit: this.env.IDENTITY_LIMITS.principalsPerOrganization,
+        limits: { principals: principalsPerOrganization, createsPerDay: principalCreatesPerDay, dayMs: DAY_MS },
       }, auditRow("ok", now)));
       if (!principal) {
         delete note.target;
-        return fail("limit_reached", "organization has the maximum number of principals");
+        return limit === "principals"
+          ? fail("limit_reached", "organization has the maximum number of principals")
+          : fail("limit_reached", `organization has made the maximum of ${principalCreatesPerDay} principal creates in 24 hours`);
       }
       if (created) note.recorded = true;
       else {
@@ -640,9 +650,22 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   }
 
   listPrincipals(ctx: ProvisioningContextV1, input: ListPrincipalsInputV1): Promise<ProvisioningResult<PrincipalListV1>> {
-    return this.#call("listPrincipals", ctx, input, decodeStrict(ListPrincipalsInput), async ({ ctx, input }) => {
-      const rows = await this.#control(Principals.listPrincipals(ctx.organizationId, input.includeDeleted ?? false));
-      return { ok: true, principals: rows.map(principalView) };
+    return this.#call("listPrincipals", ctx, input, decodeStrict(ListPrincipalsInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_PAGE;
+      const includeDeleted = input.includeDeleted ?? false;
+      note.details = { limit, includeDeleted };
+      const rows = await this.#control(Principals.listPrincipals(ctx.organizationId, {
+        limit,
+        includeDeleted,
+        ...(input.cursor === undefined ? {} : { after: input.cursor }),
+      }));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        principals: page.map(principalView),
+        nextCursor: rows.length > limit && last ? { createdAt: last.created_at, principalId: last.id } : null,
+      };
     });
   }
 
@@ -655,14 +678,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
       if (!principal) return PRINCIPAL_NOT_FOUND;
       if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
-      const credentials = await this.#control(Principals.credentialsOf(principal.id));
-      const grants = await this.#control(Grants.listGrants({ principalId: principal.id }));
+      const credentialsRevoked = await this.#control(Principals.unrevokedCredentialCount(principal.id));
+      const grantsRemoved = await this.#control(Grants.grantCount({ principalId: principal.id }));
       const now = Date.now();
-      note.details = {
-        name: principal.name,
-        credentialsRevoked: credentials.filter((c) => c.revoked_at === null).length,
-        grantsRemoved: grants.length,
-      };
+      note.details = { name: principal.name, credentialsRevoked, grantsRemoved };
       if (!await this.#control(Principals.deletePrincipal(principal.id, now, auditRow("ok", now)))) {
         delete note.details;
         return PRINCIPAL_DELETED;
@@ -749,12 +768,23 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
-  listCredentials(ctx: ProvisioningContextV1, input: PrincipalRefInputV1): Promise<ProvisioningResult<CredentialListV1>> {
-    return this.#call("listCredentials", ctx, input, decodeStrict(PrincipalRefInput), async ({ ctx, input, note }) => {
+  listCredentials(ctx: ProvisioningContextV1, input: ListCredentialsInputV1): Promise<ProvisioningResult<CredentialListV1>> {
+    return this.#call("listCredentials", ctx, input, decodeStrict(ListCredentialsInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_PAGE;
       const principal = await this.#ownedPrincipal(ctx, input.principalId, note);
+      note.details = { limit };
       if (!principal) return PRINCIPAL_NOT_FOUND;
-      const rows = await this.#control(Principals.credentialsOf(principal.id));
-      return { ok: true, credentials: rows.map((row) => credentialView(rowView(row))) };
+      const rows = await this.#control(Principals.credentialsOf(principal.id, {
+        limit,
+        ...(input.cursor === undefined ? {} : { after: input.cursor }),
+      }));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        credentials: page.map((row) => credentialView(rowView(row))),
+        nextCursor: rows.length > limit && last ? { createdAt: last.created_at, keyId: last.key_id } : null,
+      };
     });
   }
 
@@ -823,16 +853,31 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
-  /** By principal or by inbox, oldest first. */
+  /**
+   * By principal or by inbox, oldest first. The cursor is the last grant's
+   * (createdAt, principalId, inboxId): `setGrant` keeps `createdAt` when it
+   * replaces scopes, so a grant keeps its place between pages.
+   */
   listGrants(ctx: ProvisioningContextV1, input: ListGrantsInputV1): Promise<ProvisioningResult<GrantListV1>> {
     return this.#call("listGrants", ctx, input, decodeStrict(ListGrantsInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_PAGE;
       if ("principalId" in input) {
         if (!await this.#ownedPrincipal(ctx, input.principalId, note)) return PRINCIPAL_NOT_FOUND;
       } else if (!await this.#ownedInbox(ctx, input.inboxId, note)) {
         return NOT_FOUND;
       }
-      const rows = await this.#control(Grants.listGrants("principalId" in input ? { principalId: input.principalId } : { inboxId: input.inboxId }));
-      return { ok: true, grants: rows.map(grantView) };
+      note.details = { limit };
+      const rows = await this.#control(Grants.listGrants(
+        "principalId" in input ? { principalId: input.principalId } : { inboxId: input.inboxId },
+        { limit, ...(input.cursor === undefined ? {} : { after: input.cursor }) },
+      ));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        grants: page.map(grantView),
+        nextCursor: rows.length > limit && last ? { createdAt: last.created_at, principalId: last.principal_id, inboxId: last.inbox_id } : null,
+      };
     });
   }
 }

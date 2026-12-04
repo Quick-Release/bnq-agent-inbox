@@ -71,20 +71,49 @@ export const removeGrant = (principalId: string, inboxId: string, audit: AuditRo
     return removed.length === 1;
   });
 
+/** Where a page of grants starts: after this grant in (created_at, principal_id, inbox_id) order. */
+export interface GrantPosition {
+  readonly createdAt: number;
+  readonly principalId: string;
+  readonly inboxId: string;
+}
+
 /**
- * One principal's or one inbox's grants, oldest first. Grants of deleted
- * principals and on deleted or half-created inboxes are left out, though the
- * deletes remove them anyway.
+ * One page of one principal's or one inbox's grants, oldest first; `limit + 1`
+ * rows tell whether more follow. Grants of deleted principals and on deleted
+ * or half-created inboxes are left out, though the deletes remove them anyway.
+ *
+ * The order is (created_at, principal_id, inbox_id): the pair is the primary
+ * key, so the order is total, and `setGrant` keeps `created_at` when it
+ * replaces scopes, so a grant does not move between pages.
  */
-export const listGrants = (by: { readonly principalId: string } | { readonly inboxId: string }) =>
+export const listGrants = (
+  by: { readonly principalId: string } | { readonly inboxId: string },
+  page: { readonly limit: number; readonly after?: GrantPosition },
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const filter = "principalId" in by ? sql`g.principal_id = ${by.principalId}` : sql`g.inbox_id = ${by.inboxId}`;
+    const after = page.after;
+    const createdAt = after?.createdAt ?? 0;
+    const principalId = after?.principalId ?? "";
     return yield* sql<GrantRow>`SELECT ${sql.literal(GRANT_COLUMNS)} FROM grants g
       JOIN principals p ON p.id = g.principal_id
       JOIN inboxes i ON i.id = g.inbox_id
       WHERE ${filter} AND p.deleted_at IS NULL AND i.provisioned_at IS NOT NULL AND i.status != 'deleted'
-      ORDER BY g.created_at, g.principal_id, g.inbox_id`;
+        AND (${after === undefined ? 1 : 0} = 1 OR g.created_at > ${createdAt}
+          OR (g.created_at = ${createdAt} AND (g.principal_id > ${principalId}
+            OR (g.principal_id = ${principalId} AND g.inbox_id > ${after?.inboxId ?? ""}))))
+      ORDER BY g.created_at, g.principal_id, g.inbox_id LIMIT ${page.limit + 1}`;
+  });
+
+/** How many grants a delete of this principal or inbox removes, for its audit row. */
+export const grantCount = (by: { readonly principalId: string } | { readonly inboxId: string }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const filter = "principalId" in by ? sql`principal_id = ${by.principalId}` : sql`inbox_id = ${by.inboxId}`;
+    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM grants WHERE ${filter}`;
+    return rows[0]?.n ?? 0;
   });
 
 /** The `DELETE` for a principal's grants, for the batch that deletes the principal. */

@@ -49,8 +49,8 @@ describe("grants", () => {
     expect(second).toEqual({ ...first, scopes: ["read", "act"], updatedAt: expect.any(Number) });
     expect(second.updatedAt).toBeGreaterThanOrEqual(first.createdAt);
 
-    expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [second] });
-    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [second] });
+    expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [second], nextCursor: null });
+    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [second], nextCursor: null });
 
     const target = { target_type: "grant", target_id: `${principalId}/${inboxId}`, outcome: "ok" };
     expect(await auditRows(org.organizationId, "setGrant")).toEqual([
@@ -126,8 +126,8 @@ describe("grants", () => {
     ok(await org.setGrant(principalId, deleted, ["read"]));
     ok(await org.deleteInbox(deleted));
     expect(await grantRows("inbox_id", deleted)).toEqual([]);
-    expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [keptGrant] });
-    expect(await org.listGrants({ inboxId: deleted })).toEqual({ ok: true, grants: [] });
+    expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [keptGrant], nextCursor: null });
+    expect(await org.listGrants({ inboxId: deleted })).toEqual({ ok: true, grants: [], nextCursor: null });
   });
 
   it("removes a grant; removing it again changes nothing and is ok", async () => {
@@ -137,7 +137,7 @@ describe("grants", () => {
     ok(await org.setGrant(principalId, inboxId, ["read", "act"]));
 
     expect(await org.removeGrant(principalId, inboxId)).toEqual({ ok: true });
-    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [] });
+    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [], nextCursor: null });
     expect(await org.removeGrant(principalId, inboxId)).toEqual({ ok: true });
     expect(await org.removeGrant(principalId, crypto.randomUUID())).toEqual(notFound);
 
@@ -157,8 +157,8 @@ describe("grants", () => {
     const stayingGrant = ok(await org.setGrant(staying, inboxId, ["read"])).grant;
 
     expect(await org.deletePrincipal(leaving)).toEqual({ ok: true });
-    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [stayingGrant] });
-    expect(await org.listGrants({ principalId: leaving })).toEqual({ ok: true, grants: [] });
+    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [stayingGrant], nextCursor: null });
+    expect(await org.listGrants({ principalId: leaving })).toEqual({ ok: true, grants: [], nextCursor: null });
     expect(await grantRows("principal_id", leaving)).toEqual([]);
     expect((await auditRows(org.organizationId, "deletePrincipal"))[0]!.details)
       .toBe(JSON.stringify({ name: "leaving", credentialsRevoked: 0, grantsRemoved: 1 }));
@@ -185,5 +185,62 @@ describe("grants", () => {
     const ctx = contextFor(org.organizationId);
     expect(await env.PROVISIONING.listGrants(ctx, { schemaVersion: 1, principalId, inboxId } as never)).toEqual(invalidInput);
     expect(await env.PROVISIONING.listGrants(ctx, { schemaVersion: 1 } as never)).toEqual(invalidInput);
+  });
+});
+
+describe("paged grant listings (#33)", () => {
+  /** Every page of `listGrants(by)` at `limit`, as `principalId/inboxId` pairs. */
+  const pages = async (org: TestOrganization, by: { readonly principalId: string } | { readonly inboxId: string }, limit: number) => {
+    const seen: string[] = [];
+    const sizes: number[] = [];
+    let page = ok(await org.listGrants(by, { limit }));
+    for (;;) {
+      seen.push(...page.grants.map((g) => `${g.principalId}/${g.inboxId}`));
+      sizes.push(page.grants.length);
+      if (page.nextCursor === null) return { seen, sizes };
+      const last = page.grants.at(-1)!;
+      expect(page.nextCursor).toEqual({ createdAt: last.createdAt, principalId: last.principalId, inboxId: last.inboxId });
+      page = ok(await org.listGrants(by, { limit, cursor: page.nextCursor }));
+    }
+  };
+
+  it("pages one principal's grants oldest first, skipping deleted inboxes, with ties broken by the pair", async () => {
+    const org = freshOrganization();
+    const principalId = await newPrincipal(org);
+    const other = await newPrincipal(org, "other");
+    const inboxes: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      inboxes.push(await newInbox(org));
+      ok(await org.setGrant(principalId, inboxes[i]!, ["read"]));
+      ok(await org.setGrant(other, inboxes[i]!, ["read"]));
+    }
+    // Two grants created in the same millisecond: ordered by inbox id here.
+    await env.CONTROL.prepare("UPDATE grants SET created_at = 1000 WHERE principal_id = ? AND inbox_id IN (?, ?)")
+      .bind(principalId, inboxes[0], inboxes[1]).run();
+    ok(await org.deleteInbox(inboxes[4]!));
+    // Replacing scopes keeps a grant's place.
+    ok(await org.setGrant(principalId, inboxes[2]!, ["read", "act"]));
+    const expected = [...inboxes.slice(0, 2).sort(), inboxes[2]!, inboxes[3]!, inboxes[5]!].map((inbox) => `${principalId}/${inbox}`);
+
+    expect(await pages(org, { principalId }, 2)).toEqual({ seen: expected, sizes: [2, 2, 1] });
+    expect(await pages(org, { principalId }, 5)).toEqual({ seen: expected, sizes: [5] });
+    expect(await pages(org, { principalId }, 1)).toEqual({ seen: expected, sizes: [1, 1, 1, 1, 1] });
+    expect(ok(await org.listGrants({ principalId })).nextCursor).toBeNull();
+  });
+
+  it("pages one inbox's grants, skipping deleted principals", async () => {
+    const org = freshOrganization();
+    const inboxId = await newInbox(org);
+    const otherInbox = await newInbox(org);
+    const principals: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      principals.push(await newPrincipal(org, `agent-${i}`));
+      ok(await org.setGrant(principals[i]!, inboxId, ["read"]));
+      ok(await org.setGrant(principals[i]!, otherInbox, ["read"]));
+    }
+    ok(await org.deletePrincipal(principals[1]!));
+    const expected = principals.filter((_, i) => i !== 1).map((principal) => `${principal}/${inboxId}`);
+    expect(await pages(org, { inboxId }, 3)).toEqual({ seen: expected, sizes: [3, 1] });
+    expect(await pages(org, { inboxId }, 4)).toEqual({ seen: expected, sizes: [4] });
   });
 });

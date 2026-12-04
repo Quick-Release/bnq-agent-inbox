@@ -7,6 +7,7 @@ export const identityLimits = {
   inboxesPerOrganization: 50,
   inboxCreatesPerDay: 20,
   principalsPerOrganization: 50,
+  principalCreatesPerDay: 20,
   liveCredentialsPerPrincipal: 2,
   credentialLifetimeDays: { default: 90, max: 365 },
   rotationOverlapSeconds: { default: DAY_SECONDS, max: 7 * DAY_SECONDS },

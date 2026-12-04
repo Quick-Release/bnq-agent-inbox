@@ -15,6 +15,8 @@ CREATE TABLE principals (
 );
 
 CREATE INDEX principals_organization ON principals(organization_id, deleted_at);
+-- Pages of listPrincipals, and the creates-per-day count.
+CREATE INDEX principals_organization_created ON principals(organization_id, created_at, id);
 
 -- `key_id` is the token's public part; only SHA-256(token) is stored, never
 -- the token. Revocation and expiry are checked on every request (no cache).

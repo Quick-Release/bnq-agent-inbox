@@ -83,17 +83,21 @@ confirms the platform behaviour they rely on.
   (with `includeDeleted`); status, policy, quarantine, pause, resume, update
   and `setGrant` calls on it answer `invalid_state`.
   Agent principals ([ADR 0006](docs/adr/0006-agent-identity-and-credentials.md)):
-  `createPrincipal` (idempotent per `requestId`, at most 50 not deleted per
-  organization), `listPrincipals`, `deletePrincipal` (marks it deleted,
+  `createPrincipal` (idempotent per `requestId`, at most 50 not deleted and 20
+  creates in 24 hours per organization, deleted ones included), `listPrincipals`
+  (deleted ones only with `includeDeleted`), `deletePrincipal` (marks it deleted,
   revokes its credentials and removes its grants in one batch). Credentials are `bnqai_` tokens
   stored only as SHA-256: `issueCredential` (90 days by default, 365 at most)
   and `rotateCredential` (the old one keeps working for the overlap, 24 hours
   by default, 7 days at most) are the only replies with a token;
-  `revokeCredential`, and `listCredentials` with key ids, never a hash. A
+  `revokeCredential`, and `listCredentials` with key ids, never a hash, revoked
+  and expired ones included. A
   principal has at most two live credentials. Grants join a principal and an
   active or paused inbox of the same organization: `setGrant` (`read`, or
   `read` and `act`; it replaces any earlier scopes), `removeGrant` and
-  `listGrants` by principal or by inbox. The numbers are config in
+  `listGrants` by principal or by inbox. The three listings page like
+  `listInboxes` (oldest first, `limit` 1–100, default 50, with a `nextCursor`;
+  a grant's cursor is its creation time and its principal and inbox ids). The numbers are config in
   [`identity-limits.ts`](identity-limits.ts). Every call, refusals included, writes
   one `control_audit` row in D1, with key ids and expiries, never a token or hash,
   and a grant's old and new scopes.

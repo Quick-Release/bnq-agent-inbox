@@ -40,13 +40,15 @@ export const CreateInboxInputV1 = Schema.Struct({
   policyMode: Schema.optionalKey(Schema.Literals(POLICY_MODES)),
 });
 
+/** A page size: 1 to 100; each method has its default. */
+const PageLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+
+const Timestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
 export const ListInboxesInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-  cursor: Schema.optionalKey(Schema.Struct({
-    createdAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-    inboxId: SafeId,
-  })),
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, inboxId: SafeId })),
   includeDeleted: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -81,9 +83,9 @@ export const AllowlistEntriesInputV1 = Schema.Struct({
 export const ListQuarantineInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
-  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  limit: Schema.optionalKey(PageLimit),
   cursor: Schema.optionalKey(Schema.Struct({
-    receivedAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    receivedAt: Timestamp,
     id: Schema.NonEmptyString.check(Schema.isMaxLength(128)),
   })),
 });
@@ -102,6 +104,8 @@ export const CreatePrincipalInputV1 = Schema.Struct({
 
 export const ListPrincipalsInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, principalId: SafeId })),
   includeDeleted: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -129,6 +133,13 @@ export const CredentialRefInputV1 = Schema.Struct({
   keyId: KeyId,
 });
 
+export const ListCredentialsInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  principalId: SafeId,
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, keyId: KeyId })),
+});
+
 /** One or two scopes; that each appears once and `act` comes with `read` is checked by `setGrant`. */
 export const SetGrantInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -143,10 +154,15 @@ export const GrantRefInputV1 = Schema.Struct({
   inboxId: SafeId,
 });
 
+const GrantPage = {
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, principalId: SafeId, inboxId: SafeId })),
+};
+
 /** Both keys at once match neither member, so the strict decode refuses them. */
 export const ListGrantsInputV1 = Schema.Union([
-  Schema.Struct({ schemaVersion: Schema.Literal(1), principalId: SafeId }),
-  Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId }),
+  Schema.Struct({ schemaVersion: Schema.Literal(1), principalId: SafeId, ...GrantPage }),
+  Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, ...GrantPage }),
 ]);
 
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */

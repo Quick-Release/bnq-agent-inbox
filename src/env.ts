@@ -27,6 +27,8 @@ export interface IdentityLimits {
   readonly inboxCreatesPerDay: number;
   /** Principals not deleted, per organization. */
   readonly principalsPerOrganization: number;
+  /** Principal creates per organization in any 24 hours, deleted principals included. */
+  readonly principalCreatesPerDay: number;
   /** Unexpired, unrevoked credentials per principal. */
   readonly liveCredentialsPerPrincipal: number;
   readonly credentialLifetimeDays: { readonly default: number; readonly max: number };

@@ -40,9 +40,12 @@ const PRINCIPAL_COLUMNS = "id, organization_id, name, description, created_at, d
 const CREDENTIAL_COLUMNS = "c.key_id, c.principal_id, c.label, c.created_at, c.expires_at, c.revoked_at, c.last_used_at";
 
 /**
- * Creates a principal unless the organization is at its limit, idempotent per
- * (organization, request id). `created` is false for a retry, which returns
- * the first call's principal, and `principal` is undefined over the limit.
+ * Creates a principal unless the organization is at a limit, idempotent per
+ * (organization, request id). Both limits are checked in the insert itself,
+ * so concurrent creates cannot pass them. `created` is false for a retry,
+ * which returns the first call's principal; when nothing was stored and no
+ * earlier call made one, `principal` is undefined and `limit` says which
+ * limit was reached.
  */
 export const createPrincipal = (
   input: {
@@ -52,32 +55,47 @@ export const createPrincipal = (
     readonly description: string | null;
     readonly requestId: string;
     readonly now: number;
-    readonly limit: number;
+    /** Principals not deleted, and creates in the last `dayMs`, per organization. */
+    readonly limits: { readonly principals: number; readonly createsPerDay: number; readonly dayMs: number };
   },
   audit: AuditRow,
 ) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
-    const [inserted, , existing] = yield* d1.batch([
+    const { organizationId: org, limits } = input;
+    const since = input.now - limits.dayMs;
+    const [inserted, , existing, counts] = yield* d1.batch([
       d1<{ id: string }>`
         INSERT INTO principals (id, organization_id, name, description, created_at, created_request_id)
-        SELECT ${input.id}, ${input.organizationId}, ${input.name}, ${input.description}, ${input.now}, ${input.requestId}
-        WHERE (SELECT count(*) FROM principals WHERE organization_id = ${input.organizationId} AND deleted_at IS NULL) < ${input.limit}
+        SELECT ${input.id}, ${org}, ${input.name}, ${input.description}, ${input.now}, ${input.requestId}
+        WHERE (SELECT count(*) FROM principals WHERE organization_id = ${org} AND deleted_at IS NULL) < ${limits.principals}
+          AND (SELECT count(*) FROM principals WHERE organization_id = ${org} AND created_at > ${since}) < ${limits.createsPerDay}
         ON CONFLICT (organization_id, created_request_id) DO NOTHING
         RETURNING id`,
       auditInsert(d1, audit, true),
       d1<PrincipalRow>`SELECT ${d1.literal(PRINCIPAL_COLUMNS)} FROM principals
-        WHERE organization_id = ${input.organizationId} AND created_request_id = ${input.requestId}`,
+        WHERE organization_id = ${org} AND created_request_id = ${input.requestId}`,
+      d1<{ live: number }>`SELECT count(*) AS live FROM principals WHERE organization_id = ${org} AND deleted_at IS NULL`,
     ]);
-    return { created: inserted.length === 1, principal: existing[0] as PrincipalRow | undefined };
+    const principal = existing[0] as PrincipalRow | undefined;
+    const limit = principal !== undefined ? undefined
+      : (counts[0]?.live ?? 0) >= limits.principals ? "principals" as const : "createsPerDay" as const;
+    return { created: inserted.length === 1, principal, limit };
   });
 
-export const listPrincipals = (organizationId: string, includeDeleted: boolean) =>
+/** One page of an organization's principals, oldest first; `limit + 1` rows tell whether more follow. */
+export const listPrincipals = (
+  organizationId: string,
+  page: { readonly limit: number; readonly after?: { readonly createdAt: number; readonly principalId: string }; readonly includeDeleted: boolean },
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const after = page.after;
     return yield* sql<PrincipalRow>`SELECT ${sql.literal(PRINCIPAL_COLUMNS)} FROM principals
-      WHERE organization_id = ${organizationId} ${sql.literal(includeDeleted ? "" : "AND deleted_at IS NULL")}
-      ORDER BY created_at, id`;
+      WHERE organization_id = ${organizationId} ${sql.literal(page.includeDeleted ? "" : "AND deleted_at IS NULL")}
+        AND (${after === undefined ? 1 : 0} = 1 OR created_at > ${after?.createdAt ?? 0}
+          OR (created_at = ${after?.createdAt ?? 0} AND id > ${after?.principalId ?? ""}))
+      ORDER BY created_at, id LIMIT ${page.limit + 1}`;
   });
 
 export const principalById = (principalId: string) =>
@@ -104,11 +122,27 @@ export const deletePrincipal = (principalId: string, now: number, audit: AuditRo
     return deleted.length === 1;
   });
 
-export const credentialsOf = (principalId: string) =>
+/** The principal's credentials not yet revoked, for the audit of its deletion. */
+export const unrevokedCredentialCount = (principalId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM credentials WHERE principal_id = ${principalId} AND revoked_at IS NULL`;
+    return rows[0]?.n ?? 0;
+  });
+
+/** One page of a principal's credentials, oldest first; `limit + 1` rows tell whether more follow. */
+export const credentialsOf = (
+  principalId: string,
+  page: { readonly limit: number; readonly after?: { readonly createdAt: number; readonly keyId: string } },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const after = page.after;
     return yield* sql<CredentialRow>`SELECT ${sql.literal(CREDENTIAL_COLUMNS)} FROM credentials c
-      WHERE c.principal_id = ${principalId} ORDER BY c.created_at, c.key_id`;
+      WHERE c.principal_id = ${principalId}
+        AND (${after === undefined ? 1 : 0} = 1 OR c.created_at > ${after?.createdAt ?? 0}
+          OR (c.created_at = ${after?.createdAt ?? 0} AND c.key_id > ${after?.keyId ?? ""}))
+      ORDER BY c.created_at, c.key_id LIMIT ${page.limit + 1}`;
   });
 
 export const credentialByKeyId = (keyId: string) =>

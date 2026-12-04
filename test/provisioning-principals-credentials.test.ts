@@ -58,7 +58,7 @@ describe("agent principals", () => {
     const second = ok(await org.createPrincipal("Second agent"));
     expect(second.principal.description).toBeNull();
 
-    expect(await org.listPrincipals()).toEqual({ ok: true, principals: [first.principal, second.principal] });
+    expect(await org.listPrincipals()).toEqual({ ok: true, principals: [first.principal, second.principal], nextCursor: null });
     // The same requestId in another organization is another call.
     const other = freshOrganization();
     expect(ok(await other.createPrincipal("Invoice agent", {}, requestId)).principal.principalId).not.toBe(first.principal.principalId);
@@ -85,8 +85,8 @@ describe("agent principals", () => {
 
   it("allows 50 live principals per organization; deleting one frees a place", async () => {
     const org = freshOrganization();
-    const ids: string[] = [];
-    for (let i = 0; i < 50; i++) ids.push(await newPrincipal(org, `agent-${i}`));
+    // Fifty principals made over earlier days, so only the live-principal limit applies.
+    const ids = await seedPrincipals(org, 50, Date.now() - 30 * DAY_MS);
     expect(await org.createPrincipal("one too many")).toEqual(failure("limit_reached", "organization has the maximum number of principals"));
     expect(await org.deletePrincipal(ids[0]!)).toEqual({ ok: true });
     expect((await org.createPrincipal("replacement")).ok).toBe(true);
@@ -101,7 +101,7 @@ describe("agent principals", () => {
     const before = Date.now();
     expect(await org.deletePrincipal(principalId)).toEqual({ ok: true });
 
-    expect(await org.listPrincipals()).toEqual({ ok: true, principals: [] });
+    expect(await org.listPrincipals()).toEqual({ ok: true, principals: [], nextCursor: null });
     const [deleted] = ok(await org.listPrincipals({ includeDeleted: true })).principals;
     expect(deleted!.principalId).toBe(principalId);
     expect(deleted!.deletedAt).toBeGreaterThanOrEqual(before);
@@ -139,7 +139,7 @@ describe("credentials", () => {
       lastUsedAt: null,
     });
     expect(credential.createdAt).toBeGreaterThanOrEqual(before);
-    expect(await org.listCredentials(principalId)).toEqual({ ok: true, credentials: [credential] });
+    expect(await org.listCredentials(principalId)).toEqual({ ok: true, credentials: [credential], nextCursor: null });
 
     // Only the hash is stored.
     const row = await env.CONTROL.prepare("SELECT token_hash FROM credentials WHERE key_id = ?").bind(credential.keyId).first<{ token_hash: ArrayBuffer }>();
@@ -327,6 +327,164 @@ describe("ownership, roles and secrecy", () => {
     expect(findTokens(audit)).toEqual([]);
     for (const view of [first.credential, rotated.credential, rotated.previous] satisfies CredentialV1[]) {
       expect(Object.keys(view).sort()).toEqual(["createdAt", "expiresAt", "keyId", "label", "lastUsedAt", "principalId", "revokedAt"]);
+    }
+  });
+});
+
+/** Principals stored directly, `createdAt` one millisecond apart from `from`; their ids, oldest first. */
+const seedPrincipals = async (org: TestOrganization, count: number, from: number) => {
+  const ids = Array.from({ length: count }, () => crypto.randomUUID());
+  await env.CONTROL.batch(ids.map((id, i) => env.CONTROL.prepare(
+    "INSERT INTO principals (id, organization_id, name, created_at, created_request_id) VALUES (?1, ?2, 'fixture', ?3, ?1)",
+  ).bind(id, org.organizationId, from + i)));
+  return ids;
+};
+
+const principalCount = async (organizationId: string) =>
+  (await env.CONTROL.prepare("SELECT count(*) AS n FROM principals WHERE organization_id = ?").bind(organizationId).first<{ n: number }>())!.n;
+
+/** Follows `nextCursor` to the end; every page but the last is full. */
+const allPages = async <T, C>(
+  first: () => Promise<ProvisioningResult<{ readonly nextCursor: C | null }>>,
+  next: (cursor: C) => Promise<ProvisioningResult<{ readonly nextCursor: C | null }>>,
+  items: (page: object) => ReadonlyArray<T>,
+  limit: number,
+) => {
+  const seen: T[] = [];
+  const sizes: number[] = [];
+  let page = ok(await first());
+  for (;;) {
+    seen.push(...items(page));
+    sizes.push(items(page).length);
+    if (page.nextCursor === null) break;
+    page = ok(await next(page.nextCursor));
+  }
+  for (const size of sizes.slice(0, -1)) expect(size).toBe(limit);
+  return { seen, sizes };
+};
+
+describe("principal creates per day (#33)", () => {
+  const capReached = failure("limit_reached", "organization has made the maximum of 20 principal creates in 24 hours");
+
+  it("refuses the 21st create in 24 hours, deleted principals included; a retry by requestId still gets its principal", async () => {
+    const org = freshOrganization();
+    const { principalCreatesPerDay } = env.IDENTITY_LIMITS;
+    expect(principalCreatesPerDay).toBe(20);
+    const firstRequest = crypto.randomUUID();
+    const first = ok(await org.createPrincipal("agent-0", {}, firstRequest)).principal;
+    const ids = [first.principalId];
+    for (let i = 1; i < principalCreatesPerDay; i++) ids.push(await newPrincipal(org, `agent-${i}`));
+    // Deleting principals frees live places but not creates.
+    for (const id of ids.slice(0, 10)) expect(await org.deletePrincipal(id)).toEqual({ ok: true });
+
+    const requestId = crypto.randomUUID();
+    expect(await org.createPrincipal("one too many", {}, requestId)).toEqual(capReached);
+    expect(await principalCount(org.organizationId)).toBe(principalCreatesPerDay);
+    expect((await auditRows(org.organizationId)).at(-1)).toMatchObject({ method: "createPrincipal", outcome: "limit_reached", target_type: null });
+
+    // A retry of an earlier create is not a new create, even a deleted one's.
+    expect(await org.createPrincipal("agent-0", {}, firstRequest)).toEqual({ ok: true, principal: { ...first, deletedAt: expect.any(Number) } });
+
+    // A day later the window has moved on.
+    await env.CONTROL.prepare("UPDATE principals SET created_at = created_at - ? WHERE organization_id = ?")
+      .bind(DAY_MS + 1, org.organizationId).run();
+    expect((await org.createPrincipal("next day", {}, requestId)).ok).toBe(true);
+  });
+
+  it("does not let simultaneous creates pass the cap", async () => {
+    const org = freshOrganization();
+    const { principalCreatesPerDay } = env.IDENTITY_LIMITS;
+    for (let i = 0; i < principalCreatesPerDay - 2; i++) await newPrincipal(org, `agent-${i}`);
+    const results = await Promise.all([0, 1, 2, 3, 4].map((i) => org.createPrincipal(`racer-${i}`)));
+    expect(results.filter((result) => result.ok)).toHaveLength(2);
+    expect(results.filter((result) => !result.ok)).toEqual([capReached, capReached, capReached]);
+    expect(await principalCount(org.organizationId)).toBe(principalCreatesPerDay);
+  });
+
+  it("answers simultaneous retries of one create with the same principal, without using the cap twice", async () => {
+    const org = freshOrganization();
+    const { principalCreatesPerDay } = env.IDENTITY_LIMITS;
+    for (let i = 0; i < principalCreatesPerDay - 1; i++) await newPrincipal(org, `agent-${i}`);
+    const requestId = crypto.randomUUID();
+    const results = await Promise.all([0, 1, 2].map(() => org.createPrincipal("last", {}, requestId)));
+    const principals = results.map((result) => ok(result).principal);
+    expect(new Set(principals.map((p) => p.principalId)).size).toBe(1);
+    expect(await principalCount(org.organizationId)).toBe(principalCreatesPerDay);
+    expect(await org.createPrincipal("after")).toEqual(capReached);
+  });
+});
+
+describe("paged identity listings (#33)", () => {
+  it("pages principals oldest first and shows deleted ones only with includeDeleted", async () => {
+    const org = freshOrganization();
+    const ids = await seedPrincipals(org, 7, Date.now() - DAY_MS - 60_000);
+    // Two principals created in the same millisecond are ordered by id.
+    const tied = await seedPrincipals(org, 2, Date.now() - DAY_MS);
+    await env.CONTROL.prepare("UPDATE principals SET created_at = ? WHERE id IN (?, ?)").bind(Date.now() - DAY_MS, tied[0], tied[1]).run();
+    const all = [...ids, ...tied.sort()];
+    expect(await org.deletePrincipal(all[3]!)).toEqual({ ok: true });
+    const viewer = org.as({ actorRole: "viewer" });
+    const pages = (more: { readonly includeDeleted?: boolean }, limit: number) => allPages(
+      () => viewer.listPrincipals({ ...more, limit }),
+      (cursor) => viewer.listPrincipals({ ...more, limit, cursor }),
+      (page) => (page as { principals: ReadonlyArray<{ principalId: string }> }).principals.map((p) => p.principalId),
+      limit,
+    );
+    expect(await pages({}, 3)).toEqual({ seen: all.filter((_, i) => i !== 3), sizes: [3, 3, 2] });
+    expect(await pages({ includeDeleted: true }, 3)).toEqual({ seen: all, sizes: [3, 3, 3] });
+    expect(await pages({ includeDeleted: true }, 100)).toEqual({ seen: all, sizes: [9] });
+    expect(await pages({}, 1)).toMatchObject({ seen: all.filter((_, i) => i !== 3) });
+
+    const first = ok(await org.listPrincipals({ limit: 2 }));
+    expect(first.nextCursor).toEqual({ createdAt: first.principals[1]!.createdAt, principalId: first.principals[1]!.principalId });
+    // The default page holds 50.
+    expect(ok(await org.listPrincipals()).nextCursor).toBeNull();
+    // A cursor from another organization's listing shows nothing of theirs.
+    expect(ok(await freshOrganization().listPrincipals({ cursor: first.nextCursor! })).principals).toEqual([]);
+  });
+
+  it("pages a principal's credentials oldest first, revoked ones included", async () => {
+    const org = freshOrganization();
+    const principalId = await newPrincipal(org);
+    const keyIds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const { credential } = await issued(org, principalId);
+      keyIds.push(credential.keyId);
+      expect(await org.revokeCredential(credential.keyId)).toEqual({ ok: true });
+    }
+    // Credentials made in the same millisecond are ordered by key id.
+    await env.CONTROL.prepare("UPDATE credentials SET created_at = 1000 WHERE key_id IN (?, ?)").bind(keyIds[0], keyIds[1]).run();
+    const expected = [...keyIds.slice(0, 2).sort(), ...keyIds.slice(2)];
+    const pages = (limit: number) => allPages(
+      () => org.listCredentials(principalId, { limit }),
+      (cursor) => org.listCredentials(principalId, { limit, cursor }),
+      (page) => (page as { credentials: ReadonlyArray<CredentialV1> }).credentials.map((c) => c.keyId),
+      limit,
+    );
+    expect(await pages(2)).toEqual({ seen: expected, sizes: [2, 2, 1] });
+    expect(await pages(5)).toEqual({ seen: expected, sizes: [5] });
+    const first = ok(await org.listCredentials(principalId, { limit: 1 }));
+    expect(first.nextCursor).toEqual({ createdAt: 1000, keyId: expected[0] });
+  });
+
+  it("refuses a limit outside 1 to 100 and a malformed cursor on all three listings", async () => {
+    const principalId = await newPrincipal(orgA);
+    const ctx = () => contextOf(orgA);
+    for (const limit of [0, 101, 1.5, -1]) {
+      expect(await orgA.listPrincipals({ limit }), String(limit)).toEqual(invalidInput);
+      expect(await orgA.listCredentials(principalId, { limit }), String(limit)).toEqual(invalidInput);
+      expect(await orgA.listGrants({ principalId }, { limit }), String(limit)).toEqual(invalidInput);
+    }
+    for (const cursor of [{}, { createdAt: -1, principalId: "p" }, { createdAt: 0 }, { createdAt: 0, principalId: "p", extra: 1 }, "opaque"]) {
+      expect(await env.PROVISIONING.listPrincipals(ctx(), { schemaVersion: 1, cursor } as never), JSON.stringify(cursor)).toEqual(invalidInput);
+    }
+    for (const cursor of [{ createdAt: 0, keyId: "short" }, { createdAt: 0.5, keyId: "0123456789az" }, { keyId: "0123456789az" }]) {
+      expect(await env.PROVISIONING.listCredentials(ctx(), { schemaVersion: 1, principalId, cursor } as never), JSON.stringify(cursor))
+        .toEqual(invalidInput);
+    }
+    for (const cursor of [{ createdAt: 0, principalId: "p" }, { createdAt: 0, inboxId: "i" }, { createdAt: 0, principalId: "a b", inboxId: "i" }]) {
+      expect(await env.PROVISIONING.listGrants(ctx(), { schemaVersion: 1, principalId, cursor } as never), JSON.stringify(cursor))
+        .toEqual(invalidInput);
     }
   });
 });
