@@ -16,16 +16,14 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Review and merge the Provisioning and identity unit** (features 01, 05):
-spec [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19),
-tickets #20–#29 all built, one commit each, on draft
-[PR #32](https://github.com/Quick-Release/bnq-agent-inbox/pull/32) (stacked on
-PR #31, the grilling docs; merge #31 first, then retarget #32 to `main`). The
-PR lists the choices to review, including a contract change for Banquinha
-(`createInbox` returns `{ inbox }` and needs `purpose`). Not deployed.
+**Research step 7 (agent read API)**, for the Agent API unit, which also needs
+steps 8 and 9. The Provisioning and identity unit is shipped to `main` (PRs
+#31 and #32, 2026-12-04; not deployed). Banquinha must follow its contract
+changes: `createInbox` needs `purpose` and returns `{ inbox }`;
+`createPrincipal` has a creates-per-day cap; the identity listings page with
+`limit`, `cursor` and `nextCursor`.
 
-The next research is step 7 (agent read API), which the Agent API unit needs
-together with steps 8 and 9. That unit inherits from this grilling: MCP behind
+The Agent API unit inherits from this grilling: MCP behind
 the same `authenticate()`, plain bearer tokens (whether claude.ai custom
 connectors need OAuth is unconfirmed), exact daily act budgets in the inbox
 DO, and the agent API's hostname (not `api`, a reserved name).
@@ -42,7 +40,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
-| Provisioning and identity | 01, 05 | 5 ✓ | **tickets** (built on draft PR #32) | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | — |
+| Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; not deployed) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
@@ -69,11 +67,11 @@ specs build on it rather than starting over.
 
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
-| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | tickets (#19) | Grilled 2026-12-03: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
+| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
-| 05 | [Authentication and authorization](../features/05-auth.md) | tickets (#19) | Grilled 2026-12-03: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
+| 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
 | 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
@@ -207,5 +205,6 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-02 | v0.0.1 published: MIT license; history rewritten so account, zone and store ids, Sigillo details and client-site names are placeholders; the old repository (with archive PR #17) kept private as `bnq-agent-inbox-archive`; issues #1–#16 transferred; commit hashes in this log remapped | `ae25d14` |
 | 2026-12-03 | Step 5 reading: identity and provisioning-contract note; spike 0005 planned; features 01, 05 and ADRs 0002, 0004 updated | `1b9fb62` |
 | 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `d140ede` |
-| 2026-12-03 | PRs #18 (RPC exposure fix) and #17 (step 5) merged; Provisioning and identity unit grilled (31 decisions; GLOSSARY.md gains organization, acting user, inbox status, tombstone, reserved name, credential; ADRs 0001, 0004–0007 amended); spec #19 and tickets #20–#29; deferred #30 | (this commit) |
-| 2026-12-03 | Provisioning and identity built: tickets #20–#29 implemented one commit each by delegated threads, `/code-review` (standards + spec) fixes in one commit, ADRs 0005 (abandoned creates) and 0006 (failed-authentication IP block list) amended; 377 tests; draft PR #32, not deployed | (this commit) |
+| 2026-12-03 | PRs #18 (RPC exposure fix) and #17 (step 5) merged; Provisioning and identity unit grilled (31 decisions; GLOSSARY.md gains organization, acting user, inbox status, tombstone, reserved name, credential; ADRs 0001, 0004–0007 amended); spec #19 and tickets #20–#29; deferred #30 | `3040624` |
+| 2026-12-03 | Provisioning and identity built: tickets #20–#29 implemented one commit each by delegated threads, `/code-review` (standards + spec) fixes in one commit, ADRs 0005 (abandoned creates) and 0006 (failed-authentication IP block list) amended; 377 tests; draft PR #32, not deployed | `2e99b26` |
+| 2026-12-04 | Independent review (Muse) fixes: bounded caller strings, input-independent create retry, IP block list eviction; #33 (principal creates per day, paged identity listings); 393 tests; PRs #31 and #32 fast-forwarded to `main`, issues #19–#29 and #33 closed; not deployed | (this commit) |
