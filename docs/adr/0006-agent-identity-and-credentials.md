@@ -105,7 +105,9 @@ failure is counted on `AUTH_FAIL_LIMIT`; once an IP goes over, that Worker
 instance refuses it with `429` for 60 seconds before any D1 read. The block
 list holds IP addresses only, never credential results, so the no-cache rule
 stands. It is per instance: a new instance takes up to 20 D1 reads per IP
-before it blocks.
+before it blocks. When the list is full it evicts its oldest entries, never
+all of them. A request without `CF-Connecting-IP` (only internal callers) is
+neither counted nor blocked: there is no address to key it on.
 
 **One `authenticate(token)`** serves both front doors: the Effect `HttpApi`
 bearer middleware (with a wrapper that adds the `WWW-Authenticate` challenge
