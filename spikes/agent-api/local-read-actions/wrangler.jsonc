@@ -1,0 +1,35 @@
+// Spike 0006 local probes only. Never deployed. The repo's wrangler.test.jsonc
+// with `main` pointing at the probe Worker and three probe Durable Objects added.
+{
+  "name": "bnq-agent-inbox-local-test",
+  "main": "./worker.ts",
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "d1_databases": [{ "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "../../../migrations/control" }],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
+  "queues": {
+    "producers": [{ "binding": "INGEST", "queue": "ingest" }]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "INBOX", "class_name": "InboxDO" },
+      // The product InboxDO plus a feed read (question 3).
+      { "name": "FEED_INBOX", "class_name": "FeedInboxDO" },
+      // A bare SQLite object for FTS measurements (question 2).
+      { "name": "FTS_PROBE", "class_name": "FtsProbeDO" },
+      // The step 8 action schema and recordDecision (question 5).
+      { "name": "ACT_PROBE", "class_name": "ActProbeDO" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO", "FeedInboxDO", "FtsProbeDO", "ActProbeDO"] }],
+  "workflows": [{ "binding": "INBOX_DELETION", "name": "inbox-deletion", "class_name": "InboxDeletionWorkflow" }],
+  "services": [
+    { "binding": "PROVISIONING", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "banquinha-dashboard" } }
+  ],
+  "vars": {
+    "MAIL_DOMAIN": "example.test",
+    "DEAD_LETTER_QUEUE": "ingest-dlq",
+    "LOCAL_TEST": "1"
+  }
+}

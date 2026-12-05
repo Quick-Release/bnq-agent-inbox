@@ -1,0 +1,5 @@
+{
+  // Typechecks the probes: npx tsc -p spikes/agent-api/local-mcp
+  "extends": "../../../test/tsconfig.json",
+  "include": ["./gate.ts", "./server.ts", "./mcp.test.ts", "../../../test/**/*.ts", "../../../src/**/*.ts"]
+}

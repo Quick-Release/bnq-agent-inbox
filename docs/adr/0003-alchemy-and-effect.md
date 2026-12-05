@@ -26,8 +26,14 @@ second system.
 - **Effect Schema** is the single source of truth for validation and types.
   JSON Schema for agents (OpenAPI, MCP tool inputs) is generated from it. The
   MCP SDK v2 accepts Standard Schema with JSON Schema, and Effect provides
-  `toStandardJSONSchemaV1`, so no Zod adapter should be needed (to confirm in
-  10; Zod still ships in the bundle through `agents` and the MCP SDK).
+  `toStandardJSONSchemaV1`, so no Zod adapter should be needed (Zod still
+  ships in the bundle through `agents` and the MCP SDK). **Checked in step 9**
+  (2026-12-04, a local run against `@modelcontextprotocol/server` 2.4.0,
+  [mcp-interface.md](../research/mcp-interface.md) §4): it works only as
+  `toStandardJSONSchemaV1(toStandardSchemaV1(s))`; `toStandardJSONSchemaV1`
+  alone makes every tool call fail. Use `Schema.optionalKey`, not
+  `Schema.optional`, in tool schemas: `optional` advertises `null` but
+  rejects it. Spike 0006 repeats the check inside the repo.
 
 ## Known friction (2026-12-01 review, results from spike 0002)
 
