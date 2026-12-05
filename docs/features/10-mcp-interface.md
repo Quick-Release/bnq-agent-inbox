@@ -1,8 +1,11 @@
 # 10 — MCP interface
 
 **Status:** researched (step 9, 2026-12-04):
-[mcp-interface.md](../research/mcp-interface.md). Client checks in
-[spike 0006](../spikes/0006-agent-api-on-the-platform.md) (planned).
+[mcp-interface.md](../research/mcp-interface.md). Checked in [spike 0006](../spikes/0006-agent-api-on-the-platform.md) (done
+2026-12-04): the shared gate, tool errors, idempotency, `listChanged: false`
+and the schema adapters locally; Claude Code (2026-07-28 lane) and Codex
+(2025 lane, so keep it) against a deployed probe. claude.ai and the Messages
+API connector were not exercised.
 
 ## What it must do
 

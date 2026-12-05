@@ -45,6 +45,10 @@ on one shared database, and so per-inbox activity does not fill D1's 10 GB cap.
   refuses every call otherwise (spike 0002 showed the id carries it).
 - Alchemy creates all of these in the EU (`jurisdiction: "eu"` on D1, R2 and
   Queues; spike 0002 verified each through the API).
+- Where an EU inbox DO runs is the platform's choice: spike 0006 saw new
+  objects in FRA, MXP, VIE, WAW, PRG, ARN and OTP, never Iberia, and a
+  `locationHint` (any region) was accepted but changed nothing. Each agent
+  read pays a round trip to that colo (40–65 ms from Madrid).
 - D1 and DO keep 30 days of point-in-time recovery, so erased data is fully
   gone only after 30 days. State this in the data-protection decision (12).
 

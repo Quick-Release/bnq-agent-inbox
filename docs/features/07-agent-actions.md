@@ -2,8 +2,11 @@
 
 **Status:** researched (step 8, 2026-12-04):
 [agent-actions-and-decisions.md](../research/agent-actions-and-decisions.md).
-Platform checks in [spike 0006](../spikes/0006-agent-api-on-the-platform.md)
-(planned). **Claims and leases are deferred**
+Checked in [spike 0006](../spikes/0006-agent-api-on-the-platform.md) (done
+2026-12-04): the semantics below hold inside one `withTransaction` and fail
+without it; a full decision writes 16 rows at ≤ 1 ms CPU; fingerprints need
+sorted keys. The Rate Limiting binding lets a `delta` N call overshoot the
+limit by N, so act charges stay at `delta` 1. **Claims and leases are deferred**
 ([#3](https://github.com/Quick-Release/bnq-agent-inbox/issues/3)).
 
 ## What it must do (v1)

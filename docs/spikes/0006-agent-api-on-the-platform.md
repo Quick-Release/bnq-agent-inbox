@@ -1,7 +1,8 @@
 # Spike 0006 — Agent API on the platform
 
-**Status:** planned (2026-12-04); not started. Research order steps 7, 8 and 9
-(features 06, 07, 08 and 10).
+**Status:** done (2026-12-04); changes undone (see Teardown). Research order
+steps 7, 8 and 9 (features 06, 07, 08 and 10). claude.ai and outside-Europe
+latency were skipped by the user's choice and stay open.
 
 Built on three reading-only notes:
 [agent-read-api.md](../research/agent-read-api.md) (R7),
@@ -158,3 +159,69 @@ grilling.
   connector in your account (it needs your login). Say whether an Anthropic
   API key in Sigillo may be used for the Messages API connector check, or
   skip that client.
+
+## Findings
+
+Run on 2026-12-04 (deployed 15:24–16:20 UTC) in three threads, each with its own findings file and rerun command:
+[local-read-actions/FINDINGS.md](../../spikes/agent-api/local-read-actions/FINDINGS.md)
+(questions 1–5, 67 tests),
+[local-mcp/FINDINGS.md](../../spikes/agent-api/local-mcp/FINDINGS.md)
+(question 6, 14 tests) and
+[deployed/FINDINGS.md](../../spikes/agent-api/deployed/FINDINGS.md)
+(questions 7–13). The evidence (test names, `OBSERVED` lines, measured
+numbers) is in those files; this table is the summary. Latency was measured
+from Aveiro (Portugal) only, Worker in `MAD`.
+
+| # | Question | Answer |
+| --- | --- | --- |
+| 1 | `HttpApi` shapes | **Works, with gotchas.** Query strings decode to `Schema.Int` (`1e2` is accepted as 100); `:inboxId` is percent-decoded. `StreamUint8Array` streams chunked with **no `Content-Length`**; `HttpServerResponse.raw(new Response(...))` keeps status and every header, so attachments use the raw path and set `Content-Length` themselves. **A second streaming success is refused at construction**, so the `206` is declared as a buffered `Uint8Array` and served raw. The `Idempotency-Key` schema key must be lower-case or it never matches. The wrapper adds `Retry-After` to a handler `429` |
+| 2 | FTS | **Builder holds after one fix:** NUL ends an FTS5 string, so controls become whitespace before splitting (as indexing already does); then 66 hostile inputs give no syntax error and no foreign column filter. **FTS rowid = delivery sequence confirmed:** newest-first page reads 25 rows at 100,000 messages (today's join on `id` reads 150,000 and takes 61 ms); delete by rowid reads 0 rows, by `id` every row. `rowsRead` under-reports ranked work (25 rows, 25 ms at 100,000 matches) |
+| 3 | Feed under concurrency | **Confirmed** on the product `InboxDO`: 600 parallel ingests, releases mid-stream, three pollers. Every poller saw exactly the delivered set in order, no gaps, no repeats; no sequence was ever visible before a smaller one |
+| 4 | Response clean-up | **Confirmed, three corrections:** `cleanFilename` keeps lone surrogates (apply `toWellFormed()`) and tab (strip it in filenames); body clean-up must map lone CR, VT and FF to LF, and keep ZWJ and ZWNJ (stripping them breaks emoji sequences and Persian text) |
+| 5 | DO SQLite and act semantics | **Confirmed:** foreign keys are on by default and cascades work (also for `attachments` in `1_init`); `WITHOUT ROWID`, JSON in `CHECK`, `RAISE(ABORT)`, `DELETE … LIMIT` all work. Fingerprints need sorted-key serialisation for free `data`, and labels decoded as sets. With `withTransaction`: same key twice → one decision and one replay; same `expected_version` → one `201` and one `409` (40/40 rounds). **Without the transaction both fail every round** |
+| 6 | MCP, local | **Confirmed:** one gate gives byte-identical `401`/`429` on `/v1` and `/mcp` (it must copy Effect's JSON body and `Content-Length`), one IP block list, `400` for array bodies before any charge, one read charge per POST (a 2025-lane client spends two extra units per conversation, not one). Not-found and no-grant are byte-identical with no attacker text. Idempotency works as a tool argument. **`listChanged: false` is honoured** and makes `subscriptions/listen` close at once. A throwing factory gives `-32603`/`500` with nothing leaked. Schema adapters confirmed; the helper's type parameter is `Schema.Decoder<unknown>`; output schemas must avoid transforms whose encoded and type JSON Schemas differ (`NumberFromString`). Host, origin and CORS options confirmed |
+| 7 | Read latency | **From Iberia only:** D1 auth ~60 ms, then the EU DO 40–65 ms warm, then R2 80–90 ms, in sequence: **~200 ms server-side per message read (p50 217, p95 238), ~350 ms when the DO has been idle past ~140 s.** Smart Placement never moved the Worker (`local-MAD`). EU DOs land in FRA, MXP, VIE, WAW, PRG, ARN or OTP, never in Iberia; `cdn-cgi/trace` from inside the DO is a usable proxy for its colo. **Outside Europe: open** |
+| 8 | Location hint with jurisdiction | **Accepted, no visible effect:** non-EU hints still land in the EU, and `weur`/`eeur` did not steer placement within it |
+| 9 | Attachment streaming | **Works:** `Content-Length` on the 15 MiB download, `206` with `Content-Range` for single, open and suffix ranges, R2 error 10039 mapped to `416`. **Gap:** a multi-range header makes R2 return the whole object, so the API must refuse multi-range itself (or answer `200`). Memory not measured (no analytics permission); 14 ms CPU for the full download suggests streaming |
+| 10 | Search on the platform | **`rowsRead` does not count FTS5's own reads** (39 for any `LIMIT 20` query with 20+ matches); `count(*)` costs one row per match, so **never return totals**. Search RPC 34–49 ms including the round trip; DO CPU p95 13 ms. Ingest writes 5 rows per message with FTS |
+| 11 | Cost of an act and of read accounting | A full decision writes **16 rows** (+1 per expired key swept), ≤ 1 ms DO CPU; a replay writes 2. Read accounting: 1 row per read with the upsert, **0** for repeats inside a 5-minute throttle |
+| 12 | Rate Limiting `delta` | **Contradicts the docs' reading:** a call is allowed whenever the counter is still at or below the limit, whatever its `delta`, so a bulk act of N can overshoot by up to N. Refused calls are not counted. Windows behave as fixed 60 s windows |
+| 13 | MCP clients | **Claude Code 2.1.336 uses the modern lane** (2026-07-28, `server/discover`, holds `subscriptions/listen` open); **Codex 0.172.0 uses the 2025 lane** (`initialize`), so `legacy: "stateless"` must stay. Claude Code gives up on a `429` without using `Retry-After`, and with a static `Authorization` header ignores `resource_metadata`. `AsyncLocalStorage` works on workerd; a `tools/call` costs 4–7 ms CPU. **Open:** everything claude.ai (skipped by the user), the Messages API connector (no key), Codex tool calls (expired login) |
+
+**Outside the plan:** a pre-existing bug in the root `vitest.config.ts`:
+`onUnhandledError` calls `isInboxRefusal`, which is defined nowhere, so an
+unhandled error during tests would throw `ReferenceError` instead of being
+filtered. `npm test` passes because the hook rarely runs; `tsc` misses it
+because `vitest.config.ts` is not in any tsconfig. The MCP probes added
+`agents` 0.34.1, `@modelcontextprotocol/server` 2.4.0 and `zod` 4.6.7 to the
+root `devDependencies` (pinned exactly).
+
+## What this changes
+
+- **For the grilling (latency):** a read is three EU round trips in
+  sequence, about 200 ms from Iberia. The levers: run auth and the DO call in
+  parallel (the DO can check the grant), skip R2 when the DO holds the text,
+  or the in-isolate auth cache ADR 0006 keeps as a fallback. `locationHint`
+  and Smart Placement do not help.
+- **For the unit's code:** attachments on the raw path with an explicit
+  `Content-Length`, the `206` declared buffered, multi-range refused; the FTS
+  builder turns controls into whitespace; FTS rowid = delivery sequence in
+  `1_init`; no total counts on search; filename and body clean-up corrections
+  (question 4); act writes in one `withTransaction`; sorted-key
+  fingerprints; the MCP gate copies Effect's error bodies; `listChanged:
+  false`; keep the 2025 lane.
+- **Rate limits:** act charges stay at `delta` 1; a bulk endpoint, if ever
+  added, cannot rely on the binding to stop at the limit (ADR 0006).
+- **Still open:** claude.ai custom connector behaviour, the Messages API
+  connector, latency outside Europe. None blocks the grilling; claude.ai
+  can be checked when the first real connector is set up.
+
+## Teardown (2026-12-04, 16:20 UTC)
+
+Test credential revoked, then deleted with D1; R2 bucket emptied; `alchemy
+destroy --stage spike-agent-api` removed the Worker, its DO namespace, both
+Rate Limiting bindings, D1 and R2. Checked through the API: nothing named
+`spike-agent-api` is left, and the `workers.dev` URL answers `404`. The
+minted token is revoked (`tokens/verify` → `401`); the Sigillo `dev` entries
+are deleted; local Alchemy state is deleted. No claude.ai connector was
+added. Nothing touched `bnq.pt`, `banquinha.pt` or `quickcloud.dev`.

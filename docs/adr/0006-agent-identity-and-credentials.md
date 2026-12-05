@@ -92,6 +92,13 @@ the inbox DO.
 Starting budgets (config): read 600 and act 120 requests per 60 s per
 principal; 20 failed authentications per 60 s per client IP.
 
+(Spike 0006, 2026-12-04.) The binding allows a call whenever its count is
+still at or below the limit, whatever the call's `delta`, and does not count
+refused calls; windows behaved as fixed 60 s windows. So charge `delta` 1
+per request; a weighted call can overshoot the limit by its own weight. An
+authenticated read measured ~60 ms for this D1 lookup from Iberia (with the
+grants subquery), part of ~200 ms for a whole message read.
+
 **Principals and grants.** `act` requires `read`. A grant joins a principal
 and an inbox of the same organization, on an active or paused inbox, never a
 deleted one. Deleting a principal marks it deleted (the row stays for the
