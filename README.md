@@ -142,11 +142,12 @@ research order and what is next are in the
 
 ## Agent skills
 
-Matt Pocock's skills (`mattpocock/skills`) are pinned in `skills-lock.json`.
+Matt Pocock's skills (`mattpocock/skills`) and Cloudflare's skills
+(`cloudflare/skills`) are pinned in `skills-lock.json`.
 To restore them locally:
 
 ```sh
-npx skills experimental_install
+npx skills install --frozen-lockfile
 ```
 
 ## License
