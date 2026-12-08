@@ -87,7 +87,7 @@ const errorCode = (result: unknown): string => {
 interface InboxView {
   readonly inboxId: string;
   readonly address: string;
-  readonly purpose: string | null;
+  readonly purpose: string;
   readonly deletedAt?: number;
   readonly purgedAt?: number;
 }
@@ -187,7 +187,7 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
         pass: minutesToPurge !== null,
         detail: minutesToPurge === null ? `not set ${Math.round((now() - deletedAt) / MINUTE)} minutes after the delete` : `${minutesToPurge} minutes after the delete`,
       },
-      { name: "purpose cleared", pass: view.purpose === null, detail: view.purpose === null ? "null" : "still set" },
+      { name: "purpose cleared", pass: view.purpose === "", detail: view.purpose === "" ? "empty" : "still set" },
       { name: "R2 prefix empty", pass: after.r2Objects === 0, detail: `${after.r2Objects} objects under the prefix` },
       { name: "dead letters gone", pass: after.deadLetters === 0, detail: `${after.deadLetters} rows` },
       { name: "reconciliation rows gone", pass: after.reconciliationRows === 0, detail: `${after.reconciliationRows} rows` },

@@ -62,7 +62,7 @@ const fakeStack = (options: FakeOptions = {}) => {
   const inboxView = () => ({
     inboxId: INBOX_ID,
     address: "deletion-check-x@quickcloud.dev",
-    purpose: state.purged ? null : "Live deletion check (#70)",
+    purpose: state.purged ? "" : "Live deletion check (#70)",
     status: state.deletedAt === undefined ? "active" : "deleted",
     createdAt: 0,
     retentionDays: 90,

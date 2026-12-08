@@ -406,8 +406,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     const view = {
       inboxId: row.id,
       address: `${row.local_part}@${this.env.MAIL_DOMAIN}`,
-      // The purge empties the purpose; Banquinha sees `null`.
-      purpose: row.purged_at === null ? row.purpose : null,
+      // The purge empties the purpose (`''` in D1); Banquinha sees `""`.
+      purpose: row.purpose,
       status: row.status,
       createdAt: row.created_at,
       retentionDays: row.retention_days,
@@ -463,13 +463,13 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         delete note.details;
         return NOT_FOUND;
       }
-      const retentionDays = input.retentionDays ?? row.retention_days;
-      const retentionChange = input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays };
+      const retentionChange = input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays: input.retentionDays };
       note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose), ...retentionChange };
       if (row.status === "deleted") return INBOX_DELETED;
-      if (!await this.#control(updateInbox(row.id, { purpose, retentionDays }, auditRow("ok", Date.now())))) return INBOX_DELETED;
+      const stored = await this.#control(updateInbox(row.id, { purpose, retentionDays: input.retentionDays }, auditRow("ok", Date.now())));
+      if (stored === undefined) return INBOX_DELETED;
       note.recorded = true;
-      return { ok: true, inbox: this.#inboxView({ ...row, purpose, retention_days: retentionDays }) };
+      return { ok: true, inbox: this.#inboxView({ ...row, purpose, retention_days: stored }) };
     });
   }
 

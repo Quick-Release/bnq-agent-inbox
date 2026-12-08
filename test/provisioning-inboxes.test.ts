@@ -305,6 +305,30 @@ describe("the retention period", () => {
     }
     expect(ok(await orgA.getInbox(inbox.inboxId)).inbox).toEqual({ ...inbox, purpose: "New purpose", retentionDays: 14 });
   });
+
+  it("is not put back by a purpose-only updateInbox that read it before a concurrent change", async () => {
+    const inbox = await created(orgA, "registry-retention-race");
+    // Another updateInbox changes the period between this call's read and its write.
+    const control = new Proxy(env.CONTROL, {
+      get(target, key) {
+        if (key !== "batch") {
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        }
+        return async (statements: D1PreparedStatement[]) => {
+          await target.prepare("UPDATE inboxes SET retention_days = 30 WHERE id = ?").bind(inbox.inboxId).run();
+          return target.batch(statements);
+        };
+      },
+    });
+    const racing = new ProvisioningEntrypoint(
+      Object.assign(createExecutionContext(), { props: { caller: "banquinha-dashboard" } }),
+      { ...env, CONTROL: control },
+    );
+    const updated = await racing.updateInbox(contextFor("org-a"), { schemaVersion: 1, inboxId: inbox.inboxId, purpose: "Raced" });
+    expect(ok(updated).inbox).toEqual({ ...inbox, purpose: "Raced", retentionDays: 30 });
+    expect(ok(await orgA.getInbox(inbox.inboxId)).inbox).toEqual({ ...inbox, purpose: "Raced", retentionDays: 30 });
+  });
 });
 
 describe("updateInbox", () => {

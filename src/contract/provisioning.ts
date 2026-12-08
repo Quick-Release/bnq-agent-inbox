@@ -340,12 +340,13 @@ export type InboxStatusNameV1 = (typeof INBOX_STATUSES)[number];
 /**
  * An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox;
  * `purgedAt` only once its purge has run to the end, Banquinha's
- * confirmation. The purge clears the purpose: `null` from then on.
+ * confirmation. The purge clears the purpose: `""` from then on (kept a
+ * string, a compatible change under ADR 0004; `purgedAt` says why it is empty).
  */
 export interface InboxViewV1 {
   readonly inboxId: string;
   readonly address: string;
-  readonly purpose: string | null;
+  readonly purpose: string;
   readonly status: InboxStatusNameV1;
   readonly createdAt: number;
   readonly deletedAt?: number;

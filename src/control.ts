@@ -253,15 +253,22 @@ export const markInboxProvisioned = (inboxId: string, now: number, audit: AuditR
   });
 
 /** Sets a new purpose and retention period on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
-export const updateInbox = (inboxId: string, change: { readonly purpose: string; readonly retentionDays: number }, audit: AuditRow) =>
+/**
+ * Sets the purpose and, when given, the retention period; a left-out period
+ * keeps the stored one, read in the same statement so a concurrent change is
+ * never put back. Returns the period now stored, or `undefined` when the inbox
+ * is deleted.
+ */
+export const updateInbox = (inboxId: string, change: { readonly purpose: string; readonly retentionDays: number | undefined }, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const [changed] = yield* d1.batch([
-      d1<{ id: string }>`UPDATE inboxes SET purpose = ${change.purpose}, retention_days = ${change.retentionDays}
-        WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+      d1<{ retention_days: number }>`UPDATE inboxes SET purpose = ${change.purpose},
+        retention_days = COALESCE(${change.retentionDays ?? null}, retention_days)
+        WHERE id = ${inboxId} AND status != 'deleted' RETURNING retention_days`,
       auditInsert(d1, audit, true),
     ]);
-    return changed.length === 1;
+    return changed[0]?.retention_days;
   });
 
 /** `provisioned_at` is null while the inbox is half-created (its Durable Object not yet initialised). */

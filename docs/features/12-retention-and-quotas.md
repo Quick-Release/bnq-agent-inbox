@@ -97,7 +97,7 @@ data.
    lists them;
 6. deletes the inbox and polls `getInbox` until `purgedAt` appears (the
    Workflow first waits 20 minutes for in-flight mail; it gives up at 90);
-7. checks `purgedAt`, the purpose (`null`), the R2 prefix (empty), the
+7. checks `purgedAt`, the purpose (empty), the R2 prefix (empty), the
    inbox's dead letters and reconciliation rows (none) and the Durable
    Object, which must refuse a read with `inbox_not_provisioned`. That
    refusal shows the provisioning marker is gone, as for an object never
