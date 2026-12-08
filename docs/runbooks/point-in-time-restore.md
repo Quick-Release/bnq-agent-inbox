@@ -29,8 +29,9 @@ Run every command on `skeleton` first.
   restore, `--account "D1 Read" --account "D1 Write"`, a few hours at most.
   Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from Sigillo in the
   shell you run Wrangler from. Revoke the token when done.
-- Keep exports out of the repository (it is public) and delete them when the
-  restore is finished: they hold organization, inbox and message ids.
+- Work in a new, empty directory outside the repository (it is public), and
+  run the commands below from it; delete it when the restore is finished:
+  the exports hold organization, inbox and message ids.
 - The scheduled run keeps running during the restore; nothing here pauses
   it.
 
@@ -76,9 +77,9 @@ Run every command on `skeleton` first.
    are ids, entry kinds and JSON arrays of UUIDs, so none holds a quote;
    read `ledger-reapply.sql` before running it anyway.
 
-5. **Re-apply each `inbox` entry** from step 4 (rule 2). The inbox's Durable
-   Object and R2 objects were not restored, but its D1 rows were. Look at
-   each one:
+5. **Re-apply each `inbox` entry** from step 4 (rule 2), straight after the
+   restore. The inbox's Durable Object and R2 objects were not restored, but
+   its D1 rows were. Look at each one:
 
    ```sql
    SELECT id, status, deleted_at, purged_at FROM inboxes WHERE id = '<inboxId>';
@@ -86,9 +87,10 @@ Run every command on `skeleton` first.
 
    - **`purged_at` is set:** nothing to do.
    - **`status = 'deleted'` and `purged_at` is null:** do not wait for the
-     scheduled run. While Cloudflare still holds the inbox's completed
-     Workflow instance, its deletion-resume job finds it and starts no new
-     run, so the inbox would stay
+     scheduled run. Its deletion-resume job starts a new Workflow run only
+     when the inbox's instance errored or was terminated (or no longer
+     exists); a completed one, or one sleeping before its late R2 sweep,
+     counts as started, so the inbox would stay
      unpurged and log `inbox.deletion-overdue` on every run. Run the purge's
      D1 step by hand (the same statements as `markInboxPurged` in
      `src/control.ts`), with `<now>` the current time in epoch milliseconds:
@@ -100,7 +102,9 @@ Run every command on `skeleton` first.
        WHERE id = '<inboxId>' AND status = 'deleted' AND purged_at IS NULL;
      ```
 
-     No new ledger entry is needed: step 4 restored it.
+     No new ledger entry is needed: step 4 restored it. These statements
+     write no control-audit row, unlike the Workflow; record the re-apply in
+     the incident notes instead.
    - **The inbox is not deleted** (the restore point is before its
      `deleteInbox`): run `deleteInbox`'s D1 statements (`src/control.ts`)
      with `<deletedAt>` the ledger entry's `at`, then the three statements
@@ -115,6 +119,12 @@ Run every command on `skeleton` first.
 
      Calling `deleteInbox` again would not do: while the Workflow instance
      with the inbox's id exists, no new purge runs.
+
+     Until these statements run, the restored inbox is active and its
+     address accepts mail again. That mail reaches R2, but the purged Durable
+     Object refuses it, so it becomes orphaned raw mail that only the
+     orphaned raw mail step of the scheduled run deletes (after its 14 days);
+     no Workflow run sweeps the prefix again. Keep the gap short.
 
 6. **`message` entries need nothing in D1:** messages live in their inbox's
    Durable Object, which a D1 restore does not touch. Step 4 kept their ids

@@ -16,8 +16,11 @@ confirm each one before go-live (go-live list in
 
 **Kept true by a test.** `test/processing-facts-sheet.test.ts` checks every
 period in the first table below against the config value it names, fails if
-the config gains a retention period this sheet lacks, and fails if the sheet
-mentions a duration that is in neither table. Change a period in the config
+the config gains a time value this sheet lacks (unless the test lists it as
+not a retention period), and fails if the sheet mentions a duration that is
+in neither table. It compares durations by length only, so a sentence that
+gives one row's period to another thing is not caught; the code constants in
+the second table are not checked against the code. Change a period in the config
 and this sheet must change with it.
 
 ## Roles
@@ -26,7 +29,7 @@ and this sheet must change with it.
 
 | Party | Role |
 | --- | --- |
-| Each **organization** (a Banquinha tenant) | Controller of the mail in its inboxes, of the decisions its agents write, and of the access records. It chooses the purpose (the inbox's `purpose` field), who reads (grants to agent principals) and how long mail is kept (the inbox's retention period). |
+| Each **organization** (in Banquinha) | Controller of the mail in its inboxes, of the decisions its agents write, and of the access records. It chooses the purpose (the inbox's `purpose` field), who reads (grants to agent principals) and how long mail is kept (the inbox's retention period). |
 | **Quick-Release** | Processor for each organization. Controller only of its own service data: operational logs, the failed-authentication IP block list, abuse handling. If Banquinha turns out to be a separate legal entity, Banquinha is the processor and Quick-Release its sub-processor. |
 | **Cloudflare, Inc.** | Quick-Release's sub-processor (Cloudflare DPA v6.4 §2.3–2.4). |
 | Cloudflare's own sub-processors | Further sub-processors. Its published list names, for the Developer Platform, Google LLC and Oracle America besides its affiliates (as read for data-protection.md; check the current list). |
@@ -45,9 +48,10 @@ and this sheet must change with it.
 
 ## Data
 
-Everything is stored in the EU jurisdiction (D1, Durable Objects, R2, Queues
-and the deletion Workflow are all created with `jurisdiction: "eu"` in
-`alchemy.run.ts`; each inbox Durable Object also asserts it runs in the EU).
+Everything is stored in the EU jurisdiction: D1, R2, Queues and the deletion
+Workflow are created with `jurisdiction: "eu"` in `alchemy.run.ts`, and each
+inbox Durable Object is created in the EU jurisdiction by the code
+(`inboxStub` in `src/inbox-do.ts`) and checks it runs there.
 Processing (the SMTP edge, the Worker, logs) can happen anywhere; see
 [Transfers](#transfers).
 
@@ -56,7 +60,7 @@ Processing (the SMTP edge, the Worker, logs) can happen anywhere; see
 | Raw mail in R2 (`<inbox>/<message>/raw.eml`, `att/<n>`) | The whole message as received, its decoded attachments, and object metadata holding the envelope sender and recipient. |
 | Each message's row in its inbox Durable Object | Envelope sender and recipient; `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`, `List-Id`; the author's address; the body text (up to 1 MiB); the authentication record, which holds the **sending server's IP address**. A full-text index over the subject, body, author and attachment names (delivered mail only). |
 | Quarantined mail | The same. After expiry it becomes a **stub**: body, attachments and R2 objects are deleted; headers, addresses, the verdict and the sending IP stay. |
-| Agents' work on a message | Labels (agent-chosen names), decisions (agent-written summary and data, which may quote the mail), shared state, `message_access` (which principal read the body or an attachment, first and last time). |
+| Agents' work on a message | Labels (agent-chosen names), decisions (agent-written summary and data, which may quote the mail), message state, `message_access` (which principal read the body or an attachment, first and last time). |
 | Inbox records | Act audit (time, principal, key id, operation, message id, outcome, label names added or removed, decision ids); read counters (UTC day, principal, operation, count); sender allowlist (addresses or domains) and its change history (the entries, the acting user's id); stored act responses for idempotent retries. |
 | Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only). |
 | Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). |
@@ -112,7 +116,7 @@ Facts the implementation added that matter for the DPA:
   7 days). A message released from quarantine counts as delivered on
   release, so it can live the quarantine period plus the retention period;
   the R2 backstop is sized for that (730 + 30 days).
-- **Expiry deletes mail whatever its agent state**, `needs_human` included.
+- **Retention deletes mail whatever its message state**, `needs_human` included.
 - **Everything derived from a message goes with it**: attachments, labels,
   decisions, `message_access`, the search index row, stored act responses
   quoting it. Its R2 objects go through the inbox's cleanup alarm shortly
@@ -200,7 +204,7 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 - **The organization does it itself** through two provisioning methods:
   `findMessages` (one sender's messages in an inbox, matched case-insensitively
   against the envelope sender and the `From:` author; metadata only: ids,
-  times, delivered, quarantined or stub, size, attachment count, agent state;
+  times, delivered, quarantined or stub, size, attachment count, message state;
   no subject, body or address) and `eraseMessages` (by message ids, or every
   message from one sender, at most 500 per call, paged with `more`).
 - **Who may call them:** owners and admins only, and never while

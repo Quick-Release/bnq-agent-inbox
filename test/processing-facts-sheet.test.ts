@@ -6,8 +6,8 @@
  * and checks three things:
  *
  * 1. every row's stated period equals the config value it names;
- * 2. every retention period in the config has a row (a new period cannot ship
- *    undocumented);
+ * 2. every time value in the four configs has a row, unless it is listed in
+ *    `NOT_RETENTION` (a new period cannot ship undocumented);
  * 3. every duration the sheet mentions anywhere is either one of those rows
  *    or a row of its "Periods not set by our config" table, so the prose
  *    cannot name a period the code (or the platform list) doesn't have.
@@ -20,22 +20,37 @@ import { retentionLimits } from "../retention-limits.ts";
 
 const CONFIG = { retentionLimits, ingestionLimits, agentActionLimits, identityLimits } as const;
 
-const SECONDS = { second: 1, minute: 60, hour: 3600, day: 86_400 } as const;
+/**
+ * Time values in the configs that are not how long data is kept: rate-limit
+ * windows and write throttles. Anything else with a time unit in its name
+ * needs a row in the sheet.
+ */
+const NOT_RETENTION: ReadonlySet<string> = new Set([
+  "ingestionLimits.rateLimit.periodSeconds",
+  "identityLimits.rotationOverlapSeconds.default",
+  "identityLimits.rotationOverlapSeconds.max",
+  "identityLimits.lastUsedWriteIntervalSeconds",
+]);
+
+const SECONDS = { second: 1, minute: 60, hour: 3600, day: 86_400, year: 365 * 86_400 } as const;
 type Unit = keyof typeof SECONDS;
 
-/** "90 days", "6 hours", "1 day": a duration as the sheet writes it. */
-const DURATION = /\b(\d[\d,]*) (second|minute|hour|day)s?\b/g;
+/** "90 days", "6 hours", "2 years": a duration as the sheet writes it. */
+const DURATION = /\b(\d[\d,]*) (second|minute|hour|day|year)s?\b/g;
 
-const durationsIn = (text: string): ReadonlyArray<number> =>
-  [...text.matchAll(DURATION)].map(([, n, unit]) => Number(n!.replaceAll(",", "")) * SECONDS[unit as Unit]);
+/** Each duration in the text, in seconds, with the words that stated it. */
+const durationsIn = (text: string): ReadonlyArray<{ readonly text: string; readonly seconds: number }> =>
+  [...text.matchAll(DURATION)].map(([match, n, unit]) => ({ text: match, seconds: Number(n!.replaceAll(",", "")) * SECONDS[unit as Unit] }));
 
-/** The unit a config value is in, from its path: `*Seconds`, `*Hours`, or days. */
-const unitOf = (path: string): Unit =>
-  /Seconds/.test(path) ? "second" : /Hours/.test(path) ? "hour" : /Days/.test(path) ? "day" : (() => {
-    throw new Error(`no time unit in config path ${path}`);
-  })();
+/** The unit a config value is in, from its path: `*Seconds`, `*Hours` or `*Days`. */
+const unitOf = (path: string): Unit => {
+  if (/Seconds/.test(path)) return "second";
+  if (/Hours/.test(path)) return "hour";
+  if (/Days/.test(path)) return "day";
+  throw new Error(`no time unit in config path ${path}`);
+};
 
-const resolve = (path: string): number => {
+const configValue = (path: string): number => {
   const value = path.split(".").reduce<unknown>((node, key) => (node as Record<string, unknown> | undefined)?.[key], CONFIG);
   if (typeof value !== "number") throw new Error(`config path ${path} is not a number`);
   return value;
@@ -63,25 +78,23 @@ const configRows = () =>
   tableUnder(CONFIG_HEADING).map(([what, period, , config]) => {
     const path = /^`([\w.]+)`$/.exec(config ?? "")?.[1];
     if (path === undefined) throw new Error(`row "${what}": config value must be one backticked path, got ${config}`);
+    // "730 days (2 years)" states one period twice; the first is the one checked.
     const stated = durationsIn(period ?? "");
-    if (stated.length !== 1) throw new Error(`row "${what}": period must state one duration, got ${period}`);
-    return { what, path, stated: stated[0]! };
+    if (new Set(stated.map(({ seconds }) => seconds)).size !== 1) {
+      throw new Error(`row "${what}": period must state one duration, got ${period}`);
+    }
+    return { what, path, stated: stated[0]!.seconds };
   });
 
-/** Every time-valued leaf of the retention config, plus the other configs' retention periods. */
+/** Every number in the configs whose path names a time unit, less `NOT_RETENTION`. */
 const requiredPaths = (): ReadonlyArray<string> => {
   const leaves = (node: unknown, path: string): string[] =>
     typeof node === "number" ? [path]
     : typeof node === "object" && node !== null ? Object.entries(node).flatMap(([key, value]) => leaves(value, `${path}.${key}`))
     : [];
-  const retention = leaves(retentionLimits, "retentionLimits").filter((path) => /Days|Hours|Seconds/.test(path));
-  return [
-    ...retention,
-    "ingestionLimits.quarantineExpirySeconds",
-    "agentActionLimits.idempotencyRetentionSeconds",
-    "identityLimits.credentialLifetimeDays.default",
-    "identityLimits.credentialLifetimeDays.max",
-  ];
+  return Object.entries(CONFIG)
+    .flatMap(([name, config]) => leaves(config, name))
+    .filter((path) => /Days|Hours|Seconds/.test(path) && !NOT_RETENTION.has(path));
 };
 
 describe("the processing facts sheet", () => {
@@ -89,7 +102,7 @@ describe("the processing facts sheet", () => {
     const rows = configRows();
     expect(rows.length).toBeGreaterThan(0);
     for (const { what, path, stated } of rows) {
-      expect({ what, seconds: stated }).toEqual({ what, seconds: resolve(path) * SECONDS[unitOf(path)] });
+      expect({ what, seconds: stated }).toEqual({ what, seconds: configValue(path) * SECONDS[unitOf(path)] });
     }
   });
 
@@ -101,11 +114,9 @@ describe("the processing facts sheet", () => {
   it("names no duration outside its two period tables", () => {
     const known = new Set([
       ...configRows().map(({ stated }) => stated),
-      ...tableUnder(OTHER_HEADING).flatMap(([, period]) => durationsIn(period ?? "")),
+      ...tableUnder(OTHER_HEADING).flatMap(([, period]) => durationsIn(period ?? "").map(({ seconds }) => seconds)),
     ]);
-    const unknown = [...sheet.matchAll(DURATION)]
-      .filter(([, n, unit]) => !known.has(Number(n!.replaceAll(",", "")) * SECONDS[unit as Unit]))
-      .map(([text]) => text);
+    const unknown = durationsIn(sheet).filter(({ seconds }) => !known.has(seconds)).map(({ text }) => text);
     expect(unknown).toEqual([]);
   });
 });

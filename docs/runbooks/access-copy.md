@@ -38,7 +38,11 @@ is `bnq-agent-inbox-<stage>-mail` and the control database
      | sigillo secrets set ACCESS_COPY_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
    ```
 
-   Keep the token id it prints on stderr, for step 6. In the shell you work
+   The permission groups are account-wide: the token can read every bucket
+   and database in the account for its hour, which is why it expires fast
+   and is revoked in step 6. Until the `production` Sigillo env exists, the
+   token is kept in `dev`. Keep the token id it prints on stderr, for
+   step 6. In the shell you work
    in, set `CLOUDFLARE_ACCOUNT_ID` and
    `CLOUDFLARE_API_TOKEN="$(sigillo secrets get ACCESS_COPY_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev --raw)"`.
 
