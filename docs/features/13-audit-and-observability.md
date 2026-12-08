@@ -27,6 +27,58 @@ personal data in logs belong to feature 12 (step 6).
   plus Monitors (`Cloudflare.Alerting.CustomAlert`), declared in
   `alchemy.run.ts` (research note §3).
 
+## Alerts (ADR 0011, #72)
+
+Declared in `alchemy.run.ts`, the same on every stage, all e-mailed to the
+stage's `ALERT_EMAIL` (Sigillo, never committed): Workers Issues on, one
+`workers_observability_real_time_issue` notification policy, one Issues
+automation after 1 occurrence on the stage's Worker, and the six Monitors of
+`alerts.ts` (`MONITORS`), whose thresholds come from `perMinute`. The
+deploy token needs **Notifications Write** (`stages.ts`).
+
+`perMinute(count, windowMinutes)` cuts the rate to one significant digit,
+never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
+run in 45 minutes (`0.0222…`, however many digits Cloudflare reports) does
+not fire it.
+
+**Columns not yet confirmed by SQL API introspection.** The queries follow
+spike 0007's recorded findings; these parts were not recorded there and are
+to be checked before the `skeleton` deploy:
+
+- `scriptName` on `events.workersInvocations` (recorded only on
+  `logs.workersLogs`), and `accountTag` on `events.workersInvocations` and
+  `events.queuesMessages`.
+- `invocationType` values `'email'` and `'rpc'` on
+  `events.workersInvocations`, and `status = 'success'` as the success value
+  (the spike saw `exceededResources` as a failure).
+- Whether `events.workersInvocations` names the entrypoint. It is not known
+  to, so the provisioning Monitor counts every RPC invocation of the Worker
+  that did not succeed (spec #60's fallback). Whether Durable Object RPC
+  calls land here or only in `events.durableObjectsInvocations` decides if
+  that is noisy.
+- `actionType = 'WriteMessage'` for a write to the dead-letter queue on
+  `events.queuesMessages`, and that `lagTimeMs` is set on the rows of
+  consumed messages.
+- `if`, `countIf` and `count()` in the SLO query (the Alchemy docs' example
+  uses `countIf`), and whether an SLO and an anomaly trigger also read a
+  per-minute value (the spike proved it for a threshold `COUNT` only). The
+  anomaly's minimum, 50 failures in 15 minutes, is written as
+  `perMinute(50, 15)` (`3`) on that assumption. If the SLO reading were
+  divided per minute too, it would sit far below 99 and fire at once: check
+  this first on `skeleton`.
+
+**Known limit.** The lag Monitor counts messages that waited more than 30
+minutes when they are consumed. A consumer that reads nothing at all writes
+no lag, and no other Monitor sees it: dead letters come only from a
+consumer that ran, and the heartbeat watches the cron. Consumer exceptions
+still reach Issues. On `skeleton`, check whether `events.queuesMessages`
+(`backlogCount`) or `states.queuesConsumerMetrics` can show a backlog that
+stops draining, and add that Monitor if so.
+
+**Proof on `skeleton`** (pending the go-ahead): deploy, check that Issues,
+the policy, the automation and the six Monitors exist, then trigger a dead
+letter and a heartbeat gap and record that both e-mails arrive.
+
 ## Open questions
 
 Answered by the research (each a decision for the grilling):

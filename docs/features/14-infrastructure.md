@@ -48,7 +48,9 @@ How to deploy, as done that day:
    Routing Rules Read/Write, Zone Settings Read/Write, Workers Routes
    Read/Write. That token was enough for the custom domain. Since #49,
    include Secrets Store Read/Write too (to copy the DNS-read token and bind
-   it).
+   it), and since #72 Notifications Write (the alerts: Monitors, the Issues
+   policy and automation). The current lists are `DEPLOY_TOKENS` in
+   `stages.ts`.
    Before a stage's first deploy, mint its DNS-read token and copy it to
    Secrets Store (`docs/agents/cloudflare-credentials.md`); the deploy fails
    without it.
@@ -58,7 +60,8 @@ How to deploy, as done that day:
    `CLOUDFLARE_ACCOUNT_ID` come from Sigillo `dev`). Without `--yes` a
    non-interactive deploy stops at the plan and changes nothing. A fresh
    stack took 19.6 s.
-4. Alchemy state stays local (`.alchemy/`, ignored by git). The stack binds
+4. Alchemy state is local (`.alchemy/`, ignored by git) until it is moved
+   to the Cloudflare State Store (below, "Alchemy state"). The stack binds
    its one secret (`DNS_READ_TOKEN`) from Secrets Store by reference, so the
    state holds no secret value.
 
@@ -122,3 +125,97 @@ it, has a record of its own; a wildcard record never matches. Redeployed
 `reserved`. Before #49 the DoH check saw the wildcard's answer and refused
 every name, and the smoke inbox was created while the record was briefly
 deleted (research index, session log).
+
+## Alchemy state (ADR 0012, #64)
+
+The state moves from local files (`.alchemy/state` in the canonical checkout,
+gitignored) to Alchemy's Cloudflare State Store, encrypted, in our account.
+`state-store.ts` names the store and chooses between the two:
+
+- **Store.** `Cloudflare.state({ workerName: "bnq-agent-inbox-alchemy-state" })`,
+  pinned to `CLOUDFLARE_ACCOUNT_ID` when that is set. No other project's
+  store shares it. Alchemy deploys it on first use: a Worker with a SQLite
+  Durable Object `Store` and `workers.dev` on, behind a bearer token.
+- **Its secrets.** Alchemy 2.0.0-beta.87 creates two secrets in the account's
+  one Secrets Store (`default_secrets_store`), each 32 random bytes made by
+  Alchemy, and never prints or commits them:
+  `AlchemyStateStoreToken_bnq_agent_inbox_alchemy_state` (the bearer
+  token) and `AlchemyStateStoreEncryptionKey_bnq_agent_inbox_alchemy_state`
+  (the AES key for state at rest). The names in #64,
+  `AlchemyStateStoreToken` and `StateStoreEncryptionKey`, are the Worker's
+  binding names. Only Alchemy's default store `alchemy-state-store` uses the
+  bare names as secret names. Alchemy
+  reads the token back through a short-lived edge preview of the store's
+  Worker. Outside CI it caches the URL and token in the operator's Alchemy
+  profile (`~/.alchemy`), never in the repo. An existing secret of either
+  name is **adopted without a warning**, which is why the collision check
+  comes first. Losing the key makes the stored state unreadable. Never delete
+  either secret, and never run `alchemy state bootstrap --force` against this
+  store.
+- **Switch.** Local state is the default until the move.
+  `BNQ_AGENT_INBOX_STATE=cloudflare` selects the store, and any other value is
+  refused. Do not deploy with the switch on before the move. A missing store
+  is created empty, and Alchemy then plans the whole stack as new.
+- **Permissions.** The first use creates the Worker and the two secrets, so
+  it needs Workers Scripts Write and Secrets Store Write. The `skeleton`
+  deploy token has both. Later deploys only read the secrets: production's
+  token (Secrets Store Read, Workers Scripts Write) is enough.
+- **`alchemy state migrate` does not apply.** In beta.87 the Cloudflare store
+  doesn't implement it ("does not replace another store"), so
+  `scripts/move-alchemy-state.mjs` copies the stage itself.
+
+### Moving the state
+
+Each step is live and waits for the operator's go-ahead. Work from the
+canonical checkout, which holds `.alchemy/state`. Use a token from
+`scripts/mint-skeleton-token.mjs` in Sigillo `dev`, and revoke it afterwards.
+
+1. **Back up** `.alchemy/state` to a scratch directory outside the repo.
+   The checkout must have this procedure's scripts and `alchemy.run.ts`
+   (merged from #64).
+2. **Collision check (read-only).**
+   `node scripts/move-alchemy-state.mjs check` lists the account's Workers and
+   Secrets Store secrets. It reports a Worker named
+   `bnq-agent-inbox-alchemy-state`, a Worker whose name differs from it only
+   in `-` and `_` (which would share its secrets), either secret name above,
+   and any number of Secrets Stores other than one. It exits 1 on any of
+   these. It also lists the other Alchemy state-store secrets it saw (for
+   example the default store's bare `AlchemyStateStoreToken`); those are no
+   collision. **If it reports a collision, stop and report it.** Record the
+   output under "Collision check" below.
+3. **Dry run.** `node scripts/move-alchemy-state.mjs move --stage skeleton`
+   runs the check again and counts the local records. It writes nothing and
+   doesn't touch the store.
+4. **Move.** `… move --stage skeleton --yes` creates the store (Worker and
+   two secrets), copies every record and the stack output of
+   `bnq-agent-inbox/skeleton`, and reads them back. It refuses a store that
+   already holds different state for the stage. Local state is left as it
+   was. If the move stops part way, rerun with `--yes --resume`. That skips
+   the check, which would now find our own Worker and secrets.
+5. **No-change deploy.** From a fresh worktree with no `.alchemy/`, run the
+   step-3 deploy command above with `BNQ_AGENT_INBOX_STATE=cloudflare`, first
+   without `--yes`. The plan must show no changes. A create or replace means
+   the move missed something: stop, and keep deploying from local state
+   while you find out why. Then deploy with `--yes` and confirm it changed
+   nothing. This also proves the acceptance criterion "a deploy from a fresh
+   worktree, with no local state, works".
+6. **Make it the default.** In `state-store.ts`, make `cloudflare` the default.
+   Leave `local` only as an explicit choice for a store that is down. Then
+   retire the worktree workaround, which copies `.alchemy/state` into a
+   worktree before deploying and back afterwards. Before archiving the
+   local state in scratch, list `.alchemy/state`. Any stack or stage other
+   than `bnq-agent-inbox/skeleton` was not moved: move it with
+   `--stage <stage>`, or record why it can go. (Alchemy may itself delete a
+   local `CloudflareStateStore/*_bnq-agent-inbox-alchemy-state` leftover of
+   an interrupted bootstrap. That is not ours.)
+
+To roll back before step 6, unset `BNQ_AGENT_INBOX_STATE`. Local state is
+untouched by the move. After a deploy against the store, though, the
+deployed resources may have moved on from what local state records.
+
+### Collision check
+
+Not run yet. It is a live step (step 2 above). Record here the date, the
+account, the command, its output summary (how many Workers and secrets it
+read) and the result.
+

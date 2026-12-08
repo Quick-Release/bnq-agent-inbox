@@ -25,7 +25,8 @@ production zone `bnq.pt` also holds client-site DNS.
   as zone Email Routing already is (ADR 0003).
 - **State lives in `Cloudflare.state()`**: encrypted, in our account, under
   its own Worker name (`bnq-agent-inbox-alchemy-state`) so no other project
-  shares it; its token and key are in Secrets Store, never in the repo.
+  shares it (`state-store.ts`); its token and key are in Secrets Store,
+  never in the repo.
 - **Stages are a table** (`skeleton`, `production`; `stages.ts`, read by
   `alchemy.run.ts`, the tests and the per-stage token scripts): mail
   domain, agent hostname, resource prefix, whether a test sending subdomain
