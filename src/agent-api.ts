@@ -23,8 +23,8 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { NotFound } from "./agent-failures.ts";
-import { getMessage, GetMessageInput, InboxId, listInboxes, MessageId } from "./agent-operations.ts";
+import { BadCursor, NotFound } from "./agent-failures.ts";
+import { getMessage, GetMessageInput, InboxId, listInboxes, listMessages, ListMessagesInput, MessageId } from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
 
@@ -48,6 +48,23 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     HttpApiEndpoint.get("listInboxes", "/v1/inboxes", {
       success: listInboxes.output,
       error: TooManyRequests,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listMessages", "/v1/inboxes/:inboxId/messages", {
+      params: { inboxId: InboxId },
+      query: {
+        cursor: ListMessagesInput.fields.cursor,
+        limit: ListMessagesInput.fields.limit,
+        state: ListMessagesInput.fields.state,
+        from: ListMessagesInput.fields.from,
+        delivered_after: ListMessagesInput.fields.deliveredAfter,
+        delivered_before: ListMessagesInput.fields.deliveredBefore,
+        has_attachments: ListMessagesInput.fields.hasAttachments,
+        message_id: ListMessagesInput.fields.messageId,
+      },
+      success: listMessages.output,
+      error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
   .add(
@@ -76,6 +93,22 @@ const InboxesLive = (env: Env) =>
         yield* charge(env.AGENT_READ_LIMIT, principal);
         return yield* listInboxes.run({}, { principal, env });
       }))
+      .handle("listMessages", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* listMessages.run({
+            ...params,
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+            ...(query.limit === undefined ? {} : { limit: query.limit }),
+            ...(query.state === undefined ? {} : { state: query.state }),
+            ...(query.from === undefined ? {} : { from: query.from }),
+            ...(query.delivered_after === undefined ? {} : { deliveredAfter: query.delivered_after }),
+            ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
+            ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
+            ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
+          }, { principal, env });
+        }))
       .handle("getMessage", ({ params, query }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;

@@ -13,7 +13,7 @@
 import { Schema } from "effect";
 import { addressParser, decodeWords } from "postal-mime";
 import { cleanBodyText, cleanDisplayName, cleanDisplayText, cleanFilename, type BodyFlag, type CleanedText } from "./display.ts";
-import type { DeliveredMessage } from "./inbox-do.ts";
+import type { DeliveredMessage, DeliveredSummary } from "./inbox-do.ts";
 
 /** Default body window in UTF-8 bytes (64 KiB); at most the 1 MiB ingestion stores. */
 export const DEFAULT_TEXT_LIMIT = 64 * 1024;
@@ -58,24 +58,29 @@ const Attachment = Schema.Struct({
 
 const Verdict = Schema.Literals(["dmarc_pass", "aligned_no_dmarc"]);
 
+/** The shared agent state of a delivered message (spec #36). */
+export const AgentState = Schema.Literals(["new", "processed", "ignored", "needs_human"]);
+
+const Auth = Schema.Struct({
+  verdict: Schema.NullOr(Verdict),
+  /** The `From` mailbox: its domain is authenticated, its local part only as far as the domain vouches. */
+  author_address: Schema.NullOr(Schema.String),
+  author_domain: Schema.NullOr(Schema.String),
+  dmarc: Schema.NullOr(Schema.Struct({ result: Schema.String, policy: Schema.NullOr(Schema.String) })),
+  dkim: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
+  spf: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
+});
+
 export const AgentMessage = Schema.Struct({
   id: Schema.String,
   delivery_sequence: Schema.Int,
   /** When the message became visible to agents: arrival, or its release. ISO 8601. */
   delivered_at: Schema.String,
-  agent_state: Schema.Literals(["new", "processed", "ignored", "needs_human"]),
+  agent_state: AgentState,
   version: Schema.Int,
   source: Schema.Literal("inbound_email"),
   trust: Schema.Literal("untrusted_sender_content"),
-  auth: Schema.Struct({
-    verdict: Schema.NullOr(Verdict),
-    /** The `From` mailbox: its domain is authenticated, its local part only as far as the domain vouches. */
-    author_address: Schema.NullOr(Schema.String),
-    author_domain: Schema.NullOr(Schema.String),
-    dmarc: Schema.NullOr(Schema.Struct({ result: Schema.String, policy: Schema.NullOr(Schema.String) })),
-    dkim: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
-    spf: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
-  }),
+  auth: Auth,
   duplicate_of: Schema.NullOr(Schema.String),
   size: Schema.Int,
   /** Set when the message could not be parsed: then there is no text and no attachments. */
@@ -103,6 +108,31 @@ export const AgentMessage = Schema.Struct({
 });
 
 export type AgentMessage = typeof AgentMessage.Type;
+
+/**
+ * The compact, body-free view list, feed and search return: a subset of
+ * `AgentMessage` plus attachment counts. Recipients, threading headers, text
+ * and attachment details are only in the full message.
+ */
+export const AgentMessageSummary = Schema.Struct({
+  id: Schema.String,
+  delivery_sequence: Schema.Int,
+  delivered_at: Schema.String,
+  agent_state: AgentState,
+  version: Schema.Int,
+  source: Schema.Literal("inbound_email"),
+  trust: Schema.Literal("untrusted_sender_content"),
+  auth: Auth,
+  duplicate_of: Schema.NullOr(Schema.String),
+  size: Schema.Int,
+  unparsed: Schema.NullOr(Schema.Struct({ code: Schema.String })),
+  attachment_count: Schema.Int,
+  /** Any attachment labelled risky from sender-supplied name and type: a label, never a verdict. */
+  has_risky_attachment: Schema.Boolean,
+  untrusted: Schema.Struct({ subject: Schema.NullOr(UntrustedText), from: Schema.NullOr(Mailbox) }),
+});
+
+export type AgentMessageSummary = typeof AgentMessageSummary.Type;
 
 /** The window of the cleaned body to return, in UTF-8 bytes. */
 export interface TextWindow {
@@ -174,8 +204,20 @@ const bodyText = (message: DeliveredMessage, window: TextWindow) => {
   };
 };
 
-export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): AgentMessage => {
+/** Provenance computed at ingestion: never sender text beyond what authentication vouches for. */
+const authView = (message: Pick<DeliveredMessage, "auth_record" | "authentication_verdict" | "author_mailbox">) => {
   const auth = message.auth_record;
+  return {
+    verdict: message.authentication_verdict,
+    author_address: message.author_mailbox,
+    author_domain: domainOf(message.author_mailbox ?? undefined),
+    dmarc: auth.dmarc === undefined ? null : { result: auth.dmarc.result, policy: auth.dmarc.policy ?? null },
+    dkim: auth.dkim.map(({ result, domain }) => ({ result, domain: domainOf(domain) })),
+    spf: auth.spf.map(({ result, mailfrom, helo }) => ({ result, domain: domainOf(mailfrom ?? helo) })),
+  };
+};
+
+export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): AgentMessage => {
   const [from] = mailboxes(message.from_header);
   return {
     id: message.id,
@@ -185,14 +227,7 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
     version: message.version,
     source: "inbound_email",
     trust: "untrusted_sender_content",
-    auth: {
-      verdict: message.authentication_verdict,
-      author_address: message.author_mailbox,
-      author_domain: domainOf(message.author_mailbox ?? undefined),
-      dmarc: auth.dmarc === undefined ? null : { result: auth.dmarc.result, policy: auth.dmarc.policy ?? null },
-      dkim: auth.dkim.map(({ result, domain }) => ({ result, domain: domainOf(domain) })),
-      spf: auth.spf.map(({ result, mailfrom, helo }) => ({ result, domain: domainOf(mailfrom ?? helo) })),
-    },
+    auth: authView(message),
     duplicate_of: message.duplicate_of,
     size: message.raw_size,
     unparsed: message.unparsed_code === null ? null : { code: message.unparsed_code },
@@ -226,5 +261,25 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
         declared_type: pick(cleanDisplayText(attachment.declared_type)),
       },
     })),
+  };
+};
+
+export const toAgentSummary = (message: DeliveredSummary): AgentMessageSummary => {
+  const [from] = mailboxes(message.from_header);
+  return {
+    id: message.id,
+    delivery_sequence: message.delivery_sequence,
+    delivered_at: new Date(message.delivered_at).toISOString(),
+    agent_state: message.agent_state,
+    version: message.version,
+    source: "inbound_email",
+    trust: "untrusted_sender_content",
+    auth: authView(message),
+    duplicate_of: message.duplicate_of,
+    size: message.raw_size,
+    unparsed: message.unparsed_code === null ? null : { code: message.unparsed_code },
+    attachment_count: message.attachment_count,
+    has_risky_attachment: message.has_risky_attachment,
+    untrusted: { subject: headerText(message.subject), from: from ?? null },
   };
 };
