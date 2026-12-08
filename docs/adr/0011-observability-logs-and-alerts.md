@@ -41,7 +41,9 @@ datasets for invocations, queues and Durable Objects.
     4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
     5. anomaly on `agent_auth_failed`;
     6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57),
-       from `events.workersInvocations`.
+       from `events.workersInvocations`. Amended (#72): the dataset is not
+       known to name the entrypoint, so until introspection shows a column
+       for it, this counts every failed RPC invocation of the Worker.
   - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
     error-level events, with no Monitor of their own.
 - **Platform datasets before our own events:** backlog, dead letters and

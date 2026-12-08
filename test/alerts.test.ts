@@ -6,18 +6,19 @@ describe("perMinute (ADR 0011: Monitors compare per-minute rates)", () => {
     expect(perMinute(3, 5)).toBe(0.6);
   });
 
-  it("puts the heartbeat at one scheduled run in 45 minutes, just above 0.02", () => {
-    expect(perMinute(1, 45)).toBe(0.022);
+  it("puts the heartbeat at one scheduled run in 45 minutes at 0.02 (ADR 0011)", () => {
+    expect(perMinute(1, 45)).toBe(0.02);
   });
 
-  it("never rounds a rate up, so `< perMinute(1, w)` stays false when one event arrived", () => {
-    // 1/45 = 0.0222…, 2/3 = 0.666…, 1/7 = 0.1428…
-    expect(perMinute(2, 3)).toBe(0.66);
-    expect(perMinute(1, 7)).toBe(0.14);
+  it("cuts to one significant digit, never rounding up, so `< perMinute(1, w)` stays false when one event arrived", () => {
+    // 2/3 = 0.666…, 1/7 = 0.1428…, 50/15 = 3.33…
+    expect(perMinute(2, 3)).toBe(0.6);
+    expect(perMinute(1, 7)).toBe(0.1);
+    expect(perMinute(50, 15)).toBe(3);
   });
 
-  it("keeps rates below 0.01 to two significant digits", () => {
-    expect(perMinute(1, 360)).toBe(0.0027);
+  it("keeps a significant digit for rates below 0.01", () => {
+    expect(perMinute(1, 360)).toBe(0.002);
   });
 
   it("is zero for no events, the `> 0` threshold", () => {
@@ -89,14 +90,14 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
 
   it("fires when no scheduled run completed in 45 minutes", () => {
     expect(monitor("heartbeat")).toEqual({
-      trigger: { type: "threshold", operator: "<", value: 0.022, window: "45m" },
+      trigger: { type: "threshold", operator: "<", value: 0.02, window: "45m" },
       query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'scheduled.completed'`,
     });
   });
 
   it("fires on a spike of failed agent authentications, from 50 in 15 minutes against a 2-hour baseline", () => {
     expect(monitor("auth-failures")).toEqual({
-      trigger: { type: "anomaly", direction: "spike", zScore: 3, window: "15m", baselineWindow: "2h", minimumThreshold: 3.3 },
+      trigger: { type: "anomaly", direction: "spike", zScore: 3, window: "15m", baselineWindow: "2h", minimumThreshold: 3 },
       query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'agent_auth_failed'`,
     });
   });
