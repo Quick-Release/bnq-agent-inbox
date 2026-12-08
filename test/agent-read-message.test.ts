@@ -9,9 +9,60 @@ import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
 import { inboxStub } from "../src/inbox-do.ts";
+import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
-import { attachmentPart, AUTH, base64, deliverRaw, encodedWord, multipartMail, NOT_FOUND, outward, plainMail, readableInbox, SENDER } from "./agent-mail-helpers.ts";
+import { acceptAndConsume, cloudflareAuth } from "./mail-test-helpers.ts";
 import { callTool, LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
+
+const SENDER = "sender@outside.test";
+const AUTH = cloudflareAuth("mx.cloudflare.net; dkim=pass header.d=outside.test; spf=pass smtp.mailfrom=bounce@outside.test; dmarc=pass header.from=outside.test policy.dmarc=reject");
+
+/** An inbox that delivers mail from `SENDER`, and a principal with the given scopes on it. */
+const readableInbox = async (scopes: ReadonlyArray<"read" | "act"> = ["read"]) => {
+  const org = freshOrganization();
+  const inbox = await newInbox(org);
+  expect(await org.addAllowlistEntries(inbox.id, [SENDER])).toEqual({ ok: true });
+  const reader = await agent(org);
+  ok(await org.setGrant(reader.principalId, inbox.id, scopes));
+  return { org, inbox, reader };
+};
+
+/** Delivers `raw` to the address through `email()` and `queue()`; returns the message id. */
+const deliverRaw = async (address: string, raw: string) => messageIdFromRawKey((await acceptAndConsume(address, raw)).r2Key)!;
+
+/** A plain message from `from` (default `SENDER`), authenticated for outside.test. */
+const plainMail = (to: string, subject: string, body: string, from = SENDER) =>
+  [AUTH, `From: <${from}>`, `To: <${to}>`, `Subject: ${subject}`, `Message-ID: <${crypto.randomUUID()}@outside.test>`,
+    "Content-Type: text/plain; charset=utf-8", "", body, ""].join("\r\n");
+
+const base64 = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary).replace(/.{76}/g, "$&\r\n");
+};
+
+const encodedWord = (text: string) => `=?utf-8?b?${base64(text).replace(/\r\n/g, "")}?=`;
+
+/** A multipart message: a base64 text/plain body (exact bytes) and the given extra parts. */
+const multipartMail = (to: string, headers: ReadonlyArray<string>, body: string, parts: ReadonlyArray<string> = []) =>
+  [AUTH, ...headers, `To: <${to}>`, `Message-ID: <${crypto.randomUUID()}@outside.test>`,
+    'Content-Type: multipart/mixed; boundary="b"', "",
+    "--b", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", base64(body),
+    ...parts, "--b--", ""].join("\r\n");
+
+const attachmentPart = (filename: string, type: string, content: string) =>
+  ["--b", `Content-Type: ${type}`, `Content-Disposition: attachment; filename="${encodedWord(filename)}"`,
+    "Content-Transfer-Encoding: base64", "", base64(content)].join("\r\n");
+
+/** Status, content type and exact body bytes: what an agent can compare. */
+const outward = async (response: Response) => ({
+  status: response.status,
+  type: response.headers.get("content-type"),
+  body: await response.text(),
+});
+
+const NOT_FOUND = { status: 404, type: "application/json", body: '{"_tag":"NotFound","code":"not_found"}' };
 
 const getMessage = (token: string, inboxId: string, messageId: string, query = "") =>
   exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inboxId}/messages/${messageId}${query}`, {

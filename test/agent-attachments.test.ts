@@ -29,7 +29,7 @@ const sha256Hex = async (bytes: Uint8Array) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 /** A message from `SENDER` with the given attachments; returns its id. */
-const mailWithAttachments = async (address: string, attachments: ReadonlyArray<{ filename: string; type: string; content: string }>) =>
+const deliverAttachments = async (address: string, attachments: ReadonlyArray<{ filename: string; type: string; content: string }>) =>
   deliverRaw(address, multipartMail(address, [`From: <${SENDER}>`, "Subject: files"], "see attached",
     attachments.map(({ filename, type, content }) => attachmentPart(filename, type, content))));
 
@@ -37,7 +37,7 @@ describe("downloading an attachment over HTTP", () => {
   it("streams the whole attachment as octet-stream with a safe disposition, nosniff, no-store and its length", async () => {
     const { inbox, reader } = await readableInbox();
     const content = binaryContent(3000);
-    const id = await mailWithAttachments(inbox.address, [{ filename: "report.pdf", type: "application/pdf", content }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "report.pdf", type: "application/pdf", content }]);
 
     const response = await download(reader.token, inbox.id, id, 0);
 
@@ -57,7 +57,7 @@ describe("downloading an attachment over HTTP", () => {
   it("serves a satisfiable single range as 206 with Content-Range and the range's length", async () => {
     const { inbox, reader } = await readableInbox();
     const content = bytesOf(binaryContent(3000));
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
 
     const cases: ReadonlyArray<[range: string, first: number, last: number]> = [
       ["bytes=100-1123", 100, 1123],
@@ -81,7 +81,7 @@ describe("downloading an attachment over HTTP", () => {
 
   it("answers 416 with the size for an unsatisfiable range and for more than one range", async () => {
     const { inbox, reader } = await readableInbox();
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
 
     for (const range of ["bytes=3000-", "bytes=3000-3005", "bytes=-0", "bytes=0-1,5-9", "bytes=0-1, 2990-"]) {
       const response = await download(reader.token, inbox.id, id, 0, { range });
@@ -95,7 +95,7 @@ describe("downloading an attachment over HTTP", () => {
   it("ignores a Range header in another unit or with invalid syntax and serves the whole attachment", async () => {
     const { inbox, reader } = await readableInbox();
     const content = bytesOf(binaryContent(3000));
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(3000) }]);
 
     for (const range of ["items=0-1", "bytes=abc", "bytes=9-2", "bytes=", "bytes 0-1", "bytes=0-1,x", "BYTES = 7 - 9", "bytes=--1"]) {
       const response = await download(reader.token, inbox.id, id, 0, { range });
@@ -115,7 +115,7 @@ describe("downloading an attachment over HTTP", () => {
       ["100%.txt", `attachment; filename="100_.txt"; filename*=UTF-8''100%25.txt`],
       ["\u202egnp.exe", `attachment; filename="gnp.exe"`],
     ];
-    const id = await mailWithAttachments(inbox.address, names.map(([filename]) => ({ filename, type: "text/plain", content: "x" })));
+    const id = await deliverAttachments(inbox.address, names.map(([filename]) => ({ filename, type: "text/plain", content: "x" })));
 
     for (const [index, [raw, disposition]] of names.entries()) {
       const response = await download(reader.token, inbox.id, id, index);
@@ -127,12 +127,12 @@ describe("downloading an attachment over HTTP", () => {
   it("answers the same not_found for no grant, unknown or quarantined mail, a missing index, another inbox's mail and a deleting inbox", async () => {
     const { org, inbox, reader } = await readableInbox();
     const file = [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(100) }];
-    const delivered = await mailWithAttachments(inbox.address, file);
+    const delivered = await deliverAttachments(inbox.address, file);
     const quarantined = await deliverRaw(inbox.address, multipartMail(inbox.address, ["From: <stranger@outside.test>", "Subject: held"],
       "held", [attachmentPart("held.bin", "application/octet-stream", "held")]));
     const outsider = await agent(org);
     const elsewhere = await readableInbox();
-    const foreign = await mailWithAttachments(elsewhere.inbox.address, file);
+    const foreign = await deliverAttachments(elsewhere.inbox.address, file);
 
     const answers = [
       await download(outsider.token, inbox.id, delivered, 0),
@@ -153,7 +153,7 @@ describe("downloading an attachment over HTTP", () => {
 
   it("refuses an index that is not a non-negative integer with an empty 400", async () => {
     const { inbox, reader } = await readableInbox();
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
     for (const index of ["-1", "abc", "1.5"]) {
       const response = await download(reader.token, inbox.id, id, index);
       expect({ status: response.status, body: await response.text() }, index).toEqual({ status: 400, body: "" });
@@ -162,7 +162,7 @@ describe("downloading an attachment over HTTP", () => {
 
   it("keeps a paused inbox's attachments downloadable", async () => {
     const { org, inbox, reader } = await readableInbox();
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "paused" }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "paused" }]);
     ok(await org.pauseInbox(inbox.id));
     const response = await download(reader.token, inbox.id, id, 0);
     expect(response.status).toBe(200);
@@ -184,7 +184,7 @@ describe("download accounting", () => {
     const { org, inbox, reader } = await readableInbox();
     const refused = await agent(org);
     ok(await org.setGrant(refused.principalId, inbox.id, ["read"]));
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(100) }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(100) }]);
     const today = new Date().toISOString().slice(0, 10);
 
     const before = Date.now();
@@ -206,7 +206,7 @@ describe("get_attachment_info over MCP", () => {
   it.each(LANES)("returns the cleaned metadata get_message shows and the HTTP path, never the bytes (%s lane)", async (lane) => {
     const { inbox, reader } = await readableInbox();
     const secret = "SECRET-ATTACHMENT-BYTES";
-    const id = await mailWithAttachments(inbox.address, [
+    const id = await deliverAttachments(inbox.address, [
       { filename: "notes.txt", type: "text/plain", content: "first" },
       { filename: "../\u202einvoice\t.exe", type: "application/x-msdownload", content: secret },
     ]);
@@ -233,7 +233,7 @@ describe("get_attachment_info over MCP", () => {
 
   it.each(LANES)("answers not_found for no grant, unknown mail and a missing index (%s lane)", async (lane) => {
     const { org, inbox, reader } = await readableInbox();
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
     const outsider = await agent(org);
 
     const results = [
@@ -258,7 +258,7 @@ describe("get_attachment_info over MCP", () => {
 
   it("counts a metadata read without recording attachment access", async () => {
     const { inbox, reader } = await readableInbox();
-    const id = await mailWithAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: "x" }]);
     await toolResult(await mcpFetch(callTool("get_attachment_info", { inboxId: inbox.id, messageId: id, index: 0 }, { token: reader.token })));
 
     const { counters, access } = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => ({

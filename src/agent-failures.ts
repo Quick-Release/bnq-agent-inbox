@@ -24,6 +24,15 @@ export class NotFound extends Schema.Error<NotFound>("bnq/agent/NotFound")({
 }, { description: "Not Found", httpApiStatus: 404 }) {}
 
 /**
+ * `400 bad_cursor`: a page cursor that is malformed, or was issued for
+ * another inbox, another kind of query or other filters (`agent-cursor.ts`).
+ */
+export class BadCursor extends Schema.Error<BadCursor>("bnq/agent/BadCursor")({
+  _tag: Schema.tag("BadCursor"),
+  code: Schema.tag("bad_cursor"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}
+
+/**
  * `416 range_not_satisfiable`: an attachment download whose `Range` selects
  * no byte of the attachment, or names more than one range (only a single
  * range is served). `Content-Range` carries the attachment size, as RFC
