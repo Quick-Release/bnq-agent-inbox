@@ -15,7 +15,7 @@
  * `Origin`, and sends no CORS headers. Tool-list change notifications are off,
  * so `subscriptions/listen` closes at once instead of holding a request open.
  */
-import { McpServer, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
+import { McpServer, ProtocolError, ProtocolErrorCode, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
 import { createMcpHandler, type StatelessMcpHandler } from "agents/mcp/server";
 import { Effect, Exit, Schema } from "effect";
 import { authenticateRequest, bearerCredential, chargePrincipal, gateFailureResponse, tooManyRequestsResponse } from "./agent-gate.ts";
@@ -77,6 +77,26 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
     },
   );
 
+type StoredHandler = (request: unknown, ctx: unknown) => Promise<CallToolResult>;
+
+/**
+ * The SDK answers an unknown tool with `Tool <name> not found`, echoing the
+ * caller's text. Wrap its `tools/call` handler so any name this principal was
+ * not given (unknown, or an act tool without an act grant) gets one fixed
+ * error instead. `_getRequestHandler` is the SDK's protected accessor for
+ * this kind of wrapping; the tool tests catch an upgrade that moves it.
+ */
+const refuseUnknownTools = (server: McpServer, names: ReadonlySet<string>) => {
+  const protocol = server.server as unknown as { _getRequestHandler(method: string): StoredHandler | undefined };
+  const callTool = protocol._getRequestHandler("tools/call");
+  if (callTool === undefined) throw new Error("MCP server has no tools/call handler");
+  server.server.removeRequestHandler("tools/call");
+  server.server.setRequestHandler("tools/call", (request, ctx) => {
+    if (!names.has(request.params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
+    return callTool(request, ctx);
+  });
+};
+
 const principalOf = (authInfo: AuthInfo | undefined): AgentPrincipal => {
   const principal = authInfo?.extra?.["principal"] as AgentPrincipal | undefined;
   if (principal === undefined) throw new Error("MCP factory reached without a principal");
@@ -89,10 +109,9 @@ const makeHandler = (env: Env) =>
       const principal = principalOf(authInfo);
       const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
       const canAct = principal.grants.some((grant) => grant.scopes.includes("act"));
-      for (const operation of AGENT_OPERATIONS) {
-        if (operation.scope === "act" && !canAct) continue;
-        registerOperation(server, operation, principal, env);
-      }
+      const tools = AGENT_OPERATIONS.filter((operation) => operation.scope !== "act" || canAct);
+      for (const operation of tools) registerOperation(server, operation, principal, env);
+      refuseUnknownTools(server, new Set(tools.map((operation) => operation.name)));
       return server;
     },
     {
