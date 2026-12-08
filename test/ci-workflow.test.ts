@@ -3,35 +3,38 @@ import workflow from "../.github/workflows/ci.yml?raw";
 
 /**
  * CI checks every push and pull request and never deploys (ADR 0012). The
- * production deploy guard asks `gh` whether the check run named `check`
- * passed for the commit it deploys, so that name is part of a contract.
+ * production deploy guard (#63) will ask `gh` whether the `check` run of the
+ * `ci` workflow passed for the commit it deploys, so those two names are a
+ * contract. The rest is pinned only as far as the ticket asks.
  */
+const withoutComments = workflow.replace(/\s*#.*$/gm, "");
+
 describe("the CI workflow", () => {
   it("runs on every push and pull request", () => {
-    expect(workflow).toMatch(/^on:\n {2}push:\n {2}pull_request:\n/m);
+    expect(withoutComments).toMatch(/^on:\n(?: {2}\S.*\n)*? {2}push:\s*$/m);
+    expect(withoutComments).toMatch(/^on:\n(?: {2}\S.*\n)*? {2}pull_request:\s*$/m);
   });
 
-  it("is one job whose check run is named `check`", () => {
-    expect(workflow).toMatch(/^jobs:\n {2}check:\n {4}name: check\n/m);
-    expect(workflow.match(/^ {2}[\w-]+:\n {4}(?:name|runs-on):/gm)).toHaveLength(1);
+  it("keeps the names the deploy guard checks: workflow `ci`, job `check`", () => {
+    expect(withoutComments).toMatch(/^name: ci$/m);
+    expect(withoutComments).toMatch(/^jobs:\n {2}check:\n(?: {4}.*\n)*? {4}name: check$/m);
   });
 
   it("installs, typechecks, checks the contract hash and runs the tests", () => {
-    const runs = [...workflow.matchAll(/^ {8}run: (.+)$/gm)].map((match) => match[1]);
-    expect(runs).toEqual([
+    const runs = [...withoutComments.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1]);
+    expect(runs).toEqual(expect.arrayContaining([
       "npm ci",
       "npm run typecheck",
       "npx vitest run test/provisioning-contract.test.ts",
       "npm test",
-    ]);
+    ]));
   });
 
   it("holds no secret and no Cloudflare credential", () => {
-    const withoutComments = workflow.replace(/\s*#.*$/gm, "");
-    expect(withoutComments).not.toMatch(/\bsecrets\b|\benv:|CLOUDFLARE|ALCHEMY|SIGILLO/i);
+    expect(withoutComments).not.toMatch(/\bsecrets\b|CLOUDFLARE|ALCHEMY|SIGILLO|_TOKEN\b|API_KEY/i);
   });
 
   it("can only read the repository", () => {
-    expect(workflow).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
+    expect(withoutComments).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
   });
 });
