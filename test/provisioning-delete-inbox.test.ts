@@ -120,6 +120,7 @@ describe("deleteInbox", () => {
     await deletion.waitForStatus("complete");
   });
 
+  // Writes 2,100 R2 objects: past the 5 s default timeout when the machine is busy.
   it("purges R2 across several list pages, the Durable Object and the control records, then sets purged_at", async () => {
     const org = freshOrganization();
     const localPart = freshLocalPart("purged");
@@ -170,7 +171,7 @@ describe("deleteInbox", () => {
     expect(await org.removeAllowlistEntries(inboxId, ["a@example.test"])).toEqual(inboxDeleted);
     expect(await org.listQuarantine(inboxId)).toEqual(inboxDeleted);
     expect(ok(await org.getSenderPolicy(neighbour))).toMatchObject({ mode: "allowlist" });
-  });
+  }, 30_000);
 
   it("is repeatable: a second call returns the same result and starts no second run", async () => {
     const org = freshOrganization();

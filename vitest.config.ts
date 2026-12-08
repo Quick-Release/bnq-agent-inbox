@@ -1,8 +1,27 @@
+import { readdirSync } from "node:fs";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { fakeDoh } from "./test/fake-doh.ts";
+
+/**
+ * A refusal the inbox Durable Object throws across RPC (`isInboxRefusal` in
+ * `src/inbox-do.ts`, which this Node-side config cannot import), or the
+ * error a purged object aborts with.
+ */
+const isInboxRefusal = (error: unknown) => {
+  const { code, message } = (error ?? {}) as { readonly code?: unknown; readonly message?: unknown };
+  return ["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"].includes(code as string) || message === "inbox purged";
+};
+
+/**
+ * `@cloudflare/vitest-plugin` 1.10.2 cannot reuse a pool worker for a second
+ * file: the reused worker "exited unexpectedly" and its file never runs. One
+ * worker per test file avoids reuse (Vitest's default is one per CPU less one).
+ */
+const testFiles = readdirSync(new URL("./test/", import.meta.url), { recursive: true })
+  .filter((name) => String(name).endsWith(".test.ts")).length;
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations/control");
@@ -32,6 +51,7 @@ export default defineConfig(async () => {
     ],
     test: {
       include: ["test/**/*.test.ts"],
+      maxWorkers: testFiles,
       setupFiles: ["test/setup.ts"],
       // The inbox Durable Object runs in the test's isolate, so workerd also
       // reports each refusal it throws across RPC as an uncaught exception.
