@@ -1,0 +1,66 @@
+diff --git a/alchemy.run.ts b/alchemy.run.ts
+index ef897b5..aa1ed38 100644
+--- a/alchemy.run.ts
++++ b/alchemy.run.ts
+@@ -16,6 +16,10 @@ const MAIL_DOMAIN = "quickcloud.dev";
+ /** The mail domain's zone id, from the environment (docs/agents/cloudflare-credentials.md). */
+ const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
+ const PREFIX = "bnq-agent-inbox-skeleton";
++// SPIKE 0007 PROBE (throwaway branch only): inputs from the environment, so no id or address is committed.
++const SPIKE0007_ALERT_EMAIL = process.env.SPIKE0007_ALERT_EMAIL ?? "";
++const SPIKE0007_MONITOR = process.env.SPIKE0007_MONITOR ?? "heartbeat";
++const SPIKE0007_ACCOUNT = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
+ /**
+  * The agent API's hostname (`/v1` and `/mcp`), bound to the Worker as a
+  * Cloudflare custom domain (Cloudflare creates its DNS record and
+@@ -124,15 +128,15 @@ export default Stack(
+ 
+     const worker = yield* Cloudflare.Worker("Inbox", {
+       name: PREFIX,
+-      main: "./src/index.ts",
++      main: "./spikes/observability/probe-entry.ts",
+       compatibility: { date: "2026-11-25", flags: ["nodejs_compat"] },
+       workersDev: false,
+       // The agent API's only public entry; the zone is pinned so no zone lookup is needed.
+       domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
+       // Mail is swept only after an hour, so every 15 minutes is enough.
+       crons: ["*/15 * * * *"],
+-      observability: { logs: { enabled: true, invocationLogs: true } },
+-      env: workerEnv,
++      observability: { logs: { enabled: true, invocationLogs: true }, issues: { enabled: true }, redactQueryString: process.env.SPIKE0007_REDACT_QS === "1" },
++      env: { ...workerEnv, SPIKE0007_KEY_SHA256: process.env.SPIKE0007_KEY_SHA256 ?? "" },
+     });
+ 
+     yield* Cloudflare.Queues.Consumer("IngestConsumer", {
+@@ -161,6 +165,31 @@ export default Stack(
+       name: `send.${MAIL_DOMAIN}`,
+     });
+ 
++    // SPIKE 0007 PROBE: one Monitor, one Issues policy and automation, all to one email address.
++    if (SPIKE0007_ALERT_EMAIL === "" || SPIKE0007_ACCOUNT === "") return yield* Effect.die("Set SPIKE0007_ALERT_EMAIL and CLOUDFLARE_ACCOUNT_ID");
++    const spikeEmail = { email: [{ id: SPIKE0007_ALERT_EMAIL }] };
++    yield* Cloudflare.Alerting.CustomAlert("Spike0007Monitor", {
++      name: "bnq-agent-inbox spike0007 monitor",
++      description: "Spike 0007 probe: count of spike0007.test log events",
++      query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE accountTag = '${SPIKE0007_ACCOUNT}' AND scriptName = '${PREFIX}' AND attributes['event'] = 'spike0007.test'`,
++      trigger: SPIKE0007_MONITOR === "heartbeat"
++        ? { type: "threshold", operator: "<", value: 1, window: "5m" }
++        : { type: "threshold", operator: ">", value: 0, window: "5m" },
++      every: "1m",
++      mechanisms: spikeEmail,
++    });
++    const issuePolicy = yield* Cloudflare.Alerting.NotificationPolicy("Spike0007IssuePolicy", {
++      name: "bnq-agent-inbox spike0007 issues",
++      alertType: "workers_observability_real_time_issue",
++      mechanisms: spikeEmail,
++    });
++    yield* Cloudflare.Workers.IssueAutomation("Spike0007IssueAutomation", {
++      name: "bnq-agent-inbox spike0007 issue threshold",
++      policyId: issuePolicy.policyId,
++      service: worker.workerName,
++      afterOccurrences: 1,
++    });
++
+     return {
+       workerName: worker.workerName,
+       d1: control.databaseId,
