@@ -20,6 +20,8 @@ describe("provisioning RPC surface", () => {
       "createPrincipal",
       "deleteInbox",
       "deletePrincipal",
+      "eraseMessages",
+      "findMessages",
       "getInbox",
       "getInboxStatus",
       "getInboxUsage",

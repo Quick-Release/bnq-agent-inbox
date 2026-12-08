@@ -64,6 +64,10 @@ import {
   type InboxUsageV1,
   type ListInboxActivityInputV1,
   type ListQuarantineInputV1,
+  type FindMessagesInputV1,
+  type FoundMessagesPageV1,
+  type EraseMessagesInputV1,
+  type ErasedMessagesV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
   type ProvisioningContextV1,
@@ -80,6 +84,7 @@ import {
   pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
 import type { Env, RetentionLimits } from "./env.ts";
+import { recordErasure } from "./erasure-ledger.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
@@ -100,6 +105,7 @@ import {
   PrincipalRefInputV1 as PrincipalRefInput,
   RotateCredentialInputV1 as RotateCredentialInput,
   decodeStrict,
+  ERASE_BATCH,
   InboxRefInputV1 as InboxRefInput,
   IsAddressAvailableInputV1 as IsAddressAvailableInput,
   ListInboxActivityInputV1 as ListInboxActivityInput,
@@ -108,6 +114,8 @@ import {
   ListInboxesInputV1 as ListInboxesInput,
   UpdateInboxInputV1 as UpdateInboxInput,
   ListQuarantineInputV1 as ListQuarantineInput,
+  FindMessagesInputV1 as FindMessagesInput,
+  EraseMessagesInputV1 as EraseMessagesInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
@@ -244,8 +252,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = { invalid: "context" };
       return fail("invalid_input", "invalid provisioning context");
     }
-    if (PROVISIONING_METHODS[method] === "write" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
-      return fail("forbidden", ctx.impersonating ? "impersonated sessions cannot make changes" : "role cannot make changes");
+    const access = PROVISIONING_METHODS[method];
+    if (access !== "read" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
+      const what = access === "write" ? "make changes" : "look up messages";
+      return fail("forbidden", ctx.impersonating ? `impersonated sessions cannot ${what}` : `role cannot ${what}`);
     }
     const input = decodeInput(rawInput);
     if (input === undefined) {
@@ -557,6 +567,52 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         entries: page.map(controlAuditView),
         nextCursor: rows.length > limit && last ? { at: last.at, id: last.id } : null,
       };
+    });
+  }
+
+  /**
+   * One sender's messages, metadata only (ADR 0010): never a subject, body or
+   * address, so Banquinha still sees no delivered mail. The audit holds counts.
+   */
+  findMessages(ctx: ProvisioningContextV1, input: FindMessagesInputV1): Promise<ProvisioningResult<FoundMessagesPageV1>> {
+    return this.#call("findMessages", ctx, input, decodeStrict(FindMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const limit = input.limit ?? DEFAULT_PAGE;
+      const page = await inbox.stub.findMessages(input.sender, limit, input.cursor);
+      note.details = { limit, found: page.messages.length };
+      return { ok: true, ...page };
+    });
+  }
+
+  /**
+   * Erases by ids or by sender, at most `ERASE_BATCH` per call (ADR 0010),
+   * then records the erased ids in the erasure ledger. A failed ledger write
+   * answers `unavailable`: the repeated call erases nothing more and writes
+   * the ids the Durable Object still holds as unrecorded. The audit holds
+   * counts, never the sender.
+   */
+  eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>> {
+    return this.#call("eraseMessages", ctx, input, decodeStrict(EraseMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      const [target, targetDetails] = "messageIds" in input
+        ? [{ messageIds: input.messageIds }, { by: "ids", requested: input.messageIds.length }] as const
+        : [{ sender: input.sender }, { by: "sender" }] as const;
+      note.details = targetDetails;
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const { erased, skipped, more, readers, unrecorded, quota } =
+        await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
+      note.details = { ...targetDetails, erased, skipped, readers: readers.length, more };
+      if (unrecorded.length > 0) {
+        await this.#control(recordErasure({
+          at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId, kind: "message", messageIds: unrecorded,
+        }));
+        await inbox.stub.erasuresRecorded(unrecorded);
+      }
+      await publishInboxQuota(this.env.CONTROL, input.inboxId, inbox.quotaRevision, quota);
+      return { ok: true, erased, skipped, readers, more };
     });
   }
 

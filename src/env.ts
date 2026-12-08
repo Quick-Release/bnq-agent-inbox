@@ -27,6 +27,8 @@ export interface RetentionLimits {
   readonly messagesPerRun: number;
   /** The bucket-wide R2 lifecycle rule deletes any object this long after upload. */
   readonly storageBackstopDays: number;
+  /** Erasure-ledger entries are kept this long: past the platform's 30-day recovery window. */
+  readonly erasureLedgerDays: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
