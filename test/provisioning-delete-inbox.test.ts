@@ -120,7 +120,6 @@ describe("deleteInbox", () => {
     await deletion.waitForStatus("complete");
   });
 
-  // Writes 2,100 R2 objects: past the 5 s default timeout when the machine is busy.
   it("purges R2 across several list pages, the Durable Object and the control records, then sets purged_at", async () => {
     const org = freshOrganization();
     const localPart = freshLocalPart("purged");

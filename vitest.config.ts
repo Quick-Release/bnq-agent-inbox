@@ -6,13 +6,13 @@ import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-l
 import { fakeDoh } from "./test/fake-doh.ts";
 
 /**
- * A refusal the inbox Durable Object throws across RPC (`isInboxRefusal` in
- * `src/inbox-do.ts`, which this Node-side config cannot import), or the
- * error a purged object aborts with.
+ * `InboxRefusalCode` in `src/inbox-do.ts`, which this Node-side config cannot
+ * import (it needs `cloudflare:workers`), and the error a purged object aborts with.
  */
+const INBOX_REFUSALS: ReadonlySet<string> = new Set(["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"]);
 const isInboxRefusal = (error: unknown) => {
   const { code, message } = (error ?? {}) as { readonly code?: unknown; readonly message?: unknown };
-  return ["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"].includes(code as string) || message === "inbox purged";
+  return INBOX_REFUSALS.has(code as string) || message === "inbox purged";
 };
 
 /**
