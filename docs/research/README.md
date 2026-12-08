@@ -167,8 +167,14 @@ specs build on it rather than starting over.
 - [ ] Data-protection decision before any real mail is stored: research
       done, grilled into ADR 0010 (spec #60, tickets #61–#73); still to do:
       the tickets, the live deletion check (#70), a lawyer/DPO review, the
-      Art. 28 DPA in Banquinha's terms and Art. 30 records from the facts
-      sheet (#73).
+      Art. 28 DPA in Banquinha's terms and Art. 30 records from the
+      [processing facts sheet](../data-protection/processing-facts-sheet.md)
+      (#73).
+- [ ] Rehearse both data-protection runbooks on `skeleton`: the
+      [point-in-time restore](../runbooks/point-in-time-restore.md) (export
+      and re-apply the erasure ledger; never restore a purged inbox's
+      Durable Object) and the [access copy](../runbooks/access-copy.md) (raw
+      `.eml` copies of named ids with a minted, expiring token).
 - [ ] Production state store and deploy token (14): ADR 0012, tickets #63, #64.
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
