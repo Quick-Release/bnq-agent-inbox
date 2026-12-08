@@ -13,6 +13,7 @@
 import { Schema } from "effect";
 import { addressParser, decodeWords } from "postal-mime";
 import { cleanBodyText, cleanDisplayName, cleanDisplayText, cleanFilename, type BodyFlag, type CleanedText } from "./display.ts";
+import type { AttachmentRecord } from "./attachments.ts";
 import type { DeliveredMessage } from "./inbox-do.ts";
 
 /** Default body window in UTF-8 bytes (64 KiB); at most the 1 MiB ingestion stores. */
@@ -44,7 +45,7 @@ const BodyText = Schema.Struct({
   flags: Flags,
 });
 
-const Attachment = Schema.Struct({
+export const AgentAttachment = Schema.Struct({
   index: Schema.Int,
   size: Schema.Int,
   sha256: Schema.String,
@@ -99,7 +100,7 @@ export const AgentMessage = Schema.Struct({
     auto_submitted: Schema.NullOr(UntrustedText),
     text: Schema.NullOr(BodyText),
   }),
-  attachments: Schema.Array(Attachment),
+  attachments: Schema.Array(AgentAttachment),
 });
 
 export type AgentMessage = typeof AgentMessage.Type;
@@ -174,6 +175,20 @@ const bodyText = (message: DeliveredMessage, window: TextWindow) => {
   };
 };
 
+/** One attachment's metadata, cleaned; the same in a message read and in `get_attachment_info`. */
+export const toAgentAttachment = (attachment: Omit<AttachmentRecord, "r2_key">): typeof AgentAttachment.Type => ({
+  index: attachment.attachment_index,
+  size: attachment.size,
+  sha256: attachment.sha256,
+  risky: attachment.risky,
+  scan_state: attachment.scan_state,
+  nested_message_hidden: attachment.rfc822_depth_exceeded,
+  untrusted: {
+    filename: attachment.filename === null ? null : pick(cleanFilename(attachment.filename)),
+    declared_type: pick(cleanDisplayText(attachment.declared_type)),
+  },
+});
+
 export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): AgentMessage => {
   const auth = message.auth_record;
   const [from] = mailboxes(message.from_header);
@@ -214,17 +229,6 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
       auto_submitted: headerText(message.auto_submitted),
       text: bodyText(message, window),
     },
-    attachments: message.attachments.map((attachment) => ({
-      index: attachment.attachment_index,
-      size: attachment.size,
-      sha256: attachment.sha256,
-      risky: attachment.risky,
-      scan_state: attachment.scan_state,
-      nested_message_hidden: attachment.rfc822_depth_exceeded,
-      untrusted: {
-        filename: attachment.filename === null ? null : pick(cleanFilename(attachment.filename)),
-        declared_type: pick(cleanDisplayText(attachment.declared_type)),
-      },
-    })),
+    attachments: message.attachments.map(toAgentAttachment),
   };
 };

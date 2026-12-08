@@ -78,6 +78,9 @@ class Inboxes extends HttpApiGroup.make("inboxes")
 
 export class AgentApi extends HttpApi.make("agent").add(Inboxes) {}
 
+/** The read counters' operation name for a download (HTTP only: MCP serves no bytes). */
+const DOWNLOAD_ATTACHMENT = "download_attachment";
+
 /** Charges one request to the principal's budget; `429` when it is spent. */
 const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
   Effect.gen(function* () {
@@ -110,7 +113,10 @@ const InboxesLive = (env: Env) =>
           const range = parseRange(request.headers["range"]);
           yield* requireGrant(principal, params.inboxId, "read");
           const opened = yield* callInbox(env, params.inboxId, (inbox) =>
-            inbox.openAttachment(params.messageId, params.index, range));
+            inbox.openAttachment(params.messageId, params.index, range, {
+              principalId: principal.principalId,
+              operation: DOWNLOAD_ATTACHMENT,
+            }));
           if (opened === null) return yield* new NotFound();
           const response = yield* Effect.promise(() => attachmentResponse(env.MAIL, opened));
           if (response === null) return yield* new NotFound();

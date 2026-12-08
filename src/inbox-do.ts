@@ -555,6 +555,14 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
   return rows.map((row): AttachmentRecord => ({ ...row, risky: row.risky === 1, rfc822_depth_exceeded: row.rfc822_depth_exceeded === 1 }));
 });
 
+/** The attachment at `index` of a delivered message (never of a quarantined one), with its storage key. */
+const deliveredAttachment = Effect.fnUntraced(function* (messageId: string, index: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+  if (!visible) return null;
+  return (yield* readAttachments(messageId)).find((attachment) => attachment.attachment_index === index) ?? null;
+});
+
 /** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
@@ -1015,23 +1023,47 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /**
-   * One attachment of a delivered message, with its storage key, for an
-   * agent's download, and the bytes `range` selects of it. Null when the
-   * message is unknown or quarantined or has no attachment at `index`.
+   * One attachment's metadata (no storage key) of a delivered message, and
+   * the read counted in the same transaction; metadata is not an attachment
+   * access. Null when the message is unknown or quarantined or has no
+   * attachment at `index`, without accounting.
    */
-  openAttachment(messageId: string, index: number, range: RangeRequest): Promise<OpenedAttachment | null> {
+  readAttachmentInfo(messageId: string, index: number, reader: AgentReader): Promise<Omit<AttachmentRecord, "r2_key"> | null> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
-        if (!visible) return null;
-        const attachment = (yield* readAttachments(messageId)).find((candidate) => candidate.attachment_index === index);
-        if (attachment === undefined) return null;
+        const attachment = yield* deliveredAttachment(messageId, index);
+        if (attachment === null) return null;
+        yield* countRead(reader, Date.now());
+        const { r2_key: _key, ...info } = attachment;
+        return info;
+      }));
+    }));
+  }
+
+  /**
+   * One attachment of a delivered message, with its storage key, for an
+   * agent's download, and the bytes `range` selects of it. A download that
+   * will be served is counted and recorded as the reader's attachment access
+   * in the same transaction. Null when the message is unknown or quarantined
+   * or has no attachment at `index`, without accounting.
+   */
+  openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const attachment = yield* deliveredAttachment(messageId, index);
+        if (attachment === null) return null;
         const served: OpenedAttachment["range"] = range.kind === "full"
           ? null
           : range.kind === "single"
           ? resolveRange(range.range, attachment.size) ?? "unsatisfiable"
           : "unsatisfiable";
+        if (served !== "unsatisfiable") {
+          const now = Date.now();
+          yield* countRead(reader, now);
+          yield* recordAccess(messageId, reader.principalId, "attachment", now);
+        }
         return { attachment, range: served };
       }));
     }));
