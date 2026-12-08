@@ -27,6 +27,7 @@
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import { v7 as uuidv7 } from "uuid";
 import type { AgentActionLimits } from "./env.ts";
 import type { AgentState } from "./inbox-do.ts";
 
@@ -77,7 +78,7 @@ export const createActTables = Effect.gen(function* () {
     message_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN
       ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted',
-       'label_limit_exceeded')),
+       'label_limit_exceeded', 'invalid_supersedes')),
     change_sequence INTEGER,
     details TEXT CHECK (details IS NULL OR json_valid(details))
   )`;
@@ -95,6 +96,27 @@ export const createActTables = Effect.gen(function* () {
     PRIMARY KEY (message_id, label)
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX message_labels_label ON message_labels(label, message_id)`;
+  // Decisions (ticket #45, ADR 0009): append-only, deleted only with their
+  // message (or inbox). `change_sequence` is the version the message took, so
+  // it orders a message's history. `summary` and `data` are agent-written,
+  // stored raw and cleaned on read; they never reach the audit or Banquinha.
+  // The size checks repeat `MAX_SUMMARY_BYTES` and `MAX_DATA_BYTES` (DDL takes no parameters).
+  yield* sql`CREATE TABLE decisions (
+    id TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    principal_id TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    recorded_at INTEGER NOT NULL,
+    change_sequence INTEGER NOT NULL,
+    summary TEXT NOT NULL CHECK (length(CAST(summary AS BLOB)) BETWEEN 1 AND 4096),
+    data TEXT CHECK (data IS NULL OR (json_valid(data) AND json_type(data) = 'object'
+      AND length(CAST(data AS BLOB)) <= 16384)),
+    supersedes TEXT REFERENCES decisions(id),
+    applied TEXT NOT NULL CHECK (json_valid(applied))
+  )`;
+  yield* sql`CREATE INDEX decisions_message ON decisions(message_id, change_sequence)`;
+  yield* sql`CREATE TRIGGER decisions_append_only BEFORE UPDATE ON decisions
+    BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END`;
 });
 
 /** Who acts and under which key: from the credential and the request, checked by the Worker. */
@@ -138,7 +160,9 @@ export interface ActMutation<A, R extends PlanRefusal = never> {
 }
 
 /** A mutation's refusal from `plan`: audited, no key stored, no charge. */
-export type PlanRefusal = { readonly ok: false; readonly failure: "label_limit_exceeded"; readonly limit: number };
+export type PlanRefusal = LabelLimitRefusal | SupersedesRefusal;
+export type LabelLimitRefusal = { readonly ok: false; readonly failure: "label_limit_exceeded"; readonly limit: number };
+export type SupersedesRefusal = { readonly ok: false; readonly failure: "invalid_supersedes" };
 
 export type ActFailure =
   | { readonly ok: false; readonly failure: "not_found" }
@@ -260,6 +284,10 @@ export const setStateMutation = (messageId: string, state: AgentState): ActMutat
 // ---------------------------------------------------------------------------
 // Labels
 
+/** Most UTF-8 bytes in a decision's `summary`, and in its `data` object serialised as JSON. */
+export const MAX_SUMMARY_BYTES = 4096;
+export const MAX_DATA_BYTES = 16384;
+
 /** Most agent labels one message carries. */
 export const MAX_LABELS_PER_MESSAGE = 32;
 
@@ -302,7 +330,7 @@ export const planLabelEdit = (messageId: string, edit: LabelEdit, actor: Actor) 
     const added = edit.add.filter((name) => !current.has(name));
     const removed = edit.remove.filter((name) => current.has(name));
     if (current.size + added.length - removed.length > MAX_LABELS_PER_MESSAGE) {
-      return { ok: false, failure: "label_limit_exceeded", limit: MAX_LABELS_PER_MESSAGE } as const satisfies PlanRefusal;
+      return { ok: false, failure: "label_limit_exceeded", limit: MAX_LABELS_PER_MESSAGE } as const satisfies LabelLimitRefusal;
     }
     const write = Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -322,7 +350,7 @@ export interface MessageLabelsBody extends MessageStateBody {
 }
 
 /** Label edits (HTTP `/labels`, MCP `add_labels` and `remove_labels`): adding a present label or removing an absent one is a no-op. */
-export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor): ActMutation<MessageLabelsBody, PlanRefusal> => ({
+export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor): ActMutation<MessageLabelsBody, LabelLimitRefusal> => ({
   operation: "labels",
   plan: () =>
     Effect.gen(function* () {
@@ -334,6 +362,125 @@ export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor)
           return { ...(yield* readStateBody(messageId)), labels: yield* readLabels(messageId) };
         }),
         details: { labels_added: planned.added, labels_removed: planned.removed },
+      };
+    }),
+});
+
+// ---------------------------------------------------------------------------
+// Decisions (ticket #45)
+
+/** A JSON object, as decision `data` is written and read. */
+export type JsonObject = { readonly [key: string]: unknown };
+
+/** What a decision act asks for; validated by the Worker (sizes, names, disjoint label sets). */
+export interface DecisionInput {
+  readonly summary: string;
+  readonly data?: JsonObject | undefined;
+  /** An earlier decision on the same message that this one corrects. */
+  readonly supersedes?: string | undefined;
+  readonly state?: AgentState | undefined;
+  readonly labels: LabelEdit;
+}
+
+/** What a decision changed, as recorded with it: only the effective parts. */
+export interface DecisionApplied {
+  readonly state: { readonly from: AgentState; readonly to: AgentState } | null;
+  readonly labels_added: ReadonlyArray<string>;
+  readonly labels_removed: ReadonlyArray<string>;
+}
+
+/** One decision as stored, raw: `summary` and `data` are cleaned by the Worker on read. */
+export interface DecisionRecord {
+  readonly id: string;
+  readonly principal_id: string;
+  readonly key_id: string;
+  readonly recorded_at: number;
+  /** The change sequence the decision took: the message's version after it. */
+  readonly version: number;
+  readonly supersedes: string | null;
+  readonly summary: string;
+  readonly data: JsonObject | null;
+  readonly applied: DecisionApplied;
+}
+
+interface DecisionRow extends Omit<DecisionRecord, "data" | "applied"> {
+  readonly data: string | null;
+  readonly applied: string;
+}
+
+const toDecisionRecord = (row: DecisionRow): DecisionRecord => ({
+  ...row,
+  data: row.data === null ? null : JSON.parse(row.data) as JsonObject,
+  applied: JSON.parse(row.applied) as DecisionApplied,
+});
+
+/** A message's decisions after `afterVersion`, oldest first; one more than `limit` tells the caller more follow. */
+export const readDecisions = (messageId: string, afterVersion: number, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<DecisionRow>`
+      SELECT id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied
+      FROM decisions WHERE message_id = ${messageId} AND change_sequence > ${afterVersion}
+      ORDER BY change_sequence LIMIT ${limit}`;
+    return rows.map(toDecisionRecord);
+  });
+
+/** The decision act's answer: the decision, and the message's state, version and labels after it. */
+export interface DecisionBody {
+  readonly decision: DecisionRecord;
+  readonly message: MessageLabelsBody;
+}
+
+/**
+ * `record_decision`: appends a decision and applies its state and label
+ * edits with it, as one act. Always effective (a new decision is a change,
+ * even when its state and labels are already so): it advances the version
+ * and spends one daily unit. Refused when `supersedes` names no decision on
+ * this message, or the labels would exceed the limit.
+ */
+export const decisionMutation = (messageId: string, input: DecisionInput, actor: Actor): ActMutation<DecisionBody, PlanRefusal> => ({
+  operation: "record_decision",
+  plan: (current) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      if (input.supersedes !== undefined) {
+        const [target] = yield* sql`SELECT 1 FROM decisions WHERE id = ${input.supersedes} AND message_id = ${messageId}`;
+        if (target === undefined) return { ok: false, failure: "invalid_supersedes" } as const;
+      }
+      const labels = yield* planLabelEdit(messageId, input.labels, actor);
+      if (!labels.ok) return labels;
+      const id = uuidv7();
+      const state = input.state === undefined || input.state === current.agent_state ? null : { from: current.agent_state, to: input.state };
+      const applied: DecisionApplied = { state, labels_added: labels.added, labels_removed: labels.removed };
+      return {
+        change: (changeSequence: number) =>
+          Effect.gen(function* () {
+            if (state !== null) yield* sql`UPDATE messages SET agent_state = ${state.to} WHERE id = ${messageId}`;
+            yield* labels.write;
+            yield* sql`INSERT INTO decisions
+              (id, message_id, principal_id, key_id, recorded_at, change_sequence, summary, data, supersedes, applied)
+              VALUES (${id}, ${messageId}, ${actor.principalId}, ${actor.keyId}, ${Date.now()}, ${changeSequence},
+                ${input.summary}, ${input.data === undefined ? null : JSON.stringify(input.data)}, ${input.supersedes ?? null},
+                ${JSON.stringify(applied)})`;
+          }),
+        respond: Effect.gen(function* () {
+          const [row] = yield* sql<DecisionRow>`
+            SELECT id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied
+            FROM decisions WHERE id = ${id}`;
+          return {
+            decision: toDecisionRecord(row!),
+            message: { ...(yield* readStateBody(messageId)), labels: yield* readLabels(messageId) },
+          };
+        }),
+        // No free text: the summary and data stay in `decisions`.
+        details: {
+          decision_id: id,
+          supersedes: input.supersedes ?? null,
+          state_from: state?.from ?? null,
+          state_to: state?.to ?? null,
+          labels_added: labels.added,
+          labels_removed: labels.removed,
+        },
       };
     }),
 });

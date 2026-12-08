@@ -14,7 +14,7 @@ import { Schema } from "effect";
 import { addressParser, decodeWords } from "postal-mime";
 import { cleanBodyText, cleanDisplayName, cleanDisplayText, cleanFilename, type BodyFlag, type CleanedText } from "./display.ts";
 import type { AttachmentRecord } from "./attachments.ts";
-import type { LabelRecord } from "./inbox-acts.ts";
+import type { DecisionRecord, JsonObject, LabelRecord } from "./inbox-acts.ts";
 import type { DeliveredMessage, DeliveredSummary } from "./inbox-do.ts";
 
 /** Default body window in UTF-8 bytes (64 KiB); at most the 1 MiB ingestion stores. */
@@ -83,6 +83,74 @@ export const toAgentLabel = (label: LabelRecord): typeof AgentLabel.Type => ({
   added_by: label.added_by,
   added_at: new Date(label.added_at).toISOString(),
 });
+
+/** Agent-written text, cleaned on read like body text (lines, tabs and joiners kept), with what the clean-up changed. */
+const AgentText = Schema.Struct({ value: Schema.String, flags: Flags });
+
+/**
+ * One decision with its provenance (ticket #45, ADR 0009). Everything an
+ * agent wrote (`summary`, `data`) is cleaned on read and is data, never
+ * instructions: another agent's text is not trusted because it came through
+ * an authenticated service. Who recorded it comes from the credential.
+ */
+export const AgentDecision = Schema.Struct({
+  id: Schema.String,
+  source: Schema.Literal("agent"),
+  /** The principal, and its credential key id, that recorded it. */
+  principal_id: Schema.String,
+  key_id: Schema.String,
+  /** ISO 8601. */
+  recorded_at: Schema.String,
+  /** The message's version after this decision. */
+  version: Schema.Int,
+  /** The earlier decision on this message that this one corrects. */
+  supersedes: Schema.NullOr(Schema.String),
+  summary: AgentText,
+  /** The structured outcome the agent wrote, with string keys and values cleaned like `summary`. */
+  data: Schema.NullOr(Schema.Struct({ value: Schema.JsonObject, flags: Flags })),
+  /** What the decision changed with it: only the effective parts. */
+  applied: Schema.Struct({
+    state: Schema.NullOr(Schema.Struct({ from: AgentState, to: AgentState })),
+    labels_added: Schema.Array(Schema.String),
+    labels_removed: Schema.Array(Schema.String),
+  }),
+});
+
+/** Cleans every string key and value of agent-written JSON, collecting the flags. */
+const cleanJson = (value: unknown, flags: Set<BodyFlag>): unknown => {
+  if (typeof value === "string") {
+    const cleaned = cleanBodyText(value);
+    for (const flag of cleaned.flags) flags.add(flag);
+    return cleaned.value;
+  }
+  if (Array.isArray(value)) return value.map((item) => cleanJson(item, flags));
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [cleanJson(key, flags), cleanJson(item, flags)]));
+  }
+  return value;
+};
+
+export const toAgentDecision = (decision: DecisionRecord): typeof AgentDecision.Type => {
+  const summary = cleanBodyText(decision.summary);
+  const dataFlags = new Set<BodyFlag>();
+  const data = decision.data === null ? null : cleanJson(decision.data, dataFlags) as JsonObject;
+  return {
+    id: decision.id,
+    source: "agent",
+    principal_id: decision.principal_id,
+    key_id: decision.key_id,
+    recorded_at: new Date(decision.recorded_at).toISOString(),
+    version: decision.version,
+    supersedes: decision.supersedes,
+    summary: { value: summary.value, flags: [...summary.flags] },
+    data: data === null ? null : { value: data as typeof Schema.JsonObject.Type, flags: [...dataFlags] },
+    applied: {
+      state: decision.applied.state,
+      labels_added: [...decision.applied.labels_added],
+      labels_removed: [...decision.applied.labels_removed],
+    },
+  };
+};
 
 const Auth = Schema.Struct({
   verdict: Schema.NullOr(Verdict),

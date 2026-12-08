@@ -291,8 +291,9 @@ describe("the MCP label tools", () => {
 
     expect((await tools(reader.actor.token)).map((tool) => tool.name)).not.toContain("add_labels");
     const listed = await tools(actorInbox.actor.token);
-    expect(listed.map((tool) => tool.name).slice(-3)).toEqual(["set_state", "add_labels", "remove_labels"]);
-    for (const tool of listed.slice(-2)) {
+    const names = listed.map((tool) => tool.name);
+    expect(names.slice(names.indexOf("set_state"), names.indexOf("set_state") + 3)).toEqual(["set_state", "add_labels", "remove_labels"]);
+    for (const tool of listed.filter((candidate) => candidate.name.endsWith("_labels"))) {
       expect(tool.annotations).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     }
   });

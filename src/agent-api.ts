@@ -31,6 +31,7 @@ import {
   BadCursor,
   DailyBudgetExhausted,
   InvalidIdempotencyKey,
+  InvalidSupersedes,
   LabelLimitExceeded,
   NotFound,
   RangeNotSatisfiable,
@@ -39,6 +40,10 @@ import {
   AttachmentIndex,
   callInbox,
   changeLabels,
+  DecisionData,
+  DecisionId,
+  DecisionLabels,
+  DecisionSummary,
   ExpectedVersion,
   feed,
   FeedInput,
@@ -48,10 +53,13 @@ import {
   InboxId,
   isLabelEdit,
   LabelNames,
+  listDecisions,
+  ListDecisionsInput,
   listInboxes,
   listMessages,
   ListMessagesInput,
   MessageId,
+  recordDecision,
   searchMessages,
   SearchMessagesInput,
   requireGrant,
@@ -173,6 +181,31 @@ class Inboxes extends HttpApiGroup.make("inboxes")
       ),
       success: changeLabels.output,
       error: [...ACT_FAILURES, LabelLimitExceeded, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("recordDecision", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      payload: Schema.Struct({
+        summary: DecisionSummary,
+        data: Schema.optionalKey(DecisionData),
+        supersedes: Schema.optionalKey(DecisionId),
+        state: Schema.optionalKey(SetStateInput.fields.state),
+        labels: Schema.optionalKey(DecisionLabels),
+        expected_version: Schema.optionalKey(ExpectedVersion),
+      }),
+      // A replay answers `201` too: the stored success, as first sent.
+      success: recordDecision.output.pipe(HttpApiSchema.status(201)),
+      error: [...ACT_FAILURES, LabelLimitExceeded, InvalidSupersedes, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listDecisions", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      query: { cursor: ListDecisionsInput.fields.cursor, limit: ListDecisionsInput.fields.limit },
+      success: listDecisions.output,
+      error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
   .middleware(Authorization) {}
@@ -310,6 +343,30 @@ const InboxesLive = (env: Env) =>
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
           return result;
+        }))
+      .handle("recordDecision", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const { expected_version, ...decision } = payload;
+          const result = yield* recordDecision.run({
+            ...params,
+            ...decision,
+            ...(expected_version === undefined ? {} : { expectedVersion: expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("listDecisions", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* listDecisions.run({
+            ...params,
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+            ...(query.limit === undefined ? {} : { limit: query.limit }),
+          }, { principal, env });
         })),
   );
 
