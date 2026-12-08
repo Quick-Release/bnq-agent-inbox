@@ -12,10 +12,12 @@
  */
 import { Effect, Schema } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import { type ActFailures, authorizeAct, fingerprint, IdempotencyKey, settleAct } from "./agent-acts.ts";
 import { NotFound } from "./agent-failures.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import { ControlLayer } from "./control.ts";
 import type { Env } from "./env.ts";
+import type { ActOutcome, MessageStateBody } from "./inbox-acts.ts";
 import { inboxStub, isInboxRefusal } from "./inbox-do.ts";
 import { AgentMessage, DEFAULT_TEXT_LIMIT, MAX_TEXT_LIMIT, MIN_TEXT_LIMIT, toAgentMessage } from "./message-view.ts";
 
@@ -197,5 +199,70 @@ export const getMessage: AgentOperation<typeof GetMessageInput, typeof AgentMess
     }),
 };
 
+// ---------------------------------------------------------------------------
+// Acts: each one goes through `authorizeAct` (burst binding, then grants),
+// then one inbox call through the act pipeline (`inbox-acts.ts`), then
+// `settleAct`. Idempotency key, fingerprint and `expectedVersion` travel in
+// the `ActRequest`.
+
+/** MCP annotations of an act that changes shared state but, under its key, can be retried. */
+export const ACT_ANNOTATIONS: OperationAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+export const AgentStateSchema = Schema.Literals(["new", "processed", "ignored", "needs_human"]);
+export const ExpectedVersion = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const SetStateInput = Schema.Struct({
+  inboxId: InboxId,
+  messageId: MessageId,
+  state: AgentStateSchema,
+  /** The version the agent last read; a different current version is `version_mismatch`. */
+  expectedVersion: Schema.optionalKey(ExpectedVersion),
+  idempotencyKey: IdempotencyKey,
+});
+
+export const SetStateOutput = Schema.Struct({
+  id: Schema.String,
+  agent_state: AgentStateSchema,
+  version: Schema.Int,
+  /** True when this is the stored answer to an earlier request with the same idempotency key. */
+  replayed: Schema.Boolean,
+});
+
+export const setState: AgentOperation<typeof SetStateInput, typeof SetStateOutput, ActFailures> = {
+  name: "set_state",
+  description: "Set the shared state of a delivered message: new, processed, ignored or needs_human. Send a fresh " +
+    "`idempotencyKey` (a UUID) per intended change and reuse it only to retry that same change; a retry within 24 hours " +
+    "returns the stored result with `replayed: true`. Send `expectedVersion` (the `version` you last read) to fail with " +
+    "`version_mismatch`, carrying the current state and version, if another agent changed the message since. Setting the " +
+    "current state changes nothing and costs no daily act. Needs an act grant on the inbox.",
+  scope: "act",
+  input: SetStateInput,
+  output: SetStateOutput,
+  annotations: ACT_ANNOTATIONS,
+  run: (input, { principal, env }) =>
+    Effect.gen(function* () {
+      yield* authorizeAct(principal, env, input.inboxId);
+      const normalised = { state: input.state, ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }) };
+      const request = {
+        principalId: principal.principalId,
+        keyId: principal.keyId,
+        idempotencyKey: input.idempotencyKey,
+        fingerprint: yield* Effect.promise(() => fingerprint("set_state", input.messageId, normalised)),
+        messageId: input.messageId,
+        expectedVersion: input.expectedVersion,
+        limits: env.AGENT_ACTION_LIMITS,
+      };
+      // The RPC stub type cannot carry the outcome union; the DO method returns exactly this.
+      const outcome = yield* callInbox(env, input.inboxId, (inbox) =>
+        inbox.setState(request, input.state) as Promise<unknown> as Promise<ActOutcome<MessageStateBody>>);
+      return yield* settleAct(outcome);
+    }),
+};
+
 /** Every operation, in MCP registration order (fixed, as the MCP spec asks). */
-export const AGENT_OPERATIONS: ReadonlyArray<AnyAgentOperation> = [listInboxes, getMessage];
+export const AGENT_OPERATIONS: ReadonlyArray<AnyAgentOperation> = [listInboxes, getMessage, setState];

@@ -1,4 +1,4 @@
-import type { IdentityLimits } from "./src/env.ts";
+import type { AgentActionLimits, IdentityLimits } from "./src/env.ts";
 
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -28,3 +28,9 @@ export const agentRateLimits = {
   /** Failed authentications per client IP (`CF-Connecting-IP`). */
   AUTH_FAIL_LIMIT: { namespaceId: "4009", limit: 20, period: 60 },
 } as const satisfies Record<string, { readonly namespaceId: string; readonly limit: number; readonly period: 10 | 60 }>;
+
+/** Agent acts (spec #36): exact daily budget per principal per inbox, and the idempotency window. */
+export const agentActionLimits = {
+  dailyActsPerPrincipal: 2_000,
+  idempotencyRetentionSeconds: DAY_SECONDS,
+} satisfies AgentActionLimits;

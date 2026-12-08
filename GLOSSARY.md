@@ -133,3 +133,23 @@ What a **grant** allows: `read` (list, search, read) or `act` (change state, lab
 
 **Risky attachment**:
 An attachment whose type can run or hide content (executable, macro document, archive, HTML, SVG); labelled, never blocked, never opened by us.
+
+**Message state**:
+A **delivered** message's shared disposition for agents: `new`, `processed`, `ignored` or `needs_human`, any to any. Every delivery and **release** starts at `new`. Distinct from **delivered**/**quarantined**.
+_Avoid_: Status, seen, read
+
+**Act**:
+One agent request that changes a message (its **message state**, labels or a decision), under an **idempotency key**; needs the `act` **scope**.
+
+**Change sequence**:
+The inbox-wide counter an effective **act** advances; a message's **version** is the change sequence of its last effective act, 0 until then. Distinct from the **delivery sequence**.
+
+**Version**:
+A message's **change sequence** at its last effective **act**. An act may name the version it read (`expected_version`); a different one is a version mismatch.
+_Avoid_: Revision, etag
+
+**Idempotency key**:
+The agent's name for one intended **act**, scoped to (principal, inbox) on both HTTP and MCP. Within 24 hours a retry with it replays the stored success; another request under it is refused.
+
+**Daily act budget**:
+The exact number of applied **acts** an **agent principal** may make per **inbox** per UTC day (2,000 by default). Replays, no-op acts and failures spend none. Distinct from the per-minute act rate limit.

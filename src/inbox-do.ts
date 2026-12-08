@@ -15,6 +15,7 @@ import type { Env, IngestionLimits } from "./env.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
+import { createActTables, runAct, setStateMutation, type ActOutcome, type ActRequest, type MessageStateBody } from "./inbox-acts.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -207,6 +208,8 @@ const migrations = SqliteMigrator.fromRecord({
       last_at INTEGER NOT NULL,
       PRIMARY KEY (message_id, principal_id, kind)
     ) WITHOUT ROWID`;
+    // Agent acts: change sequence, idempotency keys, daily budget, act audit (`inbox-acts.ts`).
+    yield* createActTables;
   }),
 });
 
@@ -1000,6 +1003,18 @@ export class InboxDO extends DurableObject<Env> {
           attachments,
         };
       }));
+    }));
+  }
+
+  /**
+   * Sets a delivered message's shared agent state: one act through the
+   * pipeline in `inbox-acts.ts` (idempotency, precondition, budget, audit),
+   * in one transaction.
+   */
+  setState(request: ActRequest, state: AgentState): Promise<ActOutcome<MessageStateBody>> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(runAct(request, setStateMutation(request.messageId, state)));
     }));
   }
 
