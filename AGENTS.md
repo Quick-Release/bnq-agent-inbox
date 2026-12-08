@@ -7,6 +7,7 @@ Decisions live in `docs/adr/`; read the relevant ADR before changing an area, an
 ## Development
 
 - `npm run typecheck` and `npm test` (local Workers tests through `wrangler.test.jsonc`, which is never deployed).
+- CI (`.github/workflows/ci.yml`, job `check`) runs install, typecheck, the contract-hash check and the tests on every push and pull request, with no secrets; it never deploys (ADR 0012). The production deploy guard (#63) will check that job by workflow and job name, so keep both.
 - Deploy only with Alchemy (`alchemy.run.ts`); it refuses stages it does not know. Zone-wide Email Routing stays outside the stack (ADR 0003).
 - Provisioning RPC methods return expected failures as values, not thrown errors (ADR 0004).
 - Runtime secrets come from Secrets Store, bound by reference; never put a secret value in `alchemy.run.ts` (ADR 0008).

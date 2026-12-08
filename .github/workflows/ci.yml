@@ -1,0 +1,36 @@
+# Checks every push and pull request; never deploys (ADR 0012). No secret and
+# no Cloudflare credential: tests run locally in workerd (wrangler.test.jsonc).
+# The production deploy guard (#63) will check, through `gh`, that the `check`
+# job of workflow `ci` passed for the commit it deploys: keep both names
+# (test/ci-workflow.test.ts).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      # Its own step so a contract drift fails by name; `npm test` reruns it (seconds).
+      - name: Contract file and hash (ADR 0004)
+        run: npx vitest run test/provisioning-contract.test.ts
+      - name: Tests
+        run: npm test
