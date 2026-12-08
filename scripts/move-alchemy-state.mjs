@@ -58,19 +58,16 @@ const list = async (path) => {
     const body = await response.json().catch(() => null);
     if (!response.ok || !body?.success) throw new Error(`GET ${path} failed (${response.status}): ${JSON.stringify(body?.errors ?? [])}`);
     items.push(...body.result);
+    // An unpaged list has no result_info; a paged one reports its own page size.
     const info = body.result_info;
-    if (!info || body.result.length === 0 || page >= (info.total_pages ?? Math.ceil((info.total_count ?? 0) / 100))) return items;
+    const pages = info?.total_pages ?? Math.ceil((info?.total_count ?? 0) / (info?.per_page || body.result.length || 1));
+    if (!info || body.result.length === 0 || page >= pages) return items;
   }
 };
 
 /** The collision check (read-only). Prints what it read, so the result can be recorded. */
 const check = async () => {
-  const workerNames = (await fetch(`${API}/workers/scripts`, { headers: { authorization: `Bearer ${token}` } })
-    .then((r) => r.json())
-    .then((body) => {
-      if (!body?.success) throw new Error(`GET /workers/scripts failed: ${JSON.stringify(body?.errors ?? [])}`);
-      return body.result;
-    })).map((script) => script.id);
+  const workerNames = (await list("/workers/scripts")).map((script) => script.id);
   const secretsStores = [];
   for (const store of await list("/secrets_store/stores")) {
     secretsStores.push({ name: store.name, secretNames: (await list(`/secrets_store/stores/${store.id}/secrets`)).map((s) => s.name) });

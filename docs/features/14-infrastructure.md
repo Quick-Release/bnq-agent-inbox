@@ -168,8 +168,9 @@ Each step is live and waits for the operator's go-ahead. Work from the
 canonical checkout, which holds `.alchemy/state`. Use a token from
 `scripts/mint-skeleton-token.mjs` in Sigillo `dev`, and revoke it afterwards.
 
-1. **Back up** `.alchemy/state` to `/data/valerio/agents/scratch/` (outside
-   the repo).
+1. **Back up** `.alchemy/state` to a scratch directory outside the repo.
+   The checkout must have this procedure's scripts and `alchemy.run.ts`
+   (merged from #64).
 2. **Collision check (read-only).**
    `node scripts/move-alchemy-state.mjs check` lists the account's Workers and
    Secrets Store secrets. It reports a Worker named
@@ -199,8 +200,12 @@ canonical checkout, which holds `.alchemy/state`. Use a token from
 6. **Make it the default.** In `state-store.ts`, make `cloudflare` the default.
    Leave `local` only as an explicit choice for a store that is down. Then
    retire the worktree workaround, which copies `.alchemy/state` into a
-   worktree before deploying and back afterwards, and archive the local
-   state in scratch.
+   worktree before deploying and back afterwards. Before archiving the
+   local state in scratch, list `.alchemy/state`. Any stack or stage other
+   than `bnq-agent-inbox/skeleton` was not moved: move it with
+   `--stage <stage>`, or record why it can go. (Alchemy may itself delete a
+   local `CloudflareStateStore/*_bnq-agent-inbox-alchemy-state` leftover of
+   an interrupted bootstrap. That is not ours.)
 
 To roll back before step 6, unset `BNQ_AGENT_INBOX_STATE`. Local state is
 untouched by the move. After a deploy against the store, though, the

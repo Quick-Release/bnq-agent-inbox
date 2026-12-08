@@ -73,6 +73,12 @@ describe("checking the account before the state store is created (#64)", () => {
     ]);
   });
 
+  it("reports a single Secrets Store under another name than the stack binds from", () => {
+    expect(stateStoreCollisions(STATE_STORE_WORKER, account({ secretsStores: [{ name: "other_store", secretNames: [] }] }))).toEqual([
+      "Expected one Secrets Store (default_secrets_store), found other_store",
+    ]);
+  });
+
   it("reports an account without exactly one Secrets Store, since Alchemy takes the first it lists", () => {
     expect(stateStoreCollisions(STATE_STORE_WORKER, account({ secretsStores: [] }))).toEqual([
       "Expected one Secrets Store (default_secrets_store), found none",
@@ -142,6 +148,14 @@ describe("moving a stage's state into the store (#64)", () => {
     const to = fakeStore({ "bnq-agent-inbox/skeleton": { Control: { status: "created", attr: { databaseId: "another" } } } });
     await expect(moveStage({ ...STAGE, from: local().port, to: to.port, apply: true })).rejects.toThrow(
       "The store already holds other state for bnq-agent-inbox/skeleton (Control); nothing was copied",
+    );
+    expect(to.writes()).toBe(0);
+  });
+
+  it("refuses a store whose stack output for the stage differs", async () => {
+    const to = fakeStore({}, { "bnq-agent-inbox/skeleton": { workerName: "another" } });
+    await expect(moveStage({ ...STAGE, from: local().port, to: to.port, apply: true })).rejects.toThrow(
+      "The store already holds other state for bnq-agent-inbox/skeleton ((stack output)); nothing was copied",
     );
     expect(to.writes()).toBe(0);
   });

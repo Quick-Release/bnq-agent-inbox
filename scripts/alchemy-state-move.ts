@@ -30,7 +30,7 @@ export const stateStoreCollisions = (worker: string, account: AccountListing): s
     if (name === worker) collisions.push(`Worker '${name}' already exists`);
     else if (stateStoreSecretNames(name).authToken === ours.authToken) collisions.push(`Worker '${name}' would share the store's secrets`);
   }
-  if (account.secretsStores.length !== 1) {
+  if (account.secretsStores.length !== 1 || account.secretsStores[0]?.name !== SECRETS_STORE) {
     collisions.push(`Expected one Secrets Store (${SECRETS_STORE}), found ${account.secretsStores.length === 0 ? "none" : account.secretsStores.map((s) => s.name).join(", ")}`);
   }
   for (const store of account.secretsStores) {
@@ -74,7 +74,7 @@ const canonical = (value: unknown): string =>
 /**
  * Copies the stage's records and output from `from` to `to`, then reads them
  * back. `from` is never written. Refuses a destination holding any record of
- * the stage that `from` lacks or holds differently, so it can't mix two
+ * the stage, or a stack output, that `from` lacks or holds differently, so it can't mix two
  * states; a destination holding an identical part (a move that stopped part
  * way) is finished.
  */
@@ -88,13 +88,15 @@ export const moveStage = async ({ stack, stage, from, to, apply }: MoveRequest):
   for (const fqn of await to.list(stack, stage)) {
     if (!records.has(fqn) || canonical(records.get(fqn)) !== canonical(await to.get(stack, stage, fqn))) conflicting.push(fqn);
   }
+  const output = await from.getOutput(stack, stage);
+  const theirOutput = await to.getOutput(stack, stage);
+  if (theirOutput !== undefined && canonical(theirOutput) !== canonical(output)) conflicting.push("(stack output)");
   if (conflicting.length > 0) {
     throw new Error(`The store already holds other state for ${path} (${conflicting.sort().join(", ")}); nothing was copied`);
   }
   if (!apply) return { records: fqns.length };
 
   for (const [fqn, value] of records) await to.set(stack, stage, fqn, value);
-  const output = await from.getOutput(stack, stage);
   if (output !== undefined) await to.setOutput(stack, stage, output);
 
   const differing: string[] = [];
