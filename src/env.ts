@@ -71,12 +71,18 @@ export interface Env {
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
+  /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
+  readonly MAIL_ZONE_ID: string;
   /**
-   * DNS-over-HTTPS resolver (JSON API) for the host check on new addresses
-   * (ADR 0001). Bound only in tests, to a fake; when absent the Worker asks
-   * Cloudflare's public resolver (`host-lookup.ts`).
+   * Cloudflare API token with DNS Read on the mail zone only, for the host
+   * check (ADR 0001); a Secrets Store secret bound by reference (ADR 0008).
    */
-  readonly DNS_RESOLVER?: Fetcher;
+  readonly DNS_READ_TOKEN: SecretsStoreSecret;
+  /**
+   * The Cloudflare DNS records API (`host-lookup.ts`). Bound only in tests, to
+   * a fake; when absent the Worker calls `api.cloudflare.com`.
+   */
+  readonly DNS_RECORDS_API?: Fetcher;
   /**
    * Set to "1" only in `wrangler.test.jsonc`. Local workerd does not implement
    * Durable Object jurisdictions, so tests use the default namespace.

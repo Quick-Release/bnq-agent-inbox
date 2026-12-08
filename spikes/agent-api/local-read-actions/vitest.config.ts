@@ -6,7 +6,8 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { agentRateLimits, identityLimits } from "../../../identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "../../../ingestion-limits.ts";
-import { fakeDoh } from "../../../test/fake-doh.ts";
+import { TEST_DNS_READ_TOKEN, TEST_ZONE_ID, TEST_ZONE_RECORDS } from "../../../test/dns-zone.ts";
+import { fakeDnsRecordsApi } from "../../../test/fake-dns-records.ts";
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations/control");
@@ -16,7 +17,7 @@ export default defineConfig(async () => {
         wrangler: { configPath: "./spikes/agent-api/local-read-actions/wrangler.jsonc" },
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations, INGESTION_LIMITS: ingestionLimits, IDENTITY_LIMITS: identityLimits },
-          serviceBindings: { DNS_RESOLVER: fakeDoh },
+          serviceBindings: { DNS_RECORDS_API: fakeDnsRecordsApi({ zoneId: TEST_ZONE_ID, token: TEST_DNS_READ_TOKEN, records: TEST_ZONE_RECORDS }) },
           ratelimits: {
             INBOX_RATE_LIMIT: {
               namespace_id: INBOX_RATE_LIMIT_NAMESPACE_ID,

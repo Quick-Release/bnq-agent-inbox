@@ -1,6 +1,6 @@
 // Local test configuration only (spike 0002, question 13). Not deployable:
 // Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
-// Vitest injects INGESTION_LIMITS, IDENTITY_LIMITS, AGENT_ACTION_LIMITS and the Rate Limiting bindings
+// Vitest injects DNS_RECORDS_API (a fake of the Cloudflare DNS records API), INGESTION_LIMITS, IDENTITY_LIMITS, AGENT_ACTION_LIMITS and the Rate Limiting bindings
 // (INBOX_RATE_LIMIT, AGENT_READ_LIMIT, AGENT_ACT_LIMIT, AUTH_FAIL_LIMIT) from the
 // same configuration as Alchemy (ingestion-limits.ts, identity-limits.ts).
 {
@@ -24,8 +24,11 @@
     { "binding": "PROVISIONING_UNKNOWN_CALLER", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "some-other-worker" } },
     { "binding": "PROVISIONING_NO_PROPS", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint" }
   ],
+  // The host check's API token (ADR 0001, ADR 0008); test/setup.ts seeds a placeholder value.
+  "secrets_store_secrets": [{ "binding": "DNS_READ_TOKEN", "store_id": "local-test-store", "secret_name": "BNQ_AGENT_INBOX_DNS_READ_TOKEN" }],
   "vars": {
     "MAIL_DOMAIN": "example.test",
+    "MAIL_ZONE_ID": "test-zone-id",
     "AGENT_HOSTNAME": "agents.example.test",
     "DEAD_LETTER_QUEUE": "ingest-dlq",
     "LOCAL_TEST": "1"

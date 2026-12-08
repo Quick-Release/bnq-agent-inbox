@@ -1,21 +1,23 @@
 /**
- * Is a name a host on the mail domain? (ADR 0001.) Organization sites on `bnq.pt`
- * exist only as DNS records, so an inbox name is checked with a
- * DNS-over-HTTPS query for `<name>.<mail domain>` before it is used.
+ * Is a name a host on the mail domain? (ADR 0001, amended 2026-12-08.) A host
+ * is a name with its own DNS record (GLOSSARY.md), so the check asks the
+ * Cloudflare DNS records API of the mail zone, not public DNS: a proxied
+ * explicit record and a proxied wildcard answer alike over DNS, while the API
+ * stores a wildcard under its own name (`*.<mail domain>`), which never
+ * matches.
  *
- * The resolver is injected through the environment (`DNS_RESOLVER`, a
- * `Fetcher` that answers the DoH JSON API); tests bind a fake. Without it the
- * Worker asks Cloudflare's public resolver.
+ * A name is a host when the zone has a record of any type at `<name>` or at
+ * any name below it (`….<name>`). Both questions ask for one record only, so an
+ * empty answer never depends on paging.
+ *
+ * The API token is a Secrets Store secret with DNS Read on the mail zone only
+ * (ADR 0008); the zone id is a plain variable. Tests bind `DNS_RECORDS_API`,
+ * a fake of the API; without it the Worker calls `api.cloudflare.com`.
  */
 import type { Env } from "./env.ts";
 
-const PUBLIC_DOH = "https://cloudflare-dns.com/dns-query";
+const API_ORIGIN = "https://api.cloudflare.com";
 const LOOKUP_TIMEOUT_MS = 3_000;
-
-/** DNS record types that make a name a host: A, AAAA, CNAME (RFC 1035, RFC 3596). */
-const HOST_TYPES = { A: 1, AAAA: 28, CNAME: 5 } as const;
-const NOERROR = 0;
-const NXDOMAIN = 3;
 
 /** The lookup could not give an answer; callers fail closed. */
 export class HostLookupFailed extends Error {
@@ -23,39 +25,54 @@ export class HostLookupFailed extends Error {
 }
 
 export interface HostLookup {
-  /** True when any A, AAAA or CNAME record exists. Throws `HostLookupFailed` when it cannot tell. */
-  hasRecords(host: string): Promise<boolean>;
+  /** True when the zone has any record at `host` or below it. Throws `HostLookupFailed` when it cannot tell. */
+  isHost(host: string): Promise<boolean>;
 }
 
-const queryType = async (fetcher: Pick<Fetcher, "fetch">, host: string, type: keyof typeof HOST_TYPES): Promise<boolean> => {
-  const url = `${PUBLIC_DOH}?${new URLSearchParams({ name: host, type })}`;
+type Fetch = Pick<Fetcher, "fetch">;
+
+/** Does any record in the zone match `filter`? Asks for one record. */
+const anyRecord = async (fetcher: Fetch, zoneId: string, token: string, filter: Record<string, string>): Promise<boolean> => {
+  const query = new URLSearchParams({ ...filter, per_page: "1" });
+  const url = `${API_ORIGIN}/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records?${query}`;
+  const label = `DNS records ${Object.entries(filter).map(([k, v]) => `${k}=${v}`).join(" ")}`;
   let body: unknown;
   try {
     const response = await fetcher.fetch(url, {
-      headers: { accept: "application/dns-json" },
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
     });
-    if (!response.ok) throw new HostLookupFailed(`DoH ${type} ${host}: HTTP ${response.status}`);
+    if (!response.ok) throw new HostLookupFailed(`${label}: HTTP ${response.status}`);
     body = await response.json();
   } catch (error) {
     if (error instanceof HostLookupFailed) throw error;
-    throw new HostLookupFailed(`DoH ${type} ${host}: ${String(error)}`);
+    throw new HostLookupFailed(`${label}: ${String(error)}`);
   }
-  const answer = body as { Status?: unknown; Answer?: ReadonlyArray<{ type?: unknown }> } | null;
-  if (answer?.Status === NXDOMAIN) return false;
-  if (answer?.Status !== NOERROR) throw new HostLookupFailed(`DoH ${type} ${host}: status ${String(answer?.Status)}`);
-  const hostTypes: ReadonlyArray<unknown> = Object.values(HOST_TYPES);
-  return (answer.Answer ?? []).some((record) => hostTypes.includes(record.type));
+  const answer = body as { success?: unknown; result?: unknown } | null;
+  if (answer?.success !== true || !Array.isArray(answer.result)) throw new HostLookupFailed(`${label}: unsuccessful answer`);
+  return answer.result.length > 0;
 };
 
-export const hostLookup = (env: Pick<Env, "DNS_RESOLVER">): HostLookup => {
-  const fetcher = env.DNS_RESOLVER ?? { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) };
+/** What the lookup reads from the Worker's env; the API needs only `fetch`. */
+export type HostLookupEnv = Pick<Env, "DNS_READ_TOKEN" | "MAIL_ZONE_ID"> & { readonly DNS_RECORDS_API?: Fetch };
+
+export const hostLookup = (env: HostLookupEnv): HostLookup => {
+  const fetcher: Fetch = env.DNS_RECORDS_API ?? { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) };
   return {
-    async hasRecords(host) {
-      const answers = await Promise.allSettled(
-        (Object.keys(HOST_TYPES) as Array<keyof typeof HOST_TYPES>).map((type) => queryType(fetcher, host, type)),
-      );
-      // A record found is an answer even if another query failed.
+    async isHost(host) {
+      if (!env.MAIL_ZONE_ID) throw new HostLookupFailed("MAIL_ZONE_ID is not set");
+      let token: string;
+      try {
+        token = await env.DNS_READ_TOKEN.get();
+      } catch (error) {
+        throw new HostLookupFailed(`DNS_READ_TOKEN: ${String(error)}`);
+      }
+      const name = host.toLowerCase();
+      const answers = await Promise.allSettled([
+        anyRecord(fetcher, env.MAIL_ZONE_ID, token, { "name.exact": name }),
+        anyRecord(fetcher, env.MAIL_ZONE_ID, token, { "name.endswith": `.${name}` }),
+      ]);
+      // A record found is an answer even if the other question failed.
       if (answers.some((a) => a.status === "fulfilled" && a.value)) return true;
       const failed = answers.find((a): a is PromiseRejectedResult => a.status === "rejected");
       if (failed) throw failed.reason instanceof HostLookupFailed ? failed.reason : new HostLookupFailed(String(failed.reason));

@@ -23,6 +23,18 @@ const PREFIX = "bnq-agent-inbox-skeleton";
  * Production is `agent-inbox.bnq.pt`.
  */
 const AGENT_HOSTNAME = `agent-inbox.${MAIL_DOMAIN}`;
+/**
+ * The account's Secrets Store (ADR 0008), found by name so no id is committed.
+ * Cloudflare allows one store per account.
+ */
+const SECRETS_STORE = "default_secrets_store";
+/**
+ * The host check's API token (ADR 0001, amended 2026-12-08): non-expiring,
+ * account-owned, DNS Read on the mail zone only, one per stage (ADR 0008's
+ * named exception). CREATE THIS SECRET IN SECRETS STORE BEFORE DEPLOYING:
+ * the deploy fails when the lookup finds no secret of this name.
+ */
+const DNS_READ_TOKEN_SECRET = "BNQ_AGENT_INBOX_DNS_READ_TOKEN";
 
 /**
  * ADR 0008: secret values never enter Alchemy, because Alchemy writes them in
@@ -72,6 +84,8 @@ export default Stack(
       jurisdiction: "eu",
     });
 
+    const secretsStore = Cloudflare.SecretsStore.Store.lookup({ name: SECRETS_STORE });
+
     const workerEnv = {
       CONTROL: control,
       MAIL: mail,
@@ -94,6 +108,10 @@ export default Stack(
         jurisdiction: "eu",
       }),
       MAIL_DOMAIN,
+      // The host check (ADR 0001) lists this zone's DNS records; a zone id is not a secret.
+      MAIL_ZONE_ID: ZONE_ID,
+      // By reference: Alchemy holds only the secret's id and name, never its value (ADR 0008).
+      DNS_READ_TOKEN: Cloudflare.SecretsStore.Secret.lookup({ storeId: secretsStore.storeId, name: DNS_READ_TOKEN_SECRET }),
       AGENT_HOSTNAME,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
       INGESTION_LIMITS: ingestionLimits,

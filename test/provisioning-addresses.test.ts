@@ -4,9 +4,10 @@ import { inboxIdOf } from "./mail-test-helpers.ts";
 import { contextFor, orgA, orgB, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 /**
- * Address rules (ADR 0001, amended 2026-12-03): syntax, reserved names on a
- * skeleton, a DNS-over-HTTPS host check that fails closed, and
- * `isAddressAvailable`. DNS answers come from `test/fake-doh.ts`.
+ * Address rules (ADR 0001, amended 2026-12-03 and 2026-12-08): syntax,
+ * reserved names on a skeleton, a host check against the zone's DNS records
+ * that fails closed, and `isAddressAvailable`. The zone, with its wildcard
+ * record, is `test/dns-zone.ts`.
  */
 
 const unavailableFor = (reason: "invalid" | "reserved" | "taken") => ({
@@ -103,17 +104,30 @@ describe("reserved names", () => {
   });
 });
 
-describe("host check over DNS-over-HTTPS", () => {
-  it("reserves a name that is a host on the mail domain (A, AAAA or CNAME)", async () => {
-    for (const localPart of ["dns-a-site", "dns-aaaa-site", "dns-cname-client-cms"]) {
+describe("host check over the zone's DNS records", () => {
+  it("allows a name covered only by the zone's wildcard record", async () => {
+    expect(await orgA.isAddressAvailable("wild-only")).toEqual(available);
+    expect(inboxIdOf(await orgA.createInbox("wild-only"))).toBeTruthy();
+  });
+
+  it("reserves a name with its own record of any type", async () => {
+    for (const localPart of ["host-site", "host-cms", "host-verify", "host-mail"]) {
       expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(notAvailable("reserved"));
       expect(await orgA.createInbox(localPart), localPart).toEqual(unavailableFor("reserved"));
       expect(await addressCount(localPart)).toBe(0);
     }
   });
 
-  it("fails closed: a failed lookup is unavailable and creates nothing", async () => {
-    for (const localPart of ["dns-down-name", "dns-servfail-name"]) {
+  it("reserves a name with a record below it, a wildcard below it included", async () => {
+    for (const localPart of ["host-below", "host-wild"]) {
+      expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(notAvailable("reserved"));
+      expect(await orgA.createInbox(localPart), localPart).toEqual(unavailableFor("reserved"));
+      expect(await addressCount(localPart)).toBe(0);
+    }
+  });
+
+  it("fails closed: an API error, non-2xx answer, rate limit or timeout is unavailable and creates nothing", async () => {
+    for (const localPart of ["dns-down-name", "dns-ratelimit-name", "dns-error-name", "dns-slow-name"]) {
       const requestId = crypto.randomUUID();
       expect(await env.PROVISIONING.createInbox(contextFor("org-a", { requestId }), { schemaVersion: 1, purpose: TEST_PURPOSE, localPart }), localPart)
         .toEqual(lookupFailed);
@@ -122,9 +136,9 @@ describe("host check over DNS-over-HTTPS", () => {
       expect(await auditRows(requestId)).toEqual([
         { method: "createInbox", outcome: "unavailable", target_type: null, details: JSON.stringify({ localPart, policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }) },
       ]);
-      expect(await orgA.isAddressAvailable(localPart)).toEqual(lookupFailed);
+      expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(lookupFailed);
     }
-  });
+  }, 30_000);
 });
 
 describe("taken names", () => {
