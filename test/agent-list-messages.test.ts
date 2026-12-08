@@ -336,7 +336,7 @@ describe("published schemas", () => {
     const spec = OpenApi.fromApi(AgentApi) as unknown as { paths: Record<string, { get: Record<string, any> }> };
     const operation = spec.paths["/v1/inboxes/{inboxId}/messages"]!.get;
     expect(operation["parameters"].map((parameter: { name: string; in: string }) => `${parameter.in}:${parameter.name}`).sort())
-      .toEqual(["path:inboxId", "query:cursor", "query:delivered_after", "query:delivered_before", "query:from",
+      .toEqual(["path:inboxId", "query:changed_since", "query:cursor", "query:delivered_after", "query:delivered_before", "query:from",
         "query:has_attachments", "query:label", "query:limit", "query:message_id", "query:state"]);
     expect(Object.keys(operation["responses"]).sort()).toEqual(["200", "400", "401", "404", "429"]);
     expect(JSON.stringify(operation["responses"]["400"])).toContain("BadCursor");

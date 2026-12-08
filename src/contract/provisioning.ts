@@ -326,6 +326,12 @@ export interface InboxStatusV1 {
   readonly overQuota: boolean;
   /** When the newest delivered message was delivered; `null` before any. */
   readonly lastDeliveredAt: number | null;
+  /**
+   * How many delivered messages an agent has marked `needs_human`, as of
+   * now. A count only: which messages, who wrote them and why stay with the
+   * agent API.
+   */
+  readonly needsHuman: number;
 }
 
 /** An agent principal (ADR 0006). A deleted one is kept for the audit, with `deletedAt` set. */
