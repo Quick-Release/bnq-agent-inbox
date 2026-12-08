@@ -27,14 +27,14 @@ The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
 [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) and tickets
 #37–#47 merged in PR #48, deployed to test in PR #50. Banquinha does not call
 this service yet; when it integrates it copies the current provisioning
-contract (`getInboxStatus` now has `needsHuman`). Open follow-up:
+contract (`getInboxStatus` now has `needsHuman`). Follow-up
 [#49](https://github.com/Quick-Release/bnq-agent-inbox/issues/49) (DNS
-wildcards and the address check).
+wildcards and the address check) fixed in PR #54 and deployed to test.
 
 **Test stack running** (2026-12-08): stage `skeleton` on `quickcloud.dev`,
 agent API on `https://agent-inbox.quickcloud.dev`, smoke-tested over HTTP and
 both MCP lanes ([feature 14](../features/14-infrastructure.md#test-deploy-skeleton-stage-quickclouddev)).
-Inbox creation there is blocked by the zone's DNS wildcard (below).
+Inbox creation works there with the zone's DNS wildcard in place (#49, below).
 
 Known open items, not blocking: claude.ai custom connectors in practice, the
 Messages API connector, and latency outside Europe.
@@ -180,7 +180,7 @@ specs build on it rather than starting over.
       records API, and a wildcard-only name is not a host (ADR 0001 and
       ADR 0008 amended 2026-12-08). **Each stage needs its DNS-read token**
       in Secrets Store before it deploys (`skeleton`:
-      `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`).
+      `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`, created 2026-12-08).
 
 ## Deferred (reminder issues)
 
@@ -258,3 +258,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | First Agent API deploy to test: stage `skeleton` on `quickcloud.dev`, agent API bound to `agent-inbox.quickcloud.dev` (Alchemy custom domain), left running. Email Routing enabled on the zone (~10:51 UTC; `MX 10 mail.quickcloud.dev` deleted, Cloudflare added `route1-3` MX, apex SPF and DKIM). The zone's `*.quickcloud.dev` wildcard made every inbox name `reserved`; the record was deleted and restored twice (11:18:57.6–11:19:30.9 UTC, inbox not created because the resolver still answered from cache; 11:20:00.8–11:20:07.0 UTC, after waiting for NXDOMAIN on a fresh canary name, `smoke-inbox@` created), restored identical in every field but its id. Real mail (one with an attachment, one to a `+tag` address in mixed case, one to an unknown address), 21/21 HTTP checks and 21/21 MCP checks on both lanes; `needsHuman` through the binding. Smoke credentials revoked, caller Worker deleted, minted tokens revoked; smoke scripts kept in `spikes/deploy-smoke-caller/` | (this commit) |
 | 2026-12-08 | PRs #48 and #50 merged; #36 and #37–#47 closed; Agent API unit set to **shipped**; #49 filed (DNS wildcards); next up research step 6 | (this commit) |
 | 2026-12-08 | #49 built on `fix/wildcard-host-check`: the address check asks the Cloudflare DNS records API instead of DoH (any record at or below the name; wildcards never match); `DNS_RESOLVER` removed; `DNS_READ_TOKEN` from Secrets Store and `MAIL_ZONE_ID` bound; `mint-token.mjs --no-expiry`; ADRs 0001 and 0008 amended. Not deployed | (this commit) |
+| 2026-12-08 | PR #54 merged (#49 closed). `skeleton` redeployed with its non-expiring DNS-read token (Secrets Store `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`, copy in Sigillo `dev`). Live, with `*.quickcloud.dev` in place: a fresh name available and its inbox created (then deleted); `send` (records only below it), `fpa`, `adagio` and `agent-inbox` refused as `reserved`. Caller Worker deleted, temporary deploy token revoked, probe key removed | (this commit) |
