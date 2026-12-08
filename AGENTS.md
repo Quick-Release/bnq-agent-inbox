@@ -13,7 +13,7 @@ Decisions live in `docs/adr/`; read the relevant ADR before changing an area, an
 
 ## Secrets and Cloudflare access
 
-Secrets live in Sigillo, project **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`). To get Cloudflare API access, mint a narrow, expiring token with the token manager (`CLOUDFLARE_TOKEN_MANAGER_API_TOKEN`, env `ops`); never use the token manager directly. Before any Cloudflare work, read `docs/agents/cloudflare-credentials.md`.
+Secrets live in Sigillo, project **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`). To get Cloudflare API access, mint a narrow, expiring token with the token manager (`CLOUDFLARE_TOKEN_MANAGER_API_TOKEN`, env `ops`); never use the token manager directly. The one non-expiring token is the runtime DNS-read token of the address check (ADR 0008). Before any Cloudflare work, read `docs/agents/cloudflare-credentials.md`.
 
 ## Agent skills
 

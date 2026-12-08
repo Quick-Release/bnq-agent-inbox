@@ -278,7 +278,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     const used = await Effect.runPromise(addressEverUsed(localPart).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
     if (used) return { reason: "taken" };
     try {
-      return await hostLookup(this.env).hasRecords(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
+      return await hostLookup(this.env).isHost(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
     } catch (error) {
       if (!(error instanceof HostLookupFailed)) throw error;
       console.error(JSON.stringify({ event: "host_lookup_failed", method, error: error.message }));
