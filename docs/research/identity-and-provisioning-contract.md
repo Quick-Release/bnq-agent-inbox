@@ -422,7 +422,7 @@ A search of Banquinha's apps and packages at `8bc6480` (for `subdomain`, `-cms` 
 | `updateInbox` | `{ inboxId, purpose }` | `{ inbox: InboxView }` |
 | `pauseInbox` / `resumeInbox` | `{ inboxId }` | `{ inbox: InboxView }` |
 | `deleteInbox` | `{ inboxId }` | `{ inboxId, deletedAt }` |
-| `getInboxStatus` | `{ inboxId }` | `{ delivered: { messages, bytes }, quarantine: { messages, bytes, budget }, overQuota, lastDeliveredAt }` |
+| `getInboxStatus` | `{ inboxId }` | `{ delivered: { messages, bytes }, quarantine: { messages, bytes, budget }, overQuota, lastDeliveredAt, needsHuman }` (`needsHuman`: count of delivered mail in agent state `needs_human`, no ids or text) |
 | `isAddressAvailable` | `{ localPart }` | `{ available, reason?: "invalid" \| "reserved" \| "taken" }` |
 
 `InboxView = { inboxId, address, purpose, status, createdAt, deletedAt? }`. "Taken" and "reserved" can be told apart, since addresses are not secret (ADR 0001 as amended).
