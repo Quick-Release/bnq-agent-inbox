@@ -37,7 +37,7 @@ import {
   type MessageStateBody,
   type PlanRefusal,
 } from "./inbox-acts.ts";
-import type { AgentState } from "./message-view.ts";
+import { type AgentState, messageIdText } from "./message-view.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -120,7 +120,9 @@ const migrations = SqliteMigrator.fromRecord({
       -- Shared agent state (spec #36): every delivery and every release starts
       -- at 'new', version 0; only effective agent changes move them.
       agent_state TEXT NOT NULL DEFAULT 'new' CHECK (agent_state IN ('new', 'processed', 'ignored', 'needs_human')),
-      version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
+      version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+      -- The Message-ID as agents see it (messageIdText in message-view.ts): what the list filter matches.
+      message_id_shown TEXT
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
@@ -137,7 +139,7 @@ const migrations = SqliteMigrator.fromRecord({
       GENERATED ALWAYS AS (substr(author_mailbox, instr(author_mailbox, '@') + 1)) VIRTUAL`;
     yield* sql`CREATE INDEX messages_delivered_author ON messages(author_mailbox, delivery_sequence) WHERE state = 'delivered'`;
     yield* sql`CREATE INDEX messages_delivered_author_domain ON messages(author_domain, delivery_sequence) WHERE state = 'delivered'`;
-    yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id, delivery_sequence) WHERE state = 'delivered'`;
+    yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id_shown, delivery_sequence) WHERE state = 'delivered'`;
     // Banquinha's needs_human count (getInboxStatus) reads only this index, however large the inbox.
     yield* sql`CREATE INDEX messages_delivered_needs_human ON messages(id) WHERE state = 'delivered' AND agent_state = 'needs_human'`;
     yield* sql`CREATE TABLE attachments (
@@ -459,7 +461,7 @@ export interface ListQuery {
   readonly authorMailbox?: string | undefined;
   /** Normalised authenticated author domain. */
   readonly authorDomain?: string | undefined;
-  /** The stored `Message-ID` value, exactly. */
+  /** The `Message-ID` exactly as a message read shows it (`untrusted.message_id.value`). */
   readonly messageId?: string | undefined;
   /** Epoch ms, exclusive. */
   readonly deliveredAfter?: number | undefined;
@@ -1035,6 +1037,7 @@ export class InboxDO extends DurableObject<Env> {
               envelope_from: input.envelopeFrom,
               envelope_to: input.envelopeTo,
               ...input.headers,
+              message_id_shown: messageIdText(input.headers.message_id)?.value ?? null,
               headers_truncated: JSON.stringify(input.headersTruncated),
               raw_size: input.rawSize,
               received_at: input.receivedAt,
@@ -1248,7 +1251,7 @@ export class InboxDO extends DurableObject<Env> {
         if (query.agentState !== undefined) conditions.push(sql`m.agent_state = ${query.agentState}`);
         if (query.authorMailbox !== undefined) conditions.push(sql`m.author_mailbox = ${query.authorMailbox}`);
         if (query.authorDomain !== undefined) conditions.push(sql`m.author_domain = ${query.authorDomain}`);
-        if (query.messageId !== undefined) conditions.push(sql`m.message_id = ${query.messageId}`);
+        if (query.messageId !== undefined) conditions.push(sql`m.message_id_shown = ${query.messageId}`);
         if (query.deliveredAfter !== undefined) conditions.push(sql`m.delivered_at > ${query.deliveredAfter}`);
         if (query.deliveredBefore !== undefined) conditions.push(sql`m.delivered_at < ${query.deliveredBefore}`);
         if (query.hasAttachments !== undefined) {

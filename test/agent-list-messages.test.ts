@@ -48,6 +48,7 @@ describe("listing delivered messages over HTTP", () => {
       auth: {
         verdict: "dmarc_pass",
         author_address: SENDER,
+        author_address_flags: [],
         author_domain: "outside.test",
         dmarc: { result: "pass", policy: "reject" },
         dkim: [{ result: "pass", domain: "outside.test" }],
@@ -120,6 +121,18 @@ describe("filters", () => {
       .toEqual([wanted]);
     expect(await listedIds(await listMessages(reader.token, inbox.id, `?message_id=${encodeURIComponent("<unknown@outside.test>")}`)))
       .toEqual([]);
+  });
+
+  it("narrows by a folded Message-ID as the message read shows it", async () => {
+    const { inbox, reader } = await readableInbox();
+    const wanted = await deliverRaw(inbox.address, plainMail(inbox.address, "Folded", "x", { messageId: "<invoice@outside.test>\r\n (billing)" }));
+    const shown = await exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inbox.id}/messages/${wanted}`, {
+      headers: { authorization: `Bearer ${reader.token}`, "cf-connecting-ip": freshIp() },
+    }));
+    const { untrusted } = await shown.json() as { untrusted: { message_id: { value: string } } };
+
+    expect(await listedIds(await listMessages(reader.token, inbox.id, `?message_id=${encodeURIComponent(untrusted.message_id.value)}`)))
+      .toEqual([wanted]);
   });
 
   it("narrows by attachment presence", async () => {

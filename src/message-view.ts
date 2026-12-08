@@ -159,8 +159,13 @@ export const toAgentDecision = (decision: DecisionRecord): typeof AgentDecision.
 
 const Auth = Schema.Struct({
   verdict: Schema.NullOr(Verdict),
-  /** The `From` mailbox: its domain is authenticated, its local part only as far as the domain vouches. */
+  /**
+   * The `From` mailbox, cleaned like `untrusted.from.address`: its domain is
+   * authenticated, its local part only as far as the domain vouches.
+   */
   author_address: Schema.NullOr(Schema.String),
+  /** What the clean-up changed in `author_address`. */
+  author_address_flags: Flags,
   author_domain: Schema.NullOr(Schema.String),
   dmarc: Schema.NullOr(Schema.Struct({ result: Schema.String, policy: Schema.NullOr(Schema.String) })),
   dkim: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
@@ -262,8 +267,16 @@ const dateField = (raw: string | null) => {
   return { value: value.trim(), parsed: Number.isNaN(time) ? null : new Date(time).toISOString(), flags: [...flags] };
 };
 
+/** Each `References` id, cleaned on its own, with what its clean-up changed. */
 const references = (raw: string | null) =>
-  raw === null ? [] : cleanDisplayText(unfold(raw)).value.split(/[\s,]+/).filter((id) => id !== "").map((id) => ({ value: id, flags: [] }));
+  raw === null ? [] : unfold(raw).split(/[\s,]+/).map((id) => pick(cleanDisplayText(id))).filter(({ value }) => value !== "");
+
+/**
+ * The `Message-ID` (or `In-Reply-To`) as agents see it: unfolded, decoded
+ * and cleaned. Ingestion stores this value too, so `list_messages` filters
+ * by exactly what a read shows.
+ */
+export const messageIdText = (raw: string | null) => headerText(raw);
 
 /** A domain for the `auth` block: after the last `@`, lower-cased, display-cleaned. */
 const domainOf = (value: string | undefined) => {
@@ -321,9 +334,12 @@ export const toAgentAttachment = (attachment: Omit<AttachmentRecord, "r2_key">):
 /** Provenance computed at ingestion: never sender text beyond what authentication vouches for. */
 const authView = (message: Pick<DeliveredMessage, "auth_record" | "authentication_verdict" | "author_mailbox">) => {
   const auth = message.auth_record;
+  // The stored mailbox stays raw: sender policy and the `from` filter match on it.
+  const author = message.author_mailbox === null ? null : cleanDisplayText(message.author_mailbox);
   return {
     verdict: message.authentication_verdict,
-    author_address: message.author_mailbox,
+    author_address: author?.value ?? null,
+    author_address_flags: author === null ? [] : [...author.flags],
     author_domain: domainOf(message.author_mailbox ?? undefined),
     dmarc: auth.dmarc === undefined ? null : { result: auth.dmarc.result, policy: auth.dmarc.policy ?? null },
     dkim: auth.dkim.map(({ result, domain }) => ({ result, domain: domainOf(domain) })),
@@ -355,8 +371,8 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
       cc: mailboxes(message.cc_header),
       reply_to: mailboxes(message.reply_to),
       date: dateField(message.date_header),
-      message_id: headerText(message.message_id),
-      in_reply_to: headerText(message.in_reply_to),
+      message_id: messageIdText(message.message_id),
+      in_reply_to: messageIdText(message.in_reply_to),
       references: references(message.references_header),
       envelope_from: pick(cleanDisplayText(message.envelope_from)),
       envelope_to: pick(cleanDisplayText(message.envelope_to)),
