@@ -875,11 +875,16 @@ export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
 export class InboxDO extends DurableObject<Env> {
   // Only the SQL client: migrations run in `initialise()`, so a stray call to
   // an id that was never provisioned (or was purged) creates no schema.
-  private readonly runtime;
+  // Rebuilt by `purge()`, the only state this object keeps in memory.
+  private runtime;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.runtime = ManagedRuntime.make(SqliteClient.layer({ storage: ctx.storage }));
+    this.runtime = InboxDO.#sqlRuntime(ctx);
+  }
+
+  static #sqlRuntime(ctx: DurableObjectState) {
+    return ManagedRuntime.make(SqliteClient.layer({ storage: ctx.storage }));
   }
 
   /** Refuse to serve unless this object lives in the EU jurisdiction (ADR 0002). */
@@ -948,19 +953,28 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * Deletes all of this object's storage (alarm included, from compatibility
-   * date 2026-02-24), then resets the object, so the call that purges fails.
+   * date 2026-02-24) and resolves once the deletion is confirmed on disk.
    * A purged or never-provisioned object has nothing to purge, except tables
    * an `initialise()` left when it failed before writing the marker (an
    * abandoned create). Safe to retry.
+   *
+   * Never `ctx.abort()` here: on the platform a reset straight after
+   * `deleteAll()` discarded the unconfirmed deletion, so every purge found
+   * the storage back and the deletion Workflow never finished (#58).
    */
   async purge(): Promise<void> {
     this.#assertEu();
     const state = this.#state();
     if (state === "not_provisioned" && !this.#hasTables()) return;
     if (state === "provisioned") throw refusal("inbox_not_deleting", "inbox must be marked deleting before purge");
-    await this.ctx.storage.deleteAll();
-    // The SQL client and this instance outlive the storage; start afresh.
-    this.ctx.abort("inbox purged");
+    await this.ctx.blockConcurrencyWhile(async () => {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.sync();
+      // The SQL client outlives the storage; start it afresh.
+      const stale = this.runtime;
+      this.runtime = InboxDO.#sqlRuntime(this.ctx);
+      await stale.dispose();
+    });
   }
 
   getSenderPolicy() {

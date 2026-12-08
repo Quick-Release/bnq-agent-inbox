@@ -87,16 +87,15 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
 }
 
 /**
- * Marks the inbox's Durable Object deleting and purges it. Marked here too,
- * not only in the Workflow's first step: a create retry that raced an
- * abandoned inbox's deletion may have initialised the object since (ADR
- * 0005). The call that purges fails, because the object resets itself; a
- * fresh stub then confirms there is nothing left (or throws, to retry).
+ * Marks the inbox's Durable Object deleting and purges it; resolves once its
+ * storage is gone, and throws, to retry, otherwise. Marked here too, not only
+ * in the Workflow's first step: a create retry that raced an abandoned
+ * inbox's deletion may have initialised the object since (ADR 0005).
  */
 export const purgeInboxObject = async (env: Env, inboxId: string): Promise<void> => {
-  await inboxStub(env, inboxId).markDeleting();
-  await inboxStub(env, inboxId).purge().catch(() => undefined);
-  await inboxStub(env, inboxId).purge();
+  const inbox = inboxStub(env, inboxId);
+  await inbox.markDeleting();
+  await inbox.purge();
 };
 
 /**
