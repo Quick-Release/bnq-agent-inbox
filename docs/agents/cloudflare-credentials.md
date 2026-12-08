@@ -62,18 +62,86 @@ sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> -
 The token's id goes to stderr; keep it (for example as `MY_TASK_CLOUDFLARE_API_TOKEN_ID`)
 so you can revoke the token afterwards.
 
-The runtime DNS-read token (the exception above) uses `--no-expiry` instead of
-`--hours`. The script then takes only `--zone` and `--zone-group "DNS Read"`:
+The runtime DNS-read token (the exception above) is minted with `--no-expiry`
+instead of `--hours`; see the next section.
+
+## DNS-read token lifecycle (ADR 0008)
+
+Each stage has one DNS-read token. Its value, id and creation date live in
+that stage's Sigillo env as three secrets with the same stem (`<STAGE>` is
+the stage name in capitals):
+
+| Sigillo secret | What it holds |
+| --- | --- |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN` | The value. Also copied to Secrets Store under the same name. |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_ID` | The token id, used to revoke it. |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_CREATED_ON` | The date it was minted (`YYYY-MM-DD`). |
+
+The stage's env also holds `CLOUDFLARE_ACCOUNT_ID` and `MAIL_ZONE_ID`. For
+`skeleton`, that env is `dev`.
+
+### Creating the token for a new stage
+
+Do this once, before the stage's first deploy. The deploy fails while the
+Secrets Store secret is missing. Below, `<P>` is the Sigillo project, `<E>`
+the stage's env and `<STAGE>` the stage name in capitals.
+
+1. Mint the token and save its value in Sigillo. The id is printed on stderr:
+
+   ```sh
+   sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <P> --env ops --raw \
+     | node scripts/mint-token.mjs --name "<stage> dns read" --no-expiry \
+         --zone <the stage's MAIL_ZONE_ID> --zone-group "DNS Read" \
+     | sigillo secrets set BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN -p <P> --env <E>
+   ```
+
+2. Record the id and today's date beside it:
+   `sigillo secrets set BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_ID -p <P> --env <E>`
+   (paste the id from step 1), then the same for `…_CREATED_ON`.
+3. Copy the value to Secrets Store, using a token minted for the task with
+   `--account "Secrets Store Read" --account "Secrets Store Write"` (revoke it
+   afterwards):
+
+   ```sh
+   sigillo secrets get BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN -p <P> --env <E> --raw \
+     | CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… node scripts/put-store-secret.mjs BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN
+   ```
+
+4. Deploy the stage, then create one inbox. If the token can't read the zone,
+   the create is refused and the `host_lookup_failed` error event is logged.
+5. Open the first reminder:
+   `gh issue create --title "Rotate the <stage> DNS-read token by <date + 11 months>"`.
+   From then on, each rotation opens the next one.
+
+### Rotating it
+
+Rotate yearly, when the reminder issue comes due, and after any incident.
+`scripts/rotate-dns-read-token.mjs` does all six steps. It never prints the
+token value:
 
 ```sh
-sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
-  | node scripts/mint-token.mjs --name "skeleton dns read" --no-expiry \
-      --zone <MAIL_ZONE_ID> --zone-group "DNS Read" \
-  | sigillo secrets set BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+node scripts/rotate-dns-read-token.mjs --stage skeleton --check-host quickcloud.dev \
+  --sigillo-project <P> --sigillo-env dev        # prints the plan only
+node scripts/rotate-dns-read-token.mjs … --yes   # rotates
 ```
 
-Then copy it to Secrets Store with `scripts/put-store-secret.mjs` under the
-same name before deploying. The deploy fails if the secret is missing.
+1. Mint the new token, with no expiry.
+2. Save it in Sigillo and copy it to Secrets Store. For the copy, the script
+   mints its own Secrets Store token, which expires in an hour, and revokes
+   it at the end.
+3. Check one address lookup with the new token, through the host check's
+   own code (`src/host-lookup.ts`). The lookup must find `--check-host`, so
+   pass a name the mail zone has a record at, such as the mail domain. It
+   retries while the new token propagates.
+4. Wait a minute, so the Worker reads the new value, then revoke the old
+   token by its recorded id.
+5. Record the new id and today's date.
+6. Open the reminder issue, due in 11 months.
+
+If step 2 or 3 fails, the script puts the old value back in Sigillo and
+Secrets Store and revokes the new token, so nothing changes. If step 4, 5 or
+6 fails, the new token stays in use, and the error lists the steps that are
+left to do by hand. After rotating, close the previous reminder issue.
 
 ## Runtime secrets (ADR 0008)
 
