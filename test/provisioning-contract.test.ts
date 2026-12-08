@@ -9,7 +9,7 @@ import * as Schemas from "../src/provisioning-schema.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "0ec07e14994669a85cb7873a53097a5a464ac7ba5b7c5df4a74c63c60e91fc76";
+const CONTRACT_SHA256 = "54a3c7f868ba0685ce49244ef82520252d948c86ad6b32ac31d3e8ba6502ba65";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -39,10 +39,13 @@ const typeChecks: {
   setGrant: Same<typeof Schemas.SetGrantInputV1.Type, Contract.SetGrantInputV1>;
   grantRef: Same<typeof Schemas.GrantRefInputV1.Type, Contract.GrantRefInputV1>;
   listGrants: Same<typeof Schemas.ListGrantsInputV1.Type, Contract.ListGrantsInputV1>;
+  listInboxActivity: Same<typeof Schemas.ListInboxActivityInputV1.Type, Contract.ListInboxActivityInputV1>;
+  getInboxUsage: Same<typeof Schemas.GetInboxUsageInputV1.Type, Contract.GetInboxUsageInputV1>;
+  listControlAudit: Same<typeof Schemas.ListControlAuditInputV1.Type, Contract.ListControlAuditInputV1>;
 } = {
   context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
-  setGrant: true, grantRef: true, listGrants: true,
+  setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
 };
 
 const context: Contract.ProvisioningContextV1 = {
@@ -127,6 +130,22 @@ const examples: ReadonlyArray<{
     name: "listGrants by inbox", schema: Schemas.ListGrantsInputV1,
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), limit: 1, cursor: { createdAt: 0, principalId: "p", inboxId: "i" } },
     optional: ["limit", "cursor"],
+  },
+  {
+    name: "listInboxActivity", schema: Schemas.ListInboxActivityInputV1,
+    value: {
+      schemaVersion: 1, inboxId: crypto.randomUUID(), limit: 100, cursor: { at: 0, id: 0 }, principalId: crypto.randomUUID(), outcome: "applied",
+    },
+    optional: ["limit", "cursor", "principalId", "outcome"],
+  },
+  {
+    name: "getInboxUsage", schema: Schemas.GetInboxUsageInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), from: "2026-12-01", to: "2026-12-31" }, optional: [],
+  },
+  {
+    name: "listControlAudit", schema: Schemas.ListControlAuditInputV1,
+    value: { schemaVersion: 1, limit: 1, cursor: { at: 0, id: 0 }, method: "createInbox", targetId: "p/i" },
+    optional: ["limit", "cursor", "method", "targetId"],
   },
 ];
 

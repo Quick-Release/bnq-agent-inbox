@@ -38,6 +38,7 @@ import {
   type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
+import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -1494,6 +1495,16 @@ export class InboxDO extends DurableObject<Env> {
         };
       }));
     }));
+  }
+
+  /** The act audit, newest first, for Banquinha (`inbox-audit.ts`). */
+  listActivity(query: ActivityQuery) {
+    return this.#run(readActivity(query));
+  }
+
+  /** Read counts and applied acts per UTC day and principal, for Banquinha (`inbox-audit.ts`). */
+  usage(range: UsageRange) {
+    return this.#run(readUsage(range));
   }
 
   /**
