@@ -33,6 +33,27 @@
 7. **Cost is small at our volume** (§5). Logs are billed by GB ingested; Paid includes 50 GB per billing cycle. Analytics Engine includes 10 M data points a month and is not billed yet. Issues is free in beta. The only per-event cost that scales with agent traffic is already paid: each read writes a DO row (read counters).
 8. **Before go-live** (§6): Issues on, levels on log events, five Monitors (email failures, DLQ, cron heartbeat, reconcile findings, auth-failure spike), one alert channel, and the dead-letter body fixed. Dashboards, Analytics Engine and Banquinha's activity view can follow.
 
+**Corrected by spike 0007 (2026-12-08).** The plan above stands, with
+these changes (details and evidence in the spike):
+
+- Log the object: `console.error({ event, ...fields })`, not
+  `JSON.stringify`. Issues groups string-logged JSON by its keys, so today
+  every failure event with the same keys is one issue and notifies once.
+- Monitor thresholds compare a per-minute value. The cron heartbeat is
+  `< 0.02` over 45 m, not `< 1`. An empty window counts as `0`, so a
+  heartbeat works.
+- The SQL API also offers `events.queuesMessages` (backlog, lag, DLQ
+  writes), `events.workersInvocations` (status), `logs.emails` and
+  `events.durableObjectsInvocations`. Queue backlog and DLQ alerts need no
+  event of ours.
+- Invocation logs redact `Authorization`, ID-like path segments and
+  `Idempotency-Key`. They keep `q`, the client IP and geo. Every `email()`
+  log line carries the envelope sender as well as the recipient.
+  `observability.redactQueryString` drops query strings if decision 5 is
+  revisited.
+- Measured cost: about 5.3 KB per accepted mail and 3.6 KB per agent read.
+  The `email()` handler was killed at 2 s of CPU.
+
 ---
 
 ## 1. What the service records today
@@ -338,7 +359,9 @@ At around 1 KB each, 10,000 messages a day is about 1.5 GB a month. One agent re
 
 ## Open for a spike (needs Cloudflare)
 
-Planned in [spike 0007](../spikes/0007-observability-on-the-platform.md) (needs a go-ahead):
+**All answered by [spike 0007](../spikes/0007-observability-on-the-platform.md)
+(2026-12-08).** Its "What this changes" section is the correction list for
+this note. The items were:
 
 1. **What invocation logs hold:** whether `fetch` invocation logs in Workers Logs include request headers (is `Authorization` redacted?) and the full URL with query string (`search?q=`). Also what an `email` invocation log holds besides the recipient.
 2. **SQL API datasets on the account:** introspection lists `logs.workersLogs` (and its column for our `event`, `level` and `$workers.outcome`). Is any Workers invocation or queue dataset a SQL API dataset that Monitors can use?
