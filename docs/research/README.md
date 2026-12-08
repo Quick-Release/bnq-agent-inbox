@@ -16,16 +16,20 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Review and merge the Agent API unit** (features 06, 07, 08, 10): spec
-[#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) is
-implemented on `feat/implement-spec-36` (tickets #37–#47, draft PR #48, not
-deployed), with the `/code-review` fixes on top. After it merges, close #36
-and its tickets and set the row to **shipped**. Banquinha must re-copy the
-provisioning contract (`getInboxStatus` gained `needsHuman`).
+**Research step 6: data protection** (feature 12), before any real mail is
+stored. It must also settle what spec #36 left open: the act audit's
+retention period, how long mail and attachments are kept, deletion and
+export, and the residency of Workers Logs and Analytics Engine. Then step 10
+(audit log and observability, feature 13); together they make the
+Operations unit ready to grill.
 
-Then pick the next research step: step 6 (data protection, before any real
-mail is stored) or step 10 (audit log and observability), which together
-make the Operations unit ready to grill.
+The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
+[#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) and tickets
+#37–#47 merged in PR #48, deployed to test in PR #50. Banquinha does not call
+this service yet; when it integrates it copies the current provisioning
+contract (`getInboxStatus` now has `needsHuman`). Open follow-up:
+[#49](https://github.com/Quick-Release/bnq-agent-inbox/issues/49) (DNS
+wildcards and the address check).
 
 **Test stack running** (2026-12-08): stage `skeleton` on `quickcloud.dev`,
 agent API on `https://agent-inbox.quickcloud.dev`, smoke-tested over HTTP and
@@ -54,7 +58,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
-| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **tickets** (implemented) | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | — (merged in PR #48; deployed to test 2026-12-08) |
+| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -250,3 +254,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | Updated PR #34 with `main` and reconciled the research index. Typecheck and all 393 repository tests passed. | (this commit) |
 | 2026-12-08 | Agent API unit grilled (spec #36, tickets #37–#47, ADR 0009) and implemented on `feat/implement-spec-36` (draft PR #48, not deployed); `/code-review` fixes on `feat/spec-36-review-fixes`: reuse of an expired idempotency key, fixed unknown-tool MCP error, grant before `Idempotency-Key`, ADR 0003 types, `zod` dropped, duplication removed; 38 test files, 616 tests | (this commit) |
 | 2026-12-08 | First Agent API deploy to test: stage `skeleton` on `quickcloud.dev`, agent API bound to `agent-inbox.quickcloud.dev` (Alchemy custom domain), left running. Email Routing enabled on the zone (~10:51 UTC; `MX 10 mail.quickcloud.dev` deleted, Cloudflare added `route1-3` MX, apex SPF and DKIM). The zone's `*.quickcloud.dev` wildcard made every inbox name `reserved`; the record was deleted and restored twice (11:18:57.6–11:19:30.9 UTC, inbox not created because the resolver still answered from cache; 11:20:00.8–11:20:07.0 UTC, after waiting for NXDOMAIN on a fresh canary name, `smoke-inbox@` created), restored identical in every field but its id. Real mail (one with an attachment, one to a `+tag` address in mixed case, one to an unknown address), 21/21 HTTP checks and 21/21 MCP checks on both lanes; `needsHuman` through the binding. Smoke credentials revoked, caller Worker deleted, minted tokens revoked; smoke scripts kept in `spikes/deploy-smoke-caller/` | (this commit) |
+| 2026-12-08 | PRs #48 and #50 merged; #36 and #37–#47 closed; Agent API unit set to **shipped**; #49 filed (DNS wildcards); next up research step 6 | (this commit) |
