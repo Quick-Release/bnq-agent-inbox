@@ -39,7 +39,7 @@ if (noExpiry && (values.account.length || values["zone-group"].join() !== "DNS R
   throw new Error('--no-expiry takes only --zone <id> --zone-group "DNS Read", never --account (ADR 0008)');
 }
 const hours = Number(values.hours ?? "4");
-if (!noExpiry && !(hours > 0 && hours <= 72)) throw new Error("--hours must be between 0 and 72");
+if (!noExpiry && !(hours > 0 && hours <= 72)) throw new Error("--hours must be more than 0 and at most 72");
 
 const API = "https://api.cloudflare.com/client/v4";
 const manager = (await new Response(process.stdin).text()).trim();
