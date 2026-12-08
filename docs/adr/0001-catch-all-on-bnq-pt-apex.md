@@ -82,7 +82,9 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   not depend on paging. An API error, non-2xx answer (rate limiting
   included) or timeout fails closed, as before. The Worker reads the zone id
   from `MAIL_ZONE_ID`, a plain variable, and a DNS-read token from Secrets
-  Store (ADR 0008, the named exception for this token). A table that Banquinha feeds through an RPC waits until
+  Store (ADR 0008, the named exception for this token).
+
+  A table that Banquinha feeds through an RPC waits until
   Banquinha creates sites in code. Local parts are 3 to 40 characters of
   `a-z`, `0-9`, `.` and `-`, with no leading, trailing or double dot; one
   address per inbox, no rename, no aliases (changing the address means a new

@@ -111,7 +111,7 @@ describe("host check over the zone's DNS records", () => {
   });
 
   it("reserves a name with its own record of any type", async () => {
-    for (const localPart of ["host-site", "host-cms", "host-verify", "host-mail"]) {
+    for (const localPart of ["host-site", "host-v6", "host-cms", "host-verify", "host-mail"]) {
       expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(notAvailable("reserved"));
       expect(await orgA.createInbox(localPart), localPart).toEqual(unavailableFor("reserved"));
       expect(await addressCount(localPart)).toBe(0);

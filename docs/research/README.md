@@ -179,7 +179,8 @@ specs build on it rather than starting over.
       wildcard's answer). Decided in #49: the check asks the Cloudflare DNS
       records API, and a wildcard-only name is not a host (ADR 0001 and
       ADR 0008 amended 2026-12-08). **Each stage needs its DNS-read token**
-      (`BNQ_AGENT_INBOX_DNS_READ_TOKEN` in Secrets Store) before it deploys.
+      in Secrets Store before it deploys (`skeleton`:
+      `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`).
 
 ## Deferred (reminder issues)
 

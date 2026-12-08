@@ -38,9 +38,10 @@ signing keys (deferred) or a token-hashing pepper.
   this one is **non-expiring**: an expired token would refuse every inbox
   create. It is kept narrow instead: **one per stage**, **account-owned**,
   with **DNS Read on the mail zone only**; minted with
-  `scripts/mint-token.mjs --no-expiry`, which takes zone permissions only.
+  `scripts/mint-token.mjs --no-expiry`, which takes only `DNS Read` on one zone.
   It lives in Sigillo and in Secrets Store as
-  `BNQ_AGENT_INBOX_DNS_READ_TOKEN`, bound by reference as `DNS_READ_TOKEN`,
+  `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN` (for `skeleton`,
+  `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`), bound by reference as `DNS_READ_TOKEN`,
   and is **rotated yearly and after any incident** (mint the new one, copy it,
   check a create, then revoke the old one). The zone id is not a secret: it
   reaches the Worker as the plain variable `MAIL_ZONE_ID`.

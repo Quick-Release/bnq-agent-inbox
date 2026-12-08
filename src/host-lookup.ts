@@ -29,10 +29,11 @@ export interface HostLookup {
   isHost(host: string): Promise<boolean>;
 }
 
-type Fetch = Pick<Fetcher, "fetch">;
+/** What the lookup calls the DNS records API through: `Fetcher.fetch`, or the global `fetch`. */
+type DnsRecordsFetcher = Pick<Fetcher, "fetch">;
 
 /** Does any record in the zone match `filter`? Asks for one record. */
-const anyRecord = async (fetcher: Fetch, zoneId: string, token: string, filter: Record<string, string>): Promise<boolean> => {
+const anyRecord = (fetcher: DnsRecordsFetcher, zoneId: string, token: string) => async (filter: Record<string, string>): Promise<boolean> => {
   const query = new URLSearchParams({ ...filter, per_page: "1" });
   const url = `${API_ORIGIN}/client/v4/zones/${encodeURIComponent(zoneId)}/dns_records?${query}`;
   const label = `DNS records ${Object.entries(filter).map(([k, v]) => `${k}=${v}`).join(" ")}`;
@@ -54,10 +55,10 @@ const anyRecord = async (fetcher: Fetch, zoneId: string, token: string, filter: 
 };
 
 /** What the lookup reads from the Worker's env; the API needs only `fetch`. */
-export type HostLookupEnv = Pick<Env, "DNS_READ_TOKEN" | "MAIL_ZONE_ID"> & { readonly DNS_RECORDS_API?: Fetch };
+export type HostLookupEnv = Pick<Env, "DNS_READ_TOKEN" | "MAIL_ZONE_ID"> & { readonly DNS_RECORDS_API?: DnsRecordsFetcher };
 
 export const hostLookup = (env: HostLookupEnv): HostLookup => {
-  const fetcher: Fetch = env.DNS_RECORDS_API ?? { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) };
+  const fetcher: DnsRecordsFetcher = env.DNS_RECORDS_API ?? { fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init) };
   return {
     async isHost(host) {
       if (!env.MAIL_ZONE_ID) throw new HostLookupFailed("MAIL_ZONE_ID is not set");
@@ -68,10 +69,8 @@ export const hostLookup = (env: HostLookupEnv): HostLookup => {
         throw new HostLookupFailed(`DNS_READ_TOKEN: ${String(error)}`);
       }
       const name = host.toLowerCase();
-      const answers = await Promise.allSettled([
-        anyRecord(fetcher, env.MAIL_ZONE_ID, token, { "name.exact": name }),
-        anyRecord(fetcher, env.MAIL_ZONE_ID, token, { "name.endswith": `.${name}` }),
-      ]);
+      const ask = anyRecord(fetcher, env.MAIL_ZONE_ID, token);
+      const answers = await Promise.allSettled([ask({ "name.exact": name }), ask({ "name.endswith": `.${name}` })]);
       // A record found is an answer even if the other question failed.
       if (answers.some((a) => a.status === "fulfilled" && a.value)) return true;
       const failed = answers.find((a): a is PromiseRejectedResult => a.status === "rejected");

@@ -2,8 +2,8 @@
  * A fake of the Cloudflare DNS records list API
  * (`GET /client/v4/zones/{zone_id}/dns_records`), so tests never reach the
  * network. It serves one zone's records and honours the filters the host check
- * uses: `name.exact`, `name.endswith` (both case-insensitive), `match`
- * (`all` by default) and `page`/`per_page`. Anything else it refuses with 400,
+ * uses: `name.exact` and `name.endswith` (both case-insensitive), and
+ * `page`/`per_page`. Anything else it refuses with 400,
  * so a query the real API would read differently fails the test.
  *
  * It runs both inside the Worker (host-lookup tests) and in Node, bound as
@@ -23,7 +23,7 @@ export interface FakeDnsRecordsOptions {
   readonly records: ReadonlyArray<FakeDnsRecord>;
 }
 
-const KNOWN_PARAMS = new Set(["name.exact", "name.endswith", "match", "page", "per_page"]);
+const KNOWN_PARAMS = new Set(["name.exact", "name.endswith", "page", "per_page"]);
 
 const failure = (status: number, code: number, message: string) =>
   Response.json({ success: false, errors: [{ code, message }], messages: [], result: null }, { status });
@@ -49,11 +49,7 @@ export const fakeDnsRecordsApi = ({ zoneId, token, records }: FakeDnsRecordsOpti
     ...(exact === undefined ? [] : [(name: string) => name === exact]),
     ...(endsWith === undefined ? [] : [(name: string) => name.endsWith(endsWith)]),
   ];
-  const any = url.searchParams.get("match") === "any";
-  const matching = records.filter(({ name }) => {
-    const lower = name.toLowerCase();
-    return tests.length === 0 || (any ? tests.some((t) => t(lower)) : tests.every((t) => t(lower)));
-  });
+  const matching = records.filter(({ name }) => tests.every((test) => test(name.toLowerCase())));
 
   const page = Number(url.searchParams.get("page") ?? "1");
   const perPage = Number(url.searchParams.get("per_page") ?? "100");

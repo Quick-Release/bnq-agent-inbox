@@ -23,7 +23,8 @@ If the token manager is rotated, update both copies.
 - **One exception to expiry:** the runtime DNS-read token of the address
   check (ADR 0001, ADR 0008). It is non-expiring, account-owned, one per
   stage, with only `DNS Read` on that stage's mail zone. It is bound from
-  Secrets Store as `BNQ_AGENT_INBOX_DNS_READ_TOKEN` and rotated yearly and
+  Secrets Store as `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN` (for `skeleton`,
+  `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`) and rotated yearly and
   after any incident. Mint it with `--no-expiry` (below); never give any other
   token that option.
 - Mint with the smallest scope that works: zone-scoped permissions on the one
@@ -62,13 +63,13 @@ The token's id goes to stderr; keep it (for example as `MY_TASK_CLOUDFLARE_API_T
 so you can revoke the token afterwards.
 
 The runtime DNS-read token (the exception above) uses `--no-expiry` instead of
-`--hours`. The script then takes only `--zone` and `--zone-group`:
+`--hours`. The script then takes only `--zone` and `--zone-group "DNS Read"`:
 
 ```sh
 sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
   | node scripts/mint-token.mjs --name "skeleton dns read" --no-expiry \
       --zone <MAIL_ZONE_ID> --zone-group "DNS Read" \
-  | sigillo secrets set BNQ_AGENT_INBOX_DNS_READ_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+  | sigillo secrets set BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
 ```
 
 Then copy it to Secrets Store with `scripts/put-store-secret.mjs` under the

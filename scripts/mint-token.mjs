@@ -5,8 +5,8 @@
 //
 // Tokens expire after --hours (default 4, at most 72). --no-expiry mints a
 // token that never expires, only for the named exception in ADR 0008 (the
-// runtime DNS-read token of the host check): it takes zone permissions only,
-// and refuses --account and --hours.
+// runtime DNS-read token of the host check): it takes only `DNS Read` on one
+// zone, and refuses --account and --hours.
 //
 //   sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <BNQ Agent Inbox> --env ops --raw \
 //     | node scripts/mint-token.mjs --name "task" --hours 4 \
@@ -35,8 +35,8 @@ if (!values.name) throw new Error("--name is required");
 if (values["zone-group"].length && !values.zone) throw new Error("--zone-group needs --zone");
 const noExpiry = values["no-expiry"];
 if (noExpiry && values.hours !== undefined) throw new Error("--no-expiry and --hours exclude each other");
-if (noExpiry && (values.account.length || !values["zone-group"].length)) {
-  throw new Error("--no-expiry takes zone permissions only (--zone, --zone-group), never --account (ADR 0008)");
+if (noExpiry && (values.account.length || values["zone-group"].join() !== "DNS Read")) {
+  throw new Error('--no-expiry takes only --zone <id> --zone-group "DNS Read", never --account (ADR 0008)');
 }
 const hours = Number(values.hours ?? "4");
 if (!noExpiry && !(hours > 0 && hours <= 72)) throw new Error("--hours must be between 0 and 72");

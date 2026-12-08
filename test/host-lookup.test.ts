@@ -12,10 +12,10 @@ const ZONE_ID = "zone-under-test";
 const TOKEN = "dns-read-token";
 const secret = (value: string) => ({ get: async () => value });
 
-const lookupOver = (records: ReadonlyArray<FakeDnsRecord>) =>
+const lookupOver = (records: ReadonlyArray<FakeDnsRecord>, token = TOKEN) =>
   hostLookup({
     DNS_RECORDS_API: { fetch: (input, init) => fakeDnsRecordsApi({ zoneId: ZONE_ID, token: TOKEN, records })(new Request(input, init)) },
-    DNS_READ_TOKEN: secret(TOKEN),
+    DNS_READ_TOKEN: secret(token),
     MAIL_ZONE_ID: ZONE_ID,
   });
 
@@ -69,12 +69,7 @@ describe("host lookup fails closed", () => {
   });
 
   it("throws HostLookupFailed when the token is refused", async () => {
-    const lookup = hostLookup({
-      DNS_RECORDS_API: { fetch: (input, init) => fakeDnsRecordsApi({ zoneId: ZONE_ID, token: TOKEN, records: [] })(new Request(input, init)) },
-      DNS_READ_TOKEN: secret("some-other-token"),
-      MAIL_ZONE_ID: ZONE_ID,
-    });
-    await expect(lookup.isHost("name.example.test")).rejects.toBeInstanceOf(HostLookupFailed);
+    await expect(lookupOver([], "some-other-token").isHost("name.example.test")).rejects.toBeInstanceOf(HostLookupFailed);
   });
 
   it("throws HostLookupFailed when the network fails or the API does not answer in time", async () => {
