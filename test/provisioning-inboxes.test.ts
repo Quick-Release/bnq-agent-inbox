@@ -308,7 +308,7 @@ describe("the retention period", () => {
 });
 
 describe("updateInbox", () => {
-  it("changes only the purpose, and the audit holds the old and new lengths, never the text", async () => {
+  it("changes the purpose, and the audit holds the old and new lengths, never the text", async () => {
     const inbox = await created(orgA, "registry-update", "Old purpose text");
     const requestId = crypto.randomUUID();
     const updated = await env.PROVISIONING.updateInbox(

@@ -14,7 +14,7 @@ import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
-import { log, loggedError } from "./log.ts";
+import { log, loggedError, type RetentionCounts } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -304,11 +304,8 @@ export interface MaintenancePolicy {
 
 export interface MaintenanceResult {
   /** Full quarantined messages stubbed on expiry. */
-  readonly quarantineExpired: number;
-  /** Delivered messages deleted by retention. */
-  readonly deliveredDeleted: number;
-  /** Quarantine stubs deleted by retention. */
-  readonly stubsDeleted: number;
+  readonly quarantineExpiry: number;
+  readonly retention: RetentionCounts;
   readonly quota: QuotaState;
 }
 
@@ -726,8 +723,8 @@ const makeQuarantineRoom = Effect.fnUntraced(function* (
 });
 
 /**
- * Deletes messages, the one path that removes a message (retention now, and
- * erasure). The row's cascades and triggers take everything derived from it:
+ * Deletes messages: the one path that removes a message, which any later
+ * deletion (such as erasure) should also take. The row's cascades and triggers take everything derived from it:
  * attachments, labels, decisions, access records, the search row, replay
  * content and, for delivered mail, the usage counters and the feed's
  * retention floor. Its R2 prefix goes to the cleanup records for this
@@ -1123,15 +1120,14 @@ export class InboxDO extends DurableObject<Env> {
         // Ages are measured against the scheduled time; the cleanup time is real time.
         // Mail this old has no ingest still writing to it, so no grace period.
         const recheckAt = Date.now();
-        const quarantineExpired = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
+        const quarantineExpiry = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
         const expired = yield* expiredMessages(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
         const deleted = yield* deleteMessages(expired.map(({ id }) => id), recheckAt);
-        if (quarantineExpired > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
-        const deliveredDeleted = expired.filter((message) => message.delivered).length;
+        if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const delivered = expired.filter((message) => message.delivered).length;
         return {
-          quarantineExpired,
-          deliveredDeleted,
-          stubsDeleted: deleted - deliveredDeleted,
+          quarantineExpiry,
+          retention: { delivered, stubs: deleted - delivered },
           quota: yield* refreshQuotaState(policy.storageQuota),
         };
       }));

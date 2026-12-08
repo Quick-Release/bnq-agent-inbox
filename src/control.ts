@@ -388,8 +388,10 @@ export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: Audit
     ]);
   });
 
-/** Provisioned inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
-/** Active and paused inboxes, with what their maintenance call needs (ADR 0010). */
+/**
+ * Provisioned inboxes not deleted, with what their maintenance call needs
+ * (ADR 0010): pausing stops intake only, so maintenance still covers paused ones (ADR 0005).
+ */
 export const maintainedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql<{ id: string; retention_days: number; quota_revision: number }>`

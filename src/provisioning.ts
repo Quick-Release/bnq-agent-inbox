@@ -440,8 +440,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return this.#call("updateInbox", ctx, input, decodeStrict(UpdateInboxInput), async ({ ctx, input, note, auditRow }) => {
       note.target = { type: "inbox", id: input.inboxId };
       const purpose = cleanPurpose(input.purpose);
-      const asked = input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays };
-      note.details = { purposeLength: purposeLength(input.purpose), ...asked };
+      note.details = { purposeLength: purposeLength(input.purpose), ...input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays } };
       if (purpose === undefined) return INVALID_PURPOSE;
       if (input.retentionDays !== undefined) {
         const badRetention = checkRetentionDays(input.retentionDays, this.env.RETENTION_LIMITS.mailRetentionDays);
@@ -453,10 +452,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         return NOT_FOUND;
       }
       const retentionDays = input.retentionDays ?? row.retention_days;
-      note.details = {
-        previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose),
-        ...input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays },
-      };
+      const retentionChange = input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays };
+      note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose), ...retentionChange };
       if (row.status === "deleted") return INBOX_DELETED;
       if (!await this.#control(updateInbox(row.id, { purpose, retentionDays }, auditRow("ok", Date.now())))) return INBOX_DELETED;
       note.recorded = true;

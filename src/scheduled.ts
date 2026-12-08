@@ -4,7 +4,7 @@ import {
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { startInboxDeletion } from "./inbox-deletion.ts";
-import { inboxStub } from "./inbox-do.ts";
+import { inboxStub, type MaintenanceResult } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
 import { reconcileRawMail } from "./reconcile.ts";
 
@@ -24,19 +24,13 @@ const refreshInboxQuotas = async (env: Env): Promise<number> => {
   return refreshed;
 };
 
-/** What the maintenance job did across inboxes (`scheduled.completed`). */
-interface MaintenanceCounts {
-  readonly quarantineExpiry: number;
-  readonly retention: { readonly delivered: number; readonly stubs: number };
-}
-
 /**
  * One maintenance call per active or paused inbox (pausing stops intake only,
  * ADR 0005; ADR 0010), passing the inbox's retention period from its control
  * row, then the quota state it returns, as the consumer publishes it. Each
  * inbox's alarm deletes the R2 content.
  */
-const maintainInboxes = async (now: number, env: Env): Promise<MaintenanceCounts> => {
+const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceResult, "quota">> => {
   const inboxes = await Effect.runPromise(maintainedInboxes.pipe(Effect.provide(ControlLayer(env.CONTROL))));
   const policy = {
     messagesPerRun: env.RETENTION_LIMITS.messagesPerRun,
@@ -49,9 +43,9 @@ const maintainInboxes = async (now: number, env: Env): Promise<MaintenanceCounts
   for (const { id: inboxId, retention_days, quota_revision } of inboxes) {
     try {
       const result = await inboxStub(env, inboxId).maintain(now, { ...policy, retentionDays: retention_days });
-      quarantineExpiry += result.quarantineExpired;
-      delivered += result.deliveredDeleted;
-      stubs += result.stubsDeleted;
+      quarantineExpiry += result.quarantineExpiry;
+      delivered += result.retention.delivered;
+      stubs += result.retention.stubs;
       await publishInboxQuota(env.CONTROL, inboxId, quota_revision, result.quota);
     } catch (error) {
       log("error", "maintenance.inbox-failed", { inboxId, error: loggedError(error) });

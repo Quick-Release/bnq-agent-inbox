@@ -98,16 +98,37 @@ describe("mail retention", () => {
     const inbox = await retainingInbox(7);
     const shortExpiry: Env = { ...env, INGESTION_LIMITS: { ...env.INGESTION_LIMITS, quarantineExpirySeconds: 60 } };
     await acceptAndConsume(inbox.address, plainMail(inbox.address, "Stranger", "Body", { from: "stranger@elsewhere.test" }));
-    // Expiry stubs it; retention leaves the young stub.
-    await runScheduled(Date.now() + 2 * 60_000, shortExpiry);
+    // Expiry stubs it three days after arrival; retention leaves the young stub.
+    await runScheduled(Date.now() + 3 * DAY_MS, shortExpiry);
     expect(await inbox.org.listQuarantine(inbox.id)).toMatchObject({
       messages: [{ author_mailbox: "stranger@elsewhere.test", body_dropped: true }],
     });
     await runScheduled(Date.now() + 6 * DAY_MS, shortExpiry);
     expect(await inbox.org.listQuarantine(inbox.id)).toMatchObject({ messages: [{ body_dropped: true }] });
 
+    // Seven days after arrival, four after it became a stub.
     await runScheduled(Date.now() + 7 * DAY_MS + 60_000, shortExpiry);
     expect(await inbox.org.listQuarantine(inbox.id)).toMatchObject({ messages: [] });
+  });
+
+  it("takes the oldest first across stubs and delivered mail", async () => {
+    const inbox = await retainingInbox(7);
+    const oneAtATime: Env = {
+      ...env,
+      INGESTION_LIMITS: { ...env.INGESTION_LIMITS, quarantineExpirySeconds: 60 },
+      RETENTION_LIMITS: { ...env.RETENTION_LIMITS, messagesPerRun: 1 },
+    };
+    const arrival = Date.now();
+    await acceptAndConsume(inbox.address, plainMail(inbox.address, "Stranger", "Body", { from: "stranger@elsewhere.test" }));
+    const dayLater = vi.spyOn(Date, "now").mockReturnValue(arrival + DAY_MS);
+    const delivered = await deliverRaw(inbox.address, plainMail(inbox.address, "Later", "Body")).finally(() => dayLater.mockRestore());
+
+    // The stub, a day older, goes first; the delivered message waits for the next run.
+    await runScheduled(arrival + 10 * DAY_MS, oneAtATime);
+    expect(await inbox.org.listQuarantine(inbox.id)).toMatchObject({ messages: [] });
+    expect(await deliveredIds(inbox.id)).toEqual([delivered]);
+    await runScheduled(arrival + 10 * DAY_MS, oneAtATime);
+    expect(await deliveredIds(inbox.id)).toEqual([]);
   });
 
   it("ages a released message from its release, not its arrival", async () => {
@@ -176,11 +197,12 @@ describe("a full retention batch", () => {
       const outcome = await stub.recordDecision({
         principalId: inbox.reader.principalId, keyId: inbox.reader.keyId, idempotencyKey: `k-${i}`,
         fingerprint: `f-${i}`, messageId: id, limits: env.AGENT_ACTION_LIMITS,
-      }, { summary: "Paid", data: { amount: i }, labels: { add: ["paid", "2026"], remove: [] }, state: "processed" });
+      }, { summary: "Paid", data: { amount: i }, labels: { add: ["paid", "2026"], remove: [] }, state: "needs_human" });
       expect(outcome).toMatchObject({ ok: true, replayed: false });
       ids.push(id);
     }
     expect(await stub.readMessage(ids[0]!, { principalId: inbox.reader.principalId, operation: "get_message" })).not.toBeNull();
+    expect(await inbox.org.getInboxStatus(inbox.id)).toMatchObject({ needsHuman: messagesPerRun });
     expect(await derivedRows(inbox.id)).toEqual({
       decisions: messagesPerRun, message_labels: 2 * messagesPerRun, message_access: 1, messages_fts: messagesPerRun, replay_responses: messagesPerRun,
     });
@@ -189,7 +211,9 @@ describe("a full retention batch", () => {
     await runScheduled(Date.now() + 8 * DAY_MS);
     const elapsedMs = Date.now() - started;
 
+    // Expired whatever its state: `needs_human` is no archive.
     expect(await deliveredIds(inbox.id)).toEqual([]);
+    expect(await inbox.org.getInboxStatus(inbox.id)).toMatchObject({ needsHuman: 0 });
     // What cascades from a message has no reader once the message is gone: count it in storage.
     expect(await derivedRows(inbox.id)).toEqual({ decisions: 0, message_labels: 0, message_access: 0, messages_fts: 0, replay_responses: 0 });
     // Locally a full batch takes tens of milliseconds; a second means a scan or a quadratic step crept in.

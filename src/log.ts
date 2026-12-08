@@ -43,6 +43,12 @@ interface RawField extends InboxField {
   readonly r2Key: string;
 }
 
+/** Messages retention deleted: delivered mail and quarantine stubs. */
+export interface RetentionCounts {
+  readonly delivered: number;
+  readonly stubs: number;
+}
+
 /** Counts per scheduled job; `null` when the job failed before it could count. */
 export interface ScheduledJobCounts {
   /** Over-quota inboxes whose quota state was refreshed. */
@@ -52,7 +58,7 @@ export interface ScheduledJobCounts {
   /** Quarantined messages stubbed on expiry, by the maintenance call. */
   readonly quarantineExpiry: number | null;
   /** Delivered messages and quarantine stubs deleted by retention, by the maintenance call. */
-  readonly retention: { readonly delivered: number; readonly stubs: number } | null;
+  readonly retention: RetentionCounts | null;
   /** Half-created inboxes abandoned. */
   readonly abandonCreates: number | null;
   /** Deletion Workflows started or restarted. */
