@@ -71,7 +71,7 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
 
     await step.sleep("wait before the late sweep", LATE_SWEEP_DELAY);
     const lateObjectsDeleted = await this.#deletePrefix(step, "sweep mail page", prefix);
-    if (lateObjectsDeleted > 0) log("inbox.deletion-late-objects", { inboxId, objects: lateObjectsDeleted });
+    if (lateObjectsDeleted > 0) log("info", "inbox.deletion-late-objects", { inboxId, objects: lateObjectsDeleted });
     return { objectsDeleted, lateObjectsDeleted };
   }
 

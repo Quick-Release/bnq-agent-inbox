@@ -70,6 +70,7 @@ import { attachmentResponse } from "./attachment-download.ts";
 import { parseRange } from "./byte-range.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
+import { log, loggedError } from "./log.ts";
 
 /** The request's `ExecutionContext`, for work that may finish after the response. */
 export class RequestContext extends Context.Service<RequestContext, ExecutionContext>()("bnq/agent-api/RequestContext") {}
@@ -223,7 +224,7 @@ const DOWNLOAD_ATTACHMENT = "download_attachment";
 /** Charges one request to the principal's budget; `429` when it is spent. */
 const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
   Effect.gen(function* () {
-    if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal)))) return yield* new TooManyRequests({});
+    if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal, "read_rate")))) return yield* new TooManyRequests({});
   });
 
 /**
@@ -397,6 +398,14 @@ const AuthorizationLive = (env: Env) =>
       }),
   });
 
+/** Logs `api.defect` for a request that ended in a defect, which Effect answers with a 500. */
+const logDefects = <E, R>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+  Effect.tapCause(app, (cause) =>
+    Effect.sync(() => {
+      const defect = cause.reasons.find((reason) => reason._tag === "Die");
+      if (defect !== undefined) log("error", "api.defect", { surface: "http", error: loggedError(defect.defect) });
+    }));
+
 const makeHandler = (env: Env) =>
   HttpRouter.toWebHandler(
     HttpApiBuilder.layer(AgentApi).pipe(
@@ -404,7 +413,10 @@ const makeHandler = (env: Env) =>
       Layer.provide(AuthorizationLive(env)),
       Layer.provide(HttpServer.layerServices),
     ),
-    { disableLogger: true },
+    // Effect's request logger writes plain `console.log` lines (ADR 0011
+    // forbids them); invocation logs already record each request. A defect
+    // still gets our own line before Effect answers it with a 500.
+    { disableLogger: true, middleware: logDefects },
   ).handler;
 
 /** One handler per isolate and environment. */

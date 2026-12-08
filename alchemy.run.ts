@@ -12,6 +12,12 @@ import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-l
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 
 const ALLOWED_STAGES = ["skeleton"] as const;
+/**
+ * Per stage: drop query strings (search text `q`, `from=`) from invocation
+ * logs and traces. Off by default; invocation logs stay on either way (ADR
+ * 0011). The switch to flip if the lawyer/DPO objects to keeping them 7 days.
+ */
+const REDACT_QUERY_STRING: Record<(typeof ALLOWED_STAGES)[number], boolean> = { skeleton: false };
 const MAIL_DOMAIN = "quickcloud.dev";
 /** The mail domain's zone id, from the environment (docs/agents/cloudflare-credentials.md). */
 const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
@@ -131,7 +137,10 @@ export default Stack(
       domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
       // Mail is swept only after an hour, so every 15 minutes is enough.
       crons: ["*/15 * * * *"],
-      observability: { logs: { enabled: true, invocationLogs: true } },
+      observability: {
+        logs: { enabled: true, invocationLogs: true },
+        redactQueryString: REDACT_QUERY_STRING[stage as (typeof ALLOWED_STAGES)[number]],
+      },
       env: workerEnv,
     });
 
