@@ -162,6 +162,13 @@ id `<SECRETS_STORE_ID>`), copied from Sigillo with
 `scripts/put-store-secret.mjs` (needs `Secrets Store Read`/`Write`). The Worker
 binds them by reference; never pass a secret value to Alchemy.
 
+The Alchemy state store (ADR 0012) keeps two secrets of its own in the same
+store, `AlchemyStateStoreToken_bnq_agent_inbox_alchemy_state` and
+`AlchemyStateStoreEncryptionKey_bnq_agent_inbox_alchemy_state`. Alchemy
+creates them and no copy exists in Sigillo. Never delete, replace or rotate
+them by hand: without the key, the state cannot be read
+(`docs/features/14-infrastructure.md`, "Alchemy state").
+
 Use a minted token by injecting it, for example with Wrangler:
 
 ```sh
