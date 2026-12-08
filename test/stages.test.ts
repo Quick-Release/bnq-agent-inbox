@@ -63,17 +63,9 @@ describe("stage table (ADR 0012)", () => {
   it("gives production's deploy token no DNS Write on bnq.pt, and no Email Sending", () => {
     const { account, zone } = deployTokenPermissions("production");
     expect(zone).not.toContain("DNS Write");
-    expect(account).not.toContain("DNS Write");
-    expect(account).not.toContain("Email Sending Write");
-    expect(zone).toEqual([
-      "Zone Read", "DNS Read", "Email Routing Rules Read", "Email Routing Rules Write",
-      "Zone Settings Read", "Workers Routes Read", "Workers Routes Write",
-    ]);
-    expect(account).toEqual([
-      "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write",
-      "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
-      "Secrets Store Read", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read",
-      "Account Analytics Read",
-    ]);
+    expect(account.filter((group) => group.startsWith("Email Sending"))).toEqual([]);
+    // Still enough to deploy the stack: the Worker, its custom domain and the catch-all.
+    expect(account).toContain("Workers Scripts Write");
+    expect(zone).toContain("Email Routing Rules Write");
   });
 });

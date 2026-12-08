@@ -60,4 +60,14 @@ describe("production deploy guard (ADR 0012)", () => {
         `CI has not passed for ${COMMIT.slice(0, 12)} (cancelled)`,
     );
   });
+
+  it("refuses when CI cannot be checked, for example gh signed out, and still names the other reasons", () => {
+    const signedOut = () => {
+      throw new Error("gh: To get started with GitHub CLI, please run: gh auth login");
+    };
+    expect(() => guardRelease(released({ currentBranch: () => "dev", ciConclusions: signedOut }))).toThrow(
+      "Refusing to deploy production: HEAD is on 'dev', not main; CI could not be checked " +
+        "(gh: To get started with GitHub CLI, please run: gh auth login)",
+    );
+  });
 });

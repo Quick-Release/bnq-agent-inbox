@@ -27,6 +27,19 @@ export interface ReleaseChecks {
 
 const short = (commit: string) => commit.slice(0, 12);
 
+/** Why CI does not clear `commit`, or `undefined` when every `CI_CHECK_NAME` run succeeded. */
+const ciVerdict = (checks: ReleaseChecks, commit: string): string | undefined => {
+  let conclusions: ReadonlyArray<string | null>;
+  try {
+    conclusions = checks.ciConclusions(commit);
+  } catch (error) {
+    return `CI could not be checked (${error instanceof Error ? error.message.trim() : String(error)})`;
+  }
+  if (conclusions.length > 0 && conclusions.every((conclusion) => conclusion === "success")) return undefined;
+  const seen = conclusions.length === 0 ? `no '${CI_CHECK_NAME}' run` : conclusions.map((c) => c ?? "in progress").join(", ");
+  return `CI has not passed for ${short(commit)} (${seen})`;
+};
+
 /** Refuses with every reason found; returns when the deploy may go ahead. */
 export const guardRelease = (checks: ReleaseChecks): void => {
   const reasons: string[] = [];
@@ -38,10 +51,7 @@ export const guardRelease = (checks: ReleaseChecks): void => {
   const head = checks.head();
   const originMain = checks.originMain();
   if (head !== originMain) reasons.push(`HEAD ${short(head)} is not origin/main (${originMain === undefined ? "none" : short(originMain)})`);
-  const conclusions = checks.ciConclusions(head);
-  if (conclusions.length === 0 || conclusions.some((conclusion) => conclusion !== "success")) {
-    const seen = conclusions.length === 0 ? `no '${CI_CHECK_NAME}' run` : conclusions.map((c) => c ?? "in progress").join(", ");
-    reasons.push(`CI has not passed for ${short(head)} (${seen})`);
-  }
+  const ci = ciVerdict(checks, head);
+  if (ci !== undefined) reasons.push(ci);
   if (reasons.length > 0) throw new Error(`Refusing to deploy production: ${reasons.join("; ")}`);
 };

@@ -98,7 +98,7 @@ const DEPLOY_TOKENS = {
 
 export const deployTokenPermissions = (stage: StageName): DeployTokenPermissions => DEPLOY_TOKENS[stage];
 
-const isStageName =(stage: string): stage is StageName => (STAGE_NAMES as ReadonlyArray<string>).includes(stage);
+const isStageName = (stage: string): stage is StageName => (STAGE_NAMES as ReadonlyArray<string>).includes(stage);
 
 /** The stage's configuration; throws for a stage not in the table or an environment value that is missing. */
 export const resolveStage = (stage: string, env: Readonly<Record<string, string | undefined>>): StageConfig => {
