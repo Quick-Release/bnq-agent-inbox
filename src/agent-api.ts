@@ -70,7 +70,7 @@ import { attachmentResponse } from "./attachment-download.ts";
 import { parseRange } from "./byte-range.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log, loggedError } from "./log.ts";
+import { logApiDefect } from "./log.ts";
 
 /** The request's `ExecutionContext`, for work that may finish after the response. */
 export class RequestContext extends Context.Service<RequestContext, ExecutionContext>()("bnq/agent-api/RequestContext") {}
@@ -400,11 +400,7 @@ const AuthorizationLive = (env: Env) =>
 
 /** Logs `api.defect` for a request that ended in a defect, which Effect answers with a 500. */
 const logDefects = <E, R>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-  Effect.tapCause(app, (cause) =>
-    Effect.sync(() => {
-      const defect = cause.reasons.find((reason) => reason._tag === "Die");
-      if (defect !== undefined) log("error", "api.defect", { surface: "http", error: loggedError(defect.defect) });
-    }));
+  Effect.tapCause(app, (cause) => Effect.sync(() => logApiDefect("http", cause)));
 
 const makeHandler = (env: Env) =>
   HttpRouter.toWebHandler(

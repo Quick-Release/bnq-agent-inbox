@@ -35,7 +35,7 @@ import { InvalidInput } from "./agent-failures.ts";
 import { AGENT_OPERATIONS, type AgentFailure, type AnyAgentOperation } from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log, loggedError } from "./log.ts";
+import { log, logApiDefect } from "./log.ts";
 
 export const MCP_PATH = "/mcp";
 
@@ -98,8 +98,7 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
       const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
       if (failure !== undefined) return toolError(failure.error as AgentFailure);
       // A defect: the SDK answers a generic internal error and never echoes it.
-      const defect = exit.cause.reasons.find((reason) => reason._tag === "Die");
-      log("error", "api.defect", { surface: "mcp", error: loggedError(defect?.defect ?? exit.cause) });
+      logApiDefect("mcp", exit.cause);
       throw new Error(`${operation.name} failed`);
     },
   );

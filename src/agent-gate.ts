@@ -11,7 +11,7 @@
  */
 import { authenticate, type AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log } from "./log.ts";
+import { type AgentRefusalKind, log } from "./log.ts";
 
 /** Every rate-limit window is 60 s, so this is never too short (research note §6). */
 export const RETRY_AFTER_SECONDS = 60;
@@ -112,7 +112,11 @@ export const authenticateRequest = async (input: GateInput, env: Env, ctx: Execu
  * Charges one request to the principal's budget on a Rate Limiting binding;
  * a refusal is logged as `agent_refused` with `kind`.
  */
-export const chargePrincipal = async (limiter: RateLimit, principal: AgentPrincipal, kind: "read_rate" | "act_rate"): Promise<boolean> => {
+export const chargePrincipal = async (
+  limiter: RateLimit,
+  principal: AgentPrincipal,
+  kind: Exclude<AgentRefusalKind, "daily_budget">,
+): Promise<boolean> => {
   const { success } = await limiter.limit({ key: principal.principalId });
   if (!success) log("warn", "agent_refused", { principalId: principal.principalId, kind });
   return success;

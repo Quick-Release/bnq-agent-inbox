@@ -29,11 +29,14 @@ export interface AgentPrincipal {
   readonly grants: ReadonlyArray<AgentGrant>;
 }
 
+/** Why authentication failed; a known credential no longer valid adds its public key id, for logs. */
+export type AuthFailureDetail =
+  | { readonly reason: "missing" | "malformed" | "unknown" }
+  | { readonly reason: "expired" | "revoked"; readonly keyId: string };
+
 export type AuthResult =
   | { readonly ok: true; readonly principal: AgentPrincipal }
-  | { readonly ok: false; readonly reason: "missing" | "malformed" | "unknown" }
-  /** A known credential no longer valid: its public key id, for logs. */
-  | { readonly ok: false; readonly reason: "expired" | "revoked"; readonly keyId: string };
+  | ({ readonly ok: false } & AuthFailureDetail);
 
 interface CredentialLookupRow {
   readonly key_id: string;

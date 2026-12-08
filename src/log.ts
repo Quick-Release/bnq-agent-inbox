@@ -8,7 +8,8 @@
  * text or a token. Ids, counts and fixed reasons only; the one free text is
  * an error's `{ name, message }` from `loggedError`.
  */
-import type { AuthFailure } from "./authenticate.ts";
+import type { AuthFailureDetail } from "./authenticate.ts";
+import { Cause } from "effect";
 import type { ProvisioningMethodName } from "./contract/provisioning.ts";
 
 export type LogLevel = "error" | "warn" | "info";
@@ -28,10 +29,12 @@ export const loggedError = (error: unknown): LoggedError => {
   return { name, message: message.slice(0, MAX_ERROR_MESSAGE_LENGTH) };
 };
 
-type Failure<F> = { readonly level: "error"; readonly fields: F & { readonly error: LoggedError } };
 type Info<F> = { readonly level: "info"; readonly fields: F };
 type Warn<F> = { readonly level: "warn"; readonly fields: F };
-type Fault<F> = { readonly level: "error"; readonly fields: F };
+/** Error level, from ids and counts alone (a dead letter, a sweep giving up). */
+type ErrorLevel<F> = { readonly level: "error"; readonly fields: F };
+/** Error level for a caught error, which it carries as `error`. */
+type Caught<F> = ErrorLevel<F & { readonly error: LoggedError }>;
 
 interface InboxField {
   readonly inboxId: string;
@@ -54,6 +57,9 @@ export interface ScheduledJobCounts {
   readonly deletionResume: number | null;
 }
 
+/** Which agent budget refused a request: a burst Rate Limiting binding, or the exact daily act budget. */
+export type AgentRefusalKind = "read_rate" | "act_rate" | "daily_budget";
+
 /** Every event, by name: its level and fields. An event with two levels lists both. */
 export interface LogEvents {
   // Ingestion: `email()` (ADR 0005). Never `to`; `reason` alone when the inbox is unknown.
@@ -63,9 +69,9 @@ export interface LogEvents {
     | Info<InboxField & { readonly reason: "address_inactive" }>;
   "email.deferred":
     | Warn<InboxField & { readonly reason: "rate_limit" | "storage_quota" }>
-    | Failure<InboxField & { readonly reason: "r2_write"; readonly rawSize: number }>
-    | Failure<RawField & { readonly reason: "queue_send" }>;
-  "email.raw-cleanup-failed": Failure<RawField>;
+    | Caught<InboxField & { readonly reason: "r2_write"; readonly rawSize: number }>
+    | Caught<RawField & { readonly reason: "queue_send" }>;
+  "email.raw-cleanup-failed": Caught<RawField>;
   // The ingest consumer and the dead-letter queue.
   "consume.inbox-deleted": Info<RawField>;
   "consume.inbox-inactive": Info<RawField & { readonly status: "active" | "paused" | "deleted" }>;
@@ -82,57 +88,65 @@ export interface LogEvents {
     readonly quota: { readonly overQuota: boolean; readonly revision: number };
     readonly lagMs: number;
   }>;
-  "consume.failed": Failure<RawField & { readonly attempts: number }>;
-  "dlq.recorded": Fault<RawField & { readonly attempts: number }>;
+  "consume.failed": Caught<RawField & { readonly attempts: number }>;
+  "dlq.recorded": ErrorLevel<RawField & { readonly attempts: number }>;
   // The reconciliation sweep.
-  "reconcile.invalid-metadata": Fault<RawField>;
-  "reconcile.retry-limit": Fault<RawField & { readonly limit: number }>;
-  "reconcile.release-attempt-failed": Failure<RawField>;
-  "reconcile.inbox-failed": Failure<InboxField>;
-  "reconcile.message-failed": Failure<RawField>;
-  "reconcile.catch-up-finish-failed": Failure<InboxField>;
+  "reconcile.invalid-metadata": ErrorLevel<RawField>;
+  "reconcile.retry-limit": ErrorLevel<RawField & { readonly limit: number }>;
+  "reconcile.release-attempt-failed": Caught<RawField>;
+  "reconcile.inbox-failed": Caught<InboxField>;
+  "reconcile.message-failed": Caught<RawField>;
+  "reconcile.catch-up-finish-failed": Caught<InboxField>;
   // The scheduled run's other jobs.
-  "quota.refresh-inbox-failed": Failure<InboxField>;
-  "quarantine.expiry-inbox-failed": Failure<InboxField>;
-  "quarantine.cleanup-failed": Failure<{ readonly prefix: string }>;
+  "quota.refresh-inbox-failed": Caught<InboxField>;
+  "quarantine.expiry-inbox-failed": Caught<InboxField>;
+  "quarantine.cleanup-failed": Caught<{ readonly prefix: string }>;
   "inbox.create-abandoned": Info<InboxField>;
-  "inbox.abandon-failed": Failure<InboxField>;
+  "inbox.abandon-failed": Caught<InboxField>;
   "inbox.deletion-resumed": Info<InboxField & { readonly outcome: "started" | "restarted" }>;
-  "inbox.deletion-resume-failed": Failure<InboxField>;
+  "inbox.deletion-resume-failed": Caught<InboxField>;
   "inbox.deletion-late-objects": Info<InboxField & { readonly objects: number }>;
-  "quota.refresh-failed": Failure<{}>;
-  "reconcile.failed": Failure<{}>;
-  "quarantine.expiry-failed": Failure<{}>;
-  "inbox.abandon-run-failed": Failure<{}>;
-  "inbox.deletion-resume-run-failed": Failure<{}>;
+  "quota.refresh-failed": Caught<{}>;
+  "reconcile.failed": Caught<{}>;
+  "quarantine.expiry-failed": Caught<{}>;
+  "inbox.abandon-run-failed": Caught<{}>;
+  "inbox.deletion-resume-run-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
   // The agent front doors (ADR 0006).
-  "agent_auth_failed":
-    | Warn<{ readonly reason: Exclude<AuthFailure, "expired" | "revoked"> }>
-    | Warn<{ readonly reason: "expired" | "revoked"; readonly keyId: string }>;
+  "agent_auth_failed": Warn<AuthFailureDetail>;
   /** A client IP went over the failed-authentication limit; the IP itself is not logged. */
   "agent_auth_blocked": Warn<{ readonly retryAfterSeconds: number }>;
-  "agent_refused": Warn<{ readonly principalId: string; readonly kind: "read_rate" | "act_rate" | "daily_budget" }>;
+  "agent_refused": Warn<{ readonly principalId: string; readonly kind: AgentRefusalKind }>;
   /** A defect the agent API answered with a server error. */
-  "api.defect": Failure<{ readonly surface: "http" | "mcp" }>;
+  "api.defect": Caught<{ readonly surface: "http" | "mcp" }>;
   /** The MCP transport's own errors; their messages can quote the request, so only the name. */
   "mcp_error": Info<{ readonly name: string }>;
   // Provisioning (ADR 0004).
-  "control_audit_failed": Failure<{ readonly method: ProvisioningMethodName; readonly outcome: string }>;
-  "provisioning_failed": Failure<{ readonly method: ProvisioningMethodName }>;
-  "host_lookup_failed": Failure<{ readonly method: ProvisioningMethodName }>;
-  "inbox_deletion_start_failed": Failure<InboxField>;
+  "control_audit_failed": Caught<{ readonly method: ProvisioningMethodName; readonly outcome: string }>;
+  "provisioning_failed": Caught<{ readonly method: ProvisioningMethodName }>;
+  "host_lookup_failed": Caught<{ readonly method: ProvisioningMethodName }>;
+  "inbox_deletion_start_failed": Caught<InboxField>;
 }
 
 export type LogEvent = keyof LogEvents;
-export type LevelOf<E extends LogEvent> = LogEvents[E]["level"];
+type LevelOf<E extends LogEvent> = LogEvents[E]["level"];
 export type FieldsOf<E extends LogEvent, L extends LevelOf<E> = LevelOf<E>> = Extract<LogEvents[E], { readonly level: L }>["fields"];
 
 const WRITERS: Record<LogLevel, (entry: object) => void> = {
   error: (entry) => console.error(entry),
   warn: (entry) => console.warn(entry),
   info: (entry) => console.info(entry),
+};
+
+/**
+ * Logs `api.defect` when a failed agent request ended in a defect (`Die`), the
+ * case each surface answers with a server error. Expected failures and
+ * interrupts log nothing.
+ */
+export const logApiDefect = (surface: "http" | "mcp", cause: Cause.Cause<unknown>): void => {
+  const defect = cause.reasons.find(Cause.isDieReason);
+  if (defect !== undefined) log("error", "api.defect", { surface, error: loggedError(defect.defect) });
 };
 
 /** One event at its level, as an object. Unknown events and extra fields do not compile. */

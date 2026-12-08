@@ -10,7 +10,7 @@ import worker from "../src/index.ts";
 import { newToken } from "../src/token.ts";
 import { actableInbox, sendWith, stateRequest } from "./agent-act-helpers.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
-import { accept, authenticatedMime, consume, createAllowlistedInbox, fakeEmail } from "./mail-test-helpers.ts";
+import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail } from "./mail-test-helpers.ts";
 import { callTool } from "./mcp-test-helpers.ts";
 import { orgA } from "./provisioning-test-helpers.ts";
 
@@ -20,6 +20,7 @@ interface Line {
   readonly entry: Record<string, unknown> & { readonly event: string };
 }
 
+const HOUR_MS = 60 * 60 * 1000;
 const EMAIL = /[^\s@"<>]+@[^\s@"<>]+/;
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
 const IPV6 = /\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,}\b/i;
@@ -212,10 +213,35 @@ describe("scheduled log events", () => {
     ]);
   });
 
-  it("still completes, with a null count, when a job fails", async () => {
-    const failing: Env = { ...env, MAIL: { list: async () => { throw new Error("R2 list unavailable"); } } as unknown as R2Bucket };
+  it("counts each job's work: the sweep's count is the mail it re-enqueued", async () => {
+    const to = "log-scheduled-sweep@example.test";
+    await createAllowlistedInbox(orgA, "log-scheduled-sweep");
+    await accept(to, authenticatedMime(to, "Never consumed", "hi"));
+    const { sent, testEnv } = captureEnqueuedMail();
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() + HOUR_MS + 60_000 }), testEnv);
+
+    const [completed] = events("scheduled.completed");
+    expect(sent.length).toBeGreaterThan(0);
+    expect(completed?.entry["jobs"]).toMatchObject({ reconcile: sent.length });
+  });
+
+  it("logs a failing job at error, counts it as null and still completes the run", async () => {
+    const failing: Env = { ...env, CONTROL: { prepare: () => { throw new Error("D1 unavailable"); } } as unknown as D1Database };
     await worker.scheduled(createScheduledController({ scheduledTime: Date.now() }), failing);
-    expect(events("scheduled.completed")).toHaveLength(1);
-    expect(lines.every(({ level, entry }) => entry.event.endsWith("-failed") ? level === "error" : true)).toBe(true);
+
+    expect(events("quota.refresh-failed")).toEqual([
+      // Effect wraps the D1 failure; only its name and message are logged.
+      { level: "error", entry: { event: "quota.refresh-failed", error: { name: "effect/sql/SqlError", message: "Failed to prepare statement" } } },
+    ]);
+    expect(events("scheduled.completed")).toEqual([
+      {
+        level: "info",
+        entry: {
+          event: "scheduled.completed",
+          jobs: { quotaRefresh: null, reconcile: null, quarantineExpiry: null, abandonCreates: null, deletionResume: null },
+          durationMs: expect.any(Number),
+        },
+      },
+    ]);
   });
 });
