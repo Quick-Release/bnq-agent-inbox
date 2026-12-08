@@ -214,7 +214,9 @@ provisioned again, so a new owner never receives a previous owner's mail.
      the delete.
   4. Delete the `<inboxId>/` prefix, re-listing each step and following
      `truncated` (pages were not full in spike 0005).
-  5. `deleteAll()`, then `ctx.abort()`.
+  5. `deleteAll()`, and the call returns once it is confirmed (amended
+     2026-12-08, #58: a `ctx.abort()` straight after `deleteAll()` lost the
+     unconfirmed deletion on the platform, so the purge never finished).
   6. Delete the inbox's reconciliation records; set `purged_at`.
   7. Sleep a day, sweep the prefix again, log anything found.
 

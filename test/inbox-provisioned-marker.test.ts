@@ -95,13 +95,15 @@ describe("inbox Durable Object provisioned marker", () => {
 
     await expect(inbox.purge()).rejects.toThrow(/inbox must be marked deleting before purge/);
     await inbox.markDeleting();
-    // purge() resets the object, so the call that purges fails; a repeat finds nothing to do.
-    await expect(inbox.purge()).rejects.toThrow();
-    const again = inboxStub(env, inboxId);
-    await again.purge();
+    // The call that purges succeeds (#58): its reply waits for the deletion to
+    // be confirmed, where a reset straight after deleteAll() lost it on the
+    // platform. A repeat, on the same stub or a fresh one, finds nothing to do.
+    await inbox.purge();
+    await inbox.purge();
+    await inboxStub(env, inboxId).purge();
 
-    await expect(again.getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
-    await expect(again.list()).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.list()).rejects.toThrow(NOT_PROVISIONED);
     expect(await storedState(inboxId)).toEqual({ tables: [], alarm: null });
   });
 
