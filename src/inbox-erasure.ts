@@ -45,6 +45,10 @@ export interface MessageReader {
   readonly lastAt: number;
 }
 
+/** `column IN` the given ids, passed as one JSON parameter. */
+const idIn = (sql: SqlClient.SqlClient, column: string, ids: ReadonlyArray<string>) =>
+  sql`${sql(column)} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+
 const senderMatch = (sql: SqlClient.SqlClient, sender: string) => {
   const address = sender.trim().toLowerCase();
   return sql`(lower(envelope_from) = ${address} OR lower(author_mailbox) = ${address})`;
@@ -82,8 +86,7 @@ export const erasableMessages = Effect.fnUntraced(function* (target: ErasureTarg
   const sql = yield* SqlClient.SqlClient;
   if ("messageIds" in target) {
     const requested = [...new Set(target.messageIds)];
-    const rows = yield* sql<{ id: string }>`SELECT id FROM messages
-      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(requested)})) LIMIT ${batch}`;
+    const rows = yield* sql<{ id: string }>`SELECT id FROM messages WHERE ${idIn(sql, "id", requested)} LIMIT ${batch}`;
     return { ids: rows.map(({ id }) => id), skipped: requested.length - rows.length, more: false };
   }
   const rows = yield* sql<{ id: string }>`SELECT id FROM messages WHERE ${senderMatch(sql, target.sender)}
@@ -97,7 +100,7 @@ export const readersOf = Effect.fnUntraced(function* (ids: ReadonlyArray<string>
   if (ids.length === 0) return [];
   return yield* sql<MessageReader>`SELECT message_id AS messageId, principal_id AS principalId,
       min(first_at) AS firstAt, max(last_at) AS lastAt
-    FROM message_access WHERE message_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
+    FROM message_access WHERE ${idIn(sql, "message_id", ids)}
     GROUP BY message_id, principal_id ORDER BY message_id, principal_id`;
 });
 
@@ -110,6 +113,5 @@ export const clearAuditLabels = Effect.fnUntraced(function* (ids: ReadonlyArray<
   if (ids.length === 0) return;
   yield* sql`UPDATE act_audit
     SET details = json_set(details, '$.labels_added', json('[]'), '$.labels_removed', json('[]'))
-    WHERE message_id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
-      AND json_type(details, '$.labels_added') IS NOT NULL`;
+    WHERE ${idIn(sql, "message_id", ids)} AND json_type(details, '$.labels_added') IS NOT NULL`;
 });

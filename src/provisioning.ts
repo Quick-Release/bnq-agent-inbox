@@ -252,8 +252,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = { invalid: "context" };
       return fail("invalid_input", "invalid provisioning context");
     }
-    if (PROVISIONING_METHODS[method] !== "read" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
-      return fail("forbidden", ctx.impersonating ? "impersonated sessions cannot make changes" : "role cannot make changes");
+    const access = PROVISIONING_METHODS[method];
+    if (access !== "read" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
+      const what = access === "write" ? "make changes" : "look up messages";
+      return fail("forbidden", ctx.impersonating ? `impersonated sessions cannot ${what}` : `role cannot ${what}`);
     }
     const input = decodeInput(rawInput);
     if (input === undefined) {
@@ -594,14 +596,15 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>> {
     return this.#call("eraseMessages", ctx, input, decodeStrict(EraseMessagesInput), async ({ ctx, input, note }) => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
-      const by = "messageIds" in input ? { by: "ids", requested: input.messageIds.length } : { by: "sender" };
-      note.details = by;
+      const [target, targetDetails] = "messageIds" in input
+        ? [{ messageIds: input.messageIds }, { by: "ids", requested: input.messageIds.length }] as const
+        : [{ sender: input.sender }, { by: "sender" }] as const;
+      note.details = targetDetails;
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
-      const target = "messageIds" in input ? { messageIds: input.messageIds } : { sender: input.sender };
       const { erased, skipped, more, readers, unrecorded, quota } =
         await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
-      note.details = { ...by, erased, skipped, readers: readers.length, more };
+      note.details = { ...targetDetails, erased, skipped, readers: readers.length, more };
       if (unrecorded.length > 0) {
         await this.#control(recordErasure({
           at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId, kind: "message", messageIds: unrecorded,

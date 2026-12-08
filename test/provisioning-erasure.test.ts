@@ -197,18 +197,18 @@ describe("eraseMessages and the act audit", () => {
 
 describe("who may find and erase", () => {
   it.each([
-    ["a member", { actorRole: "member" }, "role cannot make changes"],
-    ["a viewer", { actorRole: "viewer" }, "role cannot make changes"],
-    ["an impersonated owner", { actorRole: "owner", impersonating: true }, "impersonated sessions cannot make changes"],
-  ] as const)("refuses %s, and finds or erases nothing", async (_who, overrides, message) => {
+    ["a member", { actorRole: "member" }, "role cannot"],
+    ["a viewer", { actorRole: "viewer" }, "role cannot"],
+    ["an impersonated owner", { actorRole: "owner", impersonating: true }, "impersonated sessions cannot"],
+  ] as const)("refuses %s, and finds or erases nothing", async (_who, overrides, refusal) => {
     const inbox = await erasableInbox();
     const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Kept", "Body"));
     const refused = erasureOf(inbox.org.organizationId, overrides);
-    const forbidden = { ok: false, error: { code: "forbidden", message } };
+    const forbidden = (what: string) => ({ ok: false, error: { code: "forbidden", message: `${refusal} ${what}` } });
 
-    expect(await refused.findMessages({ inboxId: inbox.id, sender: SENDER })).toEqual(forbidden);
-    expect(await refused.eraseMessages({ inboxId: inbox.id, messageIds: [id] })).toEqual(forbidden);
-    expect(await refused.eraseMessages({ inboxId: inbox.id, sender: SENDER })).toEqual(forbidden);
+    expect(await refused.findMessages({ inboxId: inbox.id, sender: SENDER })).toEqual(forbidden("look up messages"));
+    expect(await refused.eraseMessages({ inboxId: inbox.id, messageIds: [id] })).toEqual(forbidden("make changes"));
+    expect(await refused.eraseMessages({ inboxId: inbox.id, sender: SENDER })).toEqual(forbidden("make changes"));
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages.map(({ messageId }) => messageId)).toEqual([id]);
   });
 

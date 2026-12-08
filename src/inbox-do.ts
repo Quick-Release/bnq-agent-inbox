@@ -313,7 +313,11 @@ export interface MaintenanceResult {
   readonly quota: QuotaState;
 }
 
-/** Key-value storage, not a table: an inbox's tables change only through migrations run at `initialise()`. */
+/**
+ * Key-value storage, not a table: migrations run only in `initialise()`
+ * (ADR 0005), so a new numbered migration would never reach an inbox that
+ * already exists, while key-value storage needs none.
+ */
 const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
 
 export interface ErasureResult {
