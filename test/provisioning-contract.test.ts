@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "1a0f0b8744177fcb9a94ba55c4cd8a49c94c2fd39c9397a93b0bbc8f30595585";
+const CONTRACT_SHA256 = "883eb3fa178346c03f4c98f29df475b29fe3c2632bb2f51456f29df66f9fc5cb";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -44,6 +44,8 @@ const typeChecks: {
   listInboxActivity: Same<typeof Schemas.ListInboxActivityInputV1.Type, Contract.ListInboxActivityInputV1>;
   getInboxUsage: Same<typeof Schemas.GetInboxUsageInputV1.Type, Contract.GetInboxUsageInputV1>;
   listControlAudit: Same<typeof Schemas.ListControlAuditInputV1.Type, Contract.ListControlAuditInputV1>;
+  findMessages: Same<typeof Schemas.FindMessagesInputV1.Type, Contract.FindMessagesInputV1>;
+  eraseMessages: Same<typeof Schemas.EraseMessagesInputV1.Type, Contract.EraseMessagesInputV1>;
   // The contract repeats these lists (it imports nothing); they must match the act pipeline's own.
   actOutcomes: Same<Contract.ActOutcomeV1, "applied" | "no_op" | "replayed" | ActFailure["failure"] | PlanRefusal["failure"]>;
   agentStates: Same<Contract.AgentStateV1, AgentState>;
@@ -51,6 +53,7 @@ const typeChecks: {
   context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
+  findMessages: true, eraseMessages: true,
   actOutcomes: true, agentStates: true,
 };
 
@@ -154,6 +157,22 @@ const examples: ReadonlyArray<{
     value: { schemaVersion: 1, limit: 1, cursor: { at: 0, id: 0 }, method: "createInbox", targetId: "p/i" },
     optional: ["limit", "cursor", "method", "targetId"],
   },
+  {
+    name: "findMessages", schema: Schemas.FindMessagesInputV1,
+    value: {
+      schemaVersion: 1, inboxId: crypto.randomUUID(), sender: "person@outside.test", limit: 100,
+      cursor: { receivedAt: 0, messageId: crypto.randomUUID() },
+    },
+    optional: ["limit", "cursor"],
+  },
+  {
+    name: "eraseMessages by ids", schema: Schemas.EraseMessagesInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageIds: [crypto.randomUUID()] }, optional: [],
+  },
+  {
+    name: "eraseMessages by sender", schema: Schemas.EraseMessagesInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), sender: "person@outside.test" }, optional: [],
+  },
 ];
 
 describe("provisioning contract", () => {
@@ -194,6 +213,15 @@ describe("provisioning contract", () => {
     const cursor = (id: string) => ({ schemaVersion: 1, inboxId, cursor: { receivedAt: 0, id } });
     expect(decode(Schemas.ListQuarantineInputV1)(cursor("m".repeat(128)))).toBeDefined();
     expect(decode(Schemas.ListQuarantineInputV1)(cursor("m".repeat(129)))).toBeUndefined();
+    const erase = decode(Schemas.EraseMessagesInputV1);
+    const ids = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+    expect(erase({ schemaVersion: 1, inboxId, messageIds: ids(500) })).toBeDefined();
+    expect(erase({ schemaVersion: 1, inboxId, messageIds: ids(501) })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, messageIds: [] })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, messageIds: ids(1), sender: "person@outside.test" })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: "x".repeat(320) })).toBeDefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: "x".repeat(321) })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: "" })).toBeUndefined();
   });
 
   it("checks ids against the contract's safe-id pattern and roles against its list", () => {

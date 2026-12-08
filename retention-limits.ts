@@ -10,6 +10,7 @@ export const retentionLimits = {
   messagesPerRun: 200,
   // The R2 backstop: the longest mail retention plus a margin.
   storageBackstopDays: 760,
+  erasureLedgerDays: 60,
 } satisfies RetentionLimits;
 
 const DAY_SECONDS = 24 * 60 * 60;

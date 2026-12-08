@@ -40,6 +40,10 @@ import {
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
+import {
+  clearAuditLabels, erasableMessages, findBySender, readersOf,
+  type ErasureTarget, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+} from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -306,6 +310,21 @@ export interface MaintenanceResult {
   /** Full quarantined messages stubbed on expiry. */
   readonly quarantineExpiry: number;
   readonly retention: RetentionCounts;
+  readonly quota: QuotaState;
+}
+
+/** Key-value storage, not a table: an inbox's tables change only through migrations run at `initialise()`. */
+const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
+
+export interface ErasureResult {
+  readonly erased: number;
+  /** Given ids that named no message. */
+  readonly skipped: number;
+  /** A by-sender erasure left messages from that sender. */
+  readonly more: boolean;
+  readonly readers: ReadonlyArray<MessageReader>;
+  /** Erased ids not yet confirmed in the erasure ledger, this call's included. */
+  readonly unrecorded: ReadonlyArray<string>;
   readonly quota: QuotaState;
 }
 
@@ -1582,6 +1601,48 @@ export class InboxDO extends DurableObject<Env> {
   /** Read counts and applied acts per UTC day and principal, for Banquinha (`inbox-audit.ts`). */
   usage(range: UsageRange) {
     return this.#run(readUsage(range));
+  }
+
+  /** One sender's messages, metadata only, for an access request (`inbox-erasure.ts`). */
+  findMessages(sender: string, limit: number, cursor?: FoundMessageCursor): Promise<FoundMessagesPage> {
+    return this.#run(findBySender(sender, limit, cursor));
+  }
+
+  /**
+   * Erases at most `batch` messages (ADR 0010) in one transaction: captures
+   * their readers, clears label names in their act-audit rows, then deletes
+   * them through `deleteMessages`; the cleanup alarm deletes their R2 content.
+   *
+   * The erased ids are also kept here until `erasuresRecorded` confirms the
+   * ledger holds them, and `unrecorded` returns every id so kept: a repeated
+   * by-sender call resolves to no ids, so without this a failed ledger write
+   * would lose them for good.
+   */
+  eraseMessages(target: ErasureTarget, batch: number, quota: IngestionLimits["storageQuota"]): Promise<ErasureResult> {
+    const storage = this.ctx.storage;
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const recheckAt = Date.now();
+        const { ids, skipped, more } = yield* erasableMessages(target, batch);
+        const readers = yield* readersOf(ids);
+        yield* clearAuditLabels(ids);
+        const erased = yield* deleteMessages(ids, recheckAt);
+        if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
+        if (ids.length > 0) storage.kv.put(UNRECORDED_ERASURES_KEY, unrecorded);
+        return { erased, skipped, more, readers, unrecorded, quota: yield* refreshQuotaState(quota) };
+      }));
+    }));
+  }
+
+  /** The erasure ledger now holds these ids. */
+  erasuresRecorded(ids: ReadonlyArray<string>): void {
+    this.#assertProvisioned();
+    const recorded = new Set(ids);
+    const left = (this.ctx.storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? []).filter((id) => !recorded.has(id));
+    if (left.length > 0) this.ctx.storage.kv.put(UNRECORDED_ERASURES_KEY, left);
+    else this.ctx.storage.kv.delete(UNRECORDED_ERASURES_KEY);
   }
 
   /**
