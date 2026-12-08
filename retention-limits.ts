@@ -22,6 +22,8 @@ export const retentionLimits = {
   rowsPerRun: 1000,
   orphansPerRun: 20,
   erasureLedgerDays: 60,
+  // ADR 0005: purged within 2 days; an alert long before that.
+  purgeOverdueHours: 6,
 } satisfies RetentionLimits;
 
 const DAY_SECONDS = 24 * 60 * 60;

@@ -23,12 +23,20 @@ export interface ErasureEntry {
   readonly messageIds: ReadonlyArray<string>;
 }
 
+/**
+ * The statement that writes one entry, for a caller's own batch; with
+ * `onlyIfChanged`, only when the batch's previous statement changed one row.
+ */
+export const erasureInsert = (sql: SqlClient.SqlClient, entry: ErasureEntry, onlyIfChanged = false) => sql`
+  INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids)
+  SELECT ${entry.at}, ${entry.organizationId}, ${entry.inboxId}, ${entry.kind}, ${JSON.stringify(entry.messageIds)}
+  ${sql.literal(onlyIfChanged ? "WHERE changes() = 1" : "")}`;
+
 /** Writes one entry; a failure is the caller's to surface, so the erasure is repeated. */
 export const recordErasure = (entry: ErasureEntry) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids)
-      VALUES (${entry.at}, ${entry.organizationId}, ${entry.inboxId}, ${entry.kind}, ${JSON.stringify(entry.messageIds)})`;
+    yield* erasureInsert(sql, entry);
   });
 
 /** Deletes entries older than `cutoff`; returns how many. */

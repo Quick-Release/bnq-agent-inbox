@@ -65,7 +65,7 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
       const inbox = await Effect.runPromise(inboxOrganization(inboxId).pipe(Effect.provide(control)));
       if (!inbox) return;
       const now = Date.now();
-      await Effect.runPromise(markInboxPurged(inboxId, prefix, now, purgeAudit(inbox.organization_id, inboxId, now, { objectsDeleted }))
+      await Effect.runPromise(markInboxPurged(inboxId, inbox.organization_id, prefix, now, purgeAudit(inbox.organization_id, inboxId, now, { objectsDeleted }))
         .pipe(Effect.provide(control)));
     });
 

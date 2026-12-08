@@ -74,9 +74,16 @@ confirms the platform behaviour they rely on.
   Quarantine expiry and the quota refresh run for paused inboxes too.
   `deleteInbox` refuses new mail, removes the inbox's grants and tombstones
   its address for good in one D1 batch, then starts the deletion Workflow
-  (one instance per inbox), which purges the R2 mail, the Durable Object and
-  the reconciliation records, sets `purged_at`, and sweeps R2 once more a day
-  later. Principals and credentials are kept. Repeating the call writes
+  (one instance per inbox), which deletes the R2 mail, asks the inbox's
+  Durable Object to delete its storage (not yet proven on the platform: #58,
+  a live check is pending) and deletes the reconciliation records, then, in the one D1 batch that sets
+  `purged_at`, deletes the inbox's dead letters, clears its purpose and writes
+  an `inbox` erasure-ledger entry; it sweeps R2 once more a day later.
+  `getInbox` returns `purgedAt` once the purge finished (and `purpose: null`).
+  The scheduled run logs `inbox.deletion-overdue` at error level, on every
+  run, for a deleted inbox still unpurged 6 hours after its delete (config,
+  [ADR 0010](docs/adr/0010-data-protection-retention-and-erasure.md)).
+  Principals and credentials are kept. Repeating the call writes
   nothing, returns the first `deletedAt` and starts no second run; if the
   Workflow cannot be started, the call is still `ok` and the scheduled run
   starts it. A deleted inbox stays visible to `getInbox` and `listInboxes`
