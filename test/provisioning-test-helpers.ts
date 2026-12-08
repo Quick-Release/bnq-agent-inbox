@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import type { CredentialCursorV1, GrantCursorV1, GrantScopeV1, InboxCursorV1, PrincipalCursorV1, PolicyModeV1, ProvisioningContextV1, QuarantineCursorV1 } from "../src/contract/provisioning.ts";
 import { inboxStub } from "../src/inbox-do.ts";
+import { buildMatch, searchQueryProblem, searchTerms } from "../src/search-query.ts";
 
 /** A valid context for one organization, as Banquinha's dashboard builds it; a fresh `requestId` per call. */
 export const contextFor = (organizationId: string, overrides: Partial<ProvisioningContextV1> = {}): ProvisioningContextV1 => ({
@@ -86,7 +87,12 @@ export const forbidden = (message = "role cannot make changes") => ({ ok: false,
  */
 export const listDelivered = async (inboxId: string) => ({ ok: true as const, messages: await inboxStub(env, inboxId).list() });
 
+/** Delivered mail matching all of `query`'s words, best match first, through the agent search's query builder. */
 export const searchDelivered = async (inboxId: string, query: string) => {
-  const hits = await inboxStub(env, inboxId).search(query);
-  return hits ? { ok: true as const, hits } : { ok: false as const, error: "invalid query" };
+  if (searchQueryProblem(query) !== undefined) return { ok: false as const, error: "invalid query" };
+  const page = await inboxStub(env, inboxId).searchMessages(
+    { match: buildMatch(searchTerms(query), []), sort: "relevance", limit: 50 },
+    { principalId: "ingestion-test", operation: "search_messages" },
+  );
+  return { ok: true as const, hits: page.messages.map(({ id, subject }) => ({ id, subject })) };
 };

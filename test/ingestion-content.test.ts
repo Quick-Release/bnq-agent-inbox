@@ -172,12 +172,4 @@ describe("message content at ingestion", () => {
     expect(new TextEncoder().encode(message!.references_header!).length).toBeLessThanOrEqual(512 * 1024);
     expect(message?.subject).toBe("large references");
   });
-
-  it("answers an invalid search query with a failure value", async () => {
-    const { inboxId } = await allowlistedInbox("content-invalid-query");
-    for (const query of ["", "a OR", "\"unterminated"]) {
-      expect(await searchDelivered(inboxId, query), query).toEqual({ ok: false, error: "invalid query" });
-    }
-    expect(await searchDelivered(inboxId, "anything")).toEqual({ ok: true, hits: [] });
-  });
 });

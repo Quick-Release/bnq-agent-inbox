@@ -24,7 +24,17 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
 import { BadCursor, NotFound } from "./agent-failures.ts";
-import { getMessage, GetMessageInput, InboxId, listInboxes, listMessages, ListMessagesInput, MessageId } from "./agent-operations.ts";
+import {
+  getMessage,
+  GetMessageInput,
+  InboxId,
+  listInboxes,
+  listMessages,
+  ListMessagesInput,
+  MessageId,
+  searchMessages,
+  SearchMessagesInput,
+} from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
 
@@ -68,6 +78,20 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     }),
   )
   .add(
+    HttpApiEndpoint.get("searchMessages", "/v1/inboxes/:inboxId/search", {
+      params: { inboxId: InboxId },
+      query: {
+        q: SearchMessagesInput.fields.q,
+        in: SearchMessagesInput.fields.in,
+        sort: SearchMessagesInput.fields.sort,
+        cursor: SearchMessagesInput.fields.cursor,
+        limit: SearchMessagesInput.fields.limit,
+      },
+      success: searchMessages.output,
+      error: [NotFound, BadCursor, TooManyRequests],
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("getMessage", "/v1/inboxes/:inboxId/messages/:messageId", {
       params: { inboxId: InboxId, messageId: MessageId },
       query: { text_offset: GetMessageInput.fields.textOffset, text_limit: GetMessageInput.fields.textLimit },
@@ -107,6 +131,19 @@ const InboxesLive = (env: Env) =>
             ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
             ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
             ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
+          }, { principal, env });
+        }))
+      .handle("searchMessages", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* searchMessages.run({
+            ...params,
+            q: query.q,
+            ...(query.in === undefined ? {} : { in: query.in }),
+            ...(query.sort === undefined ? {} : { sort: query.sort }),
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+            ...(query.limit === undefined ? {} : { limit: query.limit }),
           }, { principal, env });
         }))
       .handle("getMessage", ({ params, query }) =>

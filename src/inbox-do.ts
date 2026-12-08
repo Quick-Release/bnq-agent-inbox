@@ -186,8 +186,11 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX quarantine_cleanup_ingest ON quarantine_cleanup(ingest_id)`;
     yield* sql`CREATE INDEX quarantine_cleanup_due ON quarantine_cleanup(recheck_at, prefix)`;
+    // The rowid is the message's delivery sequence (spec #36): newest-first
+    // search pages by rowid, and the join back to `messages` uses its
+    // unique `delivery_sequence`.
     yield* sql`CREATE VIRTUAL TABLE messages_fts USING fts5(
-      id UNINDEXED, subject, body, author_address, author_name, attachment_filenames,
+      subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
     )`;
     yield* sql`CREATE TABLE sender_policy (
@@ -404,6 +407,34 @@ export interface ListPage {
   readonly nextBefore: number | null;
 }
 
+/** How many of the best-ranked matches a relevance search pages through. */
+export const RELEVANCE_WINDOW = 200;
+
+/** A page of search results; `match` comes from `search-query.ts`, never from the caller as is. */
+export type SearchQuery = {
+  readonly match: string;
+  readonly limit: number;
+} & (
+  | {
+    readonly sort: "newest";
+    /** Only deliveries with a lower sequence: the previous page's last one. */
+    readonly beforeSequence?: number | undefined;
+  }
+  | {
+    readonly sort: "relevance";
+    /** The delivery high-water mark when the first page was read; absent on the first page. */
+    readonly maxSequence?: number | undefined;
+    /** Ranked matches already returned. */
+    readonly offset?: number | undefined;
+  }
+);
+
+export interface SearchPage {
+  readonly messages: ReadonlyArray<DeliveredSummary>;
+  /** Where the next page starts; null on the last page (or at the end of the relevance window). */
+  readonly next: { readonly sequence: number; readonly offset?: number } | null;
+}
+
 export interface QuarantineCursor {
   readonly receivedAt: number;
   readonly id: string;
@@ -559,8 +590,10 @@ const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g,
 
 const indexMessage = Effect.fnUntraced(function* (id: string) {
   const sql = yield* SqlClient.SqlClient;
-  const [message] = yield* sql<Pick<MessageRecord, "from_header" | "subject" | "body_text" | "author_mailbox">>`
-    SELECT from_header, subject, body_text, author_mailbox FROM messages WHERE id = ${id} AND state = 'delivered'`;
+  const [message] = yield* sql<
+    Pick<MessageRecord, "from_header" | "subject" | "body_text" | "author_mailbox"> & { delivery_sequence: number }
+  >`SELECT from_header, subject, body_text, author_mailbox, delivery_sequence
+    FROM messages WHERE id = ${id} AND state = 'delivered'`;
   if (!message) return;
   const [author] = addressParser(unfoldHeader(message.from_header ?? ""));
   const subject = cleanDisplayText(decodeWords(unfoldHeader(message.subject ?? ""))).value;
@@ -574,8 +607,8 @@ const indexMessage = Effect.fnUntraced(function* (id: string) {
   const attachments = yield* sql<{ filename: string }>`
     SELECT filename FROM attachments WHERE message_id = ${id} AND filename IS NOT NULL ORDER BY attachment_index`;
   const attachmentFilenames = attachments.map(({ filename }) => cleanFilename(filename).value).join(" ");
-  yield* sql`INSERT INTO messages_fts (id, subject, body, author_address, author_name, attachment_filenames)
-    VALUES (${id}, ${subject}, ${body}, ${authorAddress}, ${authorName}, ${attachmentFilenames})`;
+  yield* sql`INSERT INTO messages_fts (rowid, subject, body, author_address, author_name, attachment_filenames)
+    VALUES (${message.delivery_sequence}, ${subject}, ${body}, ${authorAddress}, ${authorName}, ${attachmentFilenames})`;
 });
 
 const readAttachments = Effect.fnUntraced(function* (messageId: string) {
@@ -584,6 +617,25 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
     SELECT attachment_index, r2_key, filename, declared_type, size, sha256, risky, scan_state, rfc822_depth_exceeded
     FROM attachments WHERE message_id = ${messageId} ORDER BY attachment_index`;
   return rows.map((row): AttachmentRecord => ({ ...row, risky: row.risky === 1, rfc822_depth_exceeded: row.rfc822_depth_exceeded === 1 }));
+});
+
+/** A `DeliveredSummary` row as SQLite returns it, from `summaryColumns` over `messages m`. */
+type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment"> & {
+  readonly auth_record: string;
+  readonly has_risky_attachment: 0 | 1;
+};
+
+/** The columns of a `DeliveredSummary`, selected from `messages m`; shared by list and search. */
+const summaryColumns = (sql: SqlClient.SqlClient) =>
+  sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
+    m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
+    (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
+    EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment`;
+
+const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
+  ...row,
+  auth_record: JSON.parse(row.auth_record) as AuthRecord,
+  has_risky_attachment: row.has_risky_attachment === 1,
 });
 
 /** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
@@ -1066,24 +1118,14 @@ export class InboxDO extends DurableObject<Env> {
           const exists = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`;
           conditions.push(query.hasAttachments ? exists : sql`NOT ${exists}`);
         }
-        const rows = yield* sql<Omit<DeliveredSummary, "auth_record" | "has_risky_attachment"> & {
-          auth_record: string;
-          has_risky_attachment: 0 | 1;
-        }>`
-          SELECT m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
-                 m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
-                 (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
-                 EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment
+        const rows = yield* sql<SummaryRow>`
+          SELECT ${summaryColumns(sql)}
           FROM messages m WHERE ${sql.and(conditions)}
           ORDER BY m.delivery_sequence DESC LIMIT ${query.limit + 1}`;
         yield* countRead(reader, Date.now());
         const page = rows.slice(0, query.limit);
         return {
-          messages: page.map((row) => ({
-            ...row,
-            auth_record: JSON.parse(row.auth_record) as AuthRecord,
-            has_risky_attachment: row.has_risky_attachment === 1,
-          })),
+          messages: page.map(toDeliveredSummary),
           nextBefore: rows.length > query.limit ? page[page.length - 1]!.delivery_sequence : null,
         };
       }));
@@ -1144,15 +1186,50 @@ export class InboxDO extends DurableObject<Env> {
     );
   }
 
-  /** Null when the query is not valid FTS5 syntax (an expected failure, ADR 0004). */
-  search(query: string): Promise<ReadonlyArray<{ readonly id: string; readonly subject: string }> | null> {
-    return this.#run(
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        return yield* sql<{ id: string; subject: string }>`
-          SELECT id, subject FROM messages_fts WHERE messages_fts MATCH ${query} ORDER BY rank LIMIT 20`;
-      }).pipe(Effect.catchTag("SqlError", () => Effect.succeed(null))),
-    );
+  /**
+   * One page of delivered mail matching an FTS5 expression built by
+   * `search-query.ts` (never the caller's text), and its read accounting, in
+   * one transaction. `newest`: keyset on the FTS rowid (the delivery
+   * sequence), `limit + 1` probe. `relevance`: bm25 rank, offset paging
+   * inside the first `RELEVANCE_WINDOW` matches delivered up to
+   * `maxSequence`, so later mail never shifts the pages (scores may still
+   * move slightly). No totals: counting costs a row per match.
+   */
+  searchMessages(query: SearchQuery, reader: AgentReader): Promise<SearchPage> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const join = sql`messages_fts JOIN messages m ON m.delivery_sequence = messages_fts.rowid`;
+        const match = sql`messages_fts MATCH ${query.match} AND m.state = 'delivered'`;
+        let page: SearchPage;
+        if (query.sort === "newest") {
+          const before = query.beforeSequence === undefined ? sql`` : sql`AND messages_fts.rowid < ${query.beforeSequence}`;
+          const rows = yield* sql<SummaryRow>`
+            SELECT ${summaryColumns(sql)} FROM ${join} WHERE ${match} ${before}
+            ORDER BY messages_fts.rowid DESC LIMIT ${query.limit + 1}`;
+          const messages = rows.slice(0, query.limit).map(toDeliveredSummary);
+          page = {
+            messages,
+            next: rows.length > query.limit ? { sequence: messages[messages.length - 1]!.delivery_sequence } : null,
+          };
+        } else {
+          const [counter] = yield* sql<{ last_value: number }>`SELECT last_value FROM delivery_counter WHERE id = 1`;
+          const maxSequence = query.maxSequence ?? counter!.last_value;
+          const offset = query.offset ?? 0;
+          const limit = Math.max(0, Math.min(query.limit, RELEVANCE_WINDOW - offset));
+          const rows = limit === 0 ? [] : yield* sql<SummaryRow>`
+            SELECT ${summaryColumns(sql)} FROM ${join} WHERE ${match} AND messages_fts.rowid <= ${maxSequence}
+            ORDER BY messages_fts.rank, messages_fts.rowid DESC LIMIT ${limit + 1} OFFSET ${offset}`;
+          const more = rows.length > limit && offset + limit < RELEVANCE_WINDOW;
+          page = {
+            messages: rows.slice(0, limit).map(toDeliveredSummary),
+            next: more ? { sequence: maxSequence, offset: offset + limit } : null,
+          };
+        }
+        yield* countRead(reader, Date.now());
+        return page;
+      }));
+    }));
   }
 
   whereAmI(): { readonly jurisdiction: string | undefined; readonly name: string | undefined } {
