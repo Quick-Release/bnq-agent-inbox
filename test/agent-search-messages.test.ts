@@ -47,7 +47,7 @@ describe("searching delivered mail over HTTP", () => {
     });
     expect(Object.keys(body.messages[0]!).sort()).toEqual([
       "agent_state", "attachment_count", "auth", "delivered_at", "delivery_sequence", "duplicate_of", "has_risky_attachment",
-      "id", "size", "source", "trust", "unparsed", "untrusted", "version",
+      "id", "labels", "size", "source", "trust", "unparsed", "untrusted", "version",
     ]);
     expect(Object.keys(body).sort()).toEqual(["messages", "next_cursor"]);
     expect(await foundIds(await search(reader.token, inbox.id, "q=nomatch"))).toEqual([]);

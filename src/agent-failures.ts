@@ -102,3 +102,13 @@ export class DailyBudgetExhausted extends Schema.Error<DailyBudgetExhausted>("bn
   code: Schema.tag("daily_budget_exhausted"),
   retry_after_seconds: Schema.Int,
 }, { description: "Too Many Requests", httpApiStatus: 429 }) {}
+
+/**
+ * `409 label_limit_exceeded`: the edit would leave the message with more
+ * agent labels than `limit` (32). Nothing changed; remove labels first.
+ */
+export class LabelLimitExceeded extends Schema.Error<LabelLimitExceeded>("bnq/agent/LabelLimitExceeded")({
+  _tag: Schema.tag("LabelLimitExceeded"),
+  code: Schema.tag("label_limit_exceeded"),
+  limit: Schema.Int,
+}, { description: "Conflict", httpApiStatus: 409 }) {}

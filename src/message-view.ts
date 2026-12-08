@@ -14,6 +14,7 @@ import { Schema } from "effect";
 import { addressParser, decodeWords } from "postal-mime";
 import { cleanBodyText, cleanDisplayName, cleanDisplayText, cleanFilename, type BodyFlag, type CleanedText } from "./display.ts";
 import type { AttachmentRecord } from "./attachments.ts";
+import type { LabelRecord } from "./inbox-acts.ts";
 import type { DeliveredMessage, DeliveredSummary } from "./inbox-do.ts";
 
 /** Default body window in UTF-8 bytes (64 KiB); at most the 1 MiB ingestion stores. */
@@ -62,6 +63,27 @@ const Verdict = Schema.Literals(["dmarc_pass", "aligned_no_dmarc"]);
 /** The shared agent state of a delivered message (spec #36). */
 export const AgentState = Schema.Literals(["new", "processed", "ignored", "needs_human"]);
 
+/**
+ * An agent label with its provenance: written by an agent, never by the
+ * system. System facts (risky attachment, duplicate, authentication) are
+ * typed fields, never labels.
+ */
+export const AgentLabel = Schema.Struct({
+  name: Schema.String,
+  source: Schema.Literal("agent"),
+  /** The principal that added it. */
+  added_by: Schema.String,
+  /** ISO 8601. */
+  added_at: Schema.String,
+});
+
+export const toAgentLabel = (label: LabelRecord): typeof AgentLabel.Type => ({
+  name: label.name,
+  source: "agent",
+  added_by: label.added_by,
+  added_at: new Date(label.added_at).toISOString(),
+});
+
 const Auth = Schema.Struct({
   verdict: Schema.NullOr(Verdict),
   /** The `From` mailbox: its domain is authenticated, its local part only as far as the domain vouches. */
@@ -79,6 +101,8 @@ export const AgentMessage = Schema.Struct({
   delivered_at: Schema.String,
   agent_state: AgentState,
   version: Schema.Int,
+  /** Agent labels by name, with who added each. */
+  labels: Schema.Array(AgentLabel),
   source: Schema.Literal("inbound_email"),
   trust: Schema.Literal("untrusted_sender_content"),
   auth: Auth,
@@ -121,6 +145,8 @@ export const AgentMessageSummary = Schema.Struct({
   delivered_at: Schema.String,
   agent_state: AgentState,
   version: Schema.Int,
+  /** Agent labels by name, with who added each. */
+  labels: Schema.Array(AgentLabel),
   source: Schema.Literal("inbound_email"),
   trust: Schema.Literal("untrusted_sender_content"),
   auth: Auth,
@@ -240,6 +266,7 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
     delivered_at: new Date(message.delivered_at).toISOString(),
     agent_state: message.agent_state,
     version: message.version,
+    labels: message.labels.map(toAgentLabel),
     source: "inbound_email",
     trust: "untrusted_sender_content",
     auth: authView(message),
@@ -276,6 +303,7 @@ export const toAgentSummary = (message: DeliveredSummary): AgentMessageSummary =
     delivered_at: new Date(message.delivered_at).toISOString(),
     agent_state: message.agent_state,
     version: message.version,
+    labels: message.labels.map(toAgentLabel),
     source: "inbound_email",
     trust: "untrusted_sender_content",
     auth: authView(message),

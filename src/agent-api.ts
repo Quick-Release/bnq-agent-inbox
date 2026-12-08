@@ -27,10 +27,18 @@ import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
 import { ACT_FAILURES, parseIdempotencyKeyHeader } from "./agent-acts.ts";
-import { BadCursor, DailyBudgetExhausted, InvalidIdempotencyKey, NotFound, RangeNotSatisfiable } from "./agent-failures.ts";
+import {
+  BadCursor,
+  DailyBudgetExhausted,
+  InvalidIdempotencyKey,
+  LabelLimitExceeded,
+  NotFound,
+  RangeNotSatisfiable,
+} from "./agent-failures.ts";
 import {
   AttachmentIndex,
   callInbox,
+  changeLabels,
   ExpectedVersion,
   feed,
   FeedInput,
@@ -38,6 +46,8 @@ import {
   getMessage,
   GetMessageInput,
   InboxId,
+  isLabelEdit,
+  LabelNames,
   listInboxes,
   listMessages,
   ListMessagesInput,
@@ -102,6 +112,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
         delivered_before: ListMessagesInput.fields.deliveredBefore,
         has_attachments: ListMessagesInput.fields.hasAttachments,
         message_id: ListMessagesInput.fields.messageId,
+        label: ListMessagesInput.fields.label,
       },
       success: listMessages.output,
       error: [NotFound, BadCursor, TooManyRequests],
@@ -149,6 +160,18 @@ class Inboxes extends HttpApiGroup.make("inboxes")
       payload: Schema.Struct({ state: SetStateInput.fields.state, expected_version: Schema.optionalKey(ExpectedVersion) }),
       success: setState.output,
       error: [...ACT_FAILURES, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("changeLabels", "/v1/inboxes/:inboxId/messages/:messageId/labels", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      // Up to 20 names each; at least one name, none both added and removed.
+      payload: Schema.Struct({ add: Schema.optionalKey(LabelNames), remove: Schema.optionalKey(LabelNames) }).check(
+        Schema.makeFilter((edit) => isLabelEdit(edit.add ?? [], edit.remove ?? []) || "add or remove a label, never both at once"),
+      ),
+      success: changeLabels.output,
+      error: [...ACT_FAILURES, LabelLimitExceeded, InvalidIdempotencyKey],
     }),
   )
   .middleware(Authorization) {}
@@ -217,6 +240,7 @@ const InboxesLive = (env: Env) =>
             ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
             ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
             ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
+            ...(query.label === undefined ? {} : { label: query.label }),
           }, { principal, env });
         }))
       .handle("searchMessages", ({ params, query }) =>
@@ -267,6 +291,19 @@ const InboxesLive = (env: Env) =>
             ...params,
             state: payload.state,
             ...(payload.expected_version === undefined ? {} : { expectedVersion: payload.expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("changeLabels", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const result = yield* changeLabels.run({
+            ...params,
+            add: payload.add ?? [],
+            remove: payload.remove ?? [],
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");

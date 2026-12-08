@@ -76,11 +76,25 @@ export const createActTables = Effect.gen(function* () {
     operation TEXT NOT NULL,
     message_id TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN
-      ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted')),
+      ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted',
+       'label_limit_exceeded')),
     change_sequence INTEGER,
     details TEXT CHECK (details IS NULL OR json_valid(details))
   )`;
   yield* sql`CREATE INDEX act_audit_at ON act_audit(at, id)`;
+  // Agent labels (ticket #44): bounded lowercase ASCII names, with who added
+  // each one. Deleted with their message; removing a label deletes its row
+  // (the audit keeps the history).
+  yield* sql`CREATE TABLE message_labels (
+    message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    label TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 64
+      AND label GLOB '[a-z0-9]*' AND label NOT GLOB '*[^a-z0-9._:-]*'),
+    added_by TEXT NOT NULL,
+    added_key_id TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (message_id, label)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE INDEX message_labels_label ON message_labels(label, message_id)`;
 });
 
 /** Who acts and under which key: from the credential and the request, checked by the Worker. */
@@ -116,11 +130,15 @@ export interface ActPlan<A> {
 }
 
 /** What an operation plugs into the pipeline. */
-export interface ActMutation<A> {
+export interface ActMutation<A, R extends PlanRefusal = never> {
   /** The operation's name, as on MCP (`set_state`): the audit's `operation`. */
   readonly operation: string;
-  readonly plan: (current: CurrentMessage) => Effect.Effect<ActPlan<A>, SqlError, Sql>;
+  /** Plans the change, or refuses it (a `PlanRefusal`): the request cannot apply to the message as it is. */
+  readonly plan: (current: CurrentMessage) => Effect.Effect<ActPlan<A> | R, SqlError, Sql>;
 }
+
+/** A mutation's refusal from `plan`: audited, no key stored, no charge. */
+export type PlanRefusal = { readonly ok: false; readonly failure: "label_limit_exceeded"; readonly limit: number };
 
 export type ActFailure =
   | { readonly ok: false; readonly failure: "not_found" }
@@ -128,7 +146,8 @@ export type ActFailure =
   | { readonly ok: false; readonly failure: "version_mismatch"; readonly current: CurrentMessage }
   | { readonly ok: false; readonly failure: "daily_budget_exhausted"; readonly retryAfterSeconds: number };
 
-export type ActOutcome<A> = { readonly ok: true; readonly replayed: boolean; readonly body: A } | ActFailure;
+/** An act's result; `R` is the refusals its mutation's plan can return. */
+export type ActOutcome<A, R extends PlanRefusal = never> = { readonly ok: true; readonly replayed: boolean; readonly body: A } | ActFailure | R;
 
 /** The UTC day of a timestamp, `YYYY-MM-DD`. */
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -154,7 +173,7 @@ const sweep = Effect.fnUntraced(function* (now: number) {
 });
 
 /** Runs one act; call inside `sql.withTransaction`. */
-export const runAct = <A>(request: ActRequest, mutation: ActMutation<A>) =>
+export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mutation: ActMutation<A, R>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = Date.now();
@@ -162,7 +181,7 @@ export const runAct = <A>(request: ActRequest, mutation: ActMutation<A>) =>
       sql`INSERT INTO act_audit (at, principal_id, key_id, operation, message_id, outcome, change_sequence, details)
         VALUES (${now}, ${request.principalId}, ${request.keyId}, ${mutation.operation}, ${request.messageId}, ${outcome},
           ${changeSequence}, ${details === null ? null : JSON.stringify(details)})`;
-    const fail = <F extends ActFailure>(failure: F) => audit(failure.failure).pipe(Effect.as(failure));
+    const fail = <F extends ActFailure | R>(failure: F) => audit(failure.failure).pipe(Effect.as(failure));
 
     yield* sweep(now);
     const [stored] = yield* sql<{ fingerprint: string; response: string }>`
@@ -175,7 +194,7 @@ export const runAct = <A>(request: ActRequest, mutation: ActMutation<A>) =>
       if (stored.fingerprint !== request.fingerprint) return yield* fail({ ok: false, failure: "idempotency_key_reused" } as const);
       if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
       yield* audit("replayed");
-      return { ok: true, replayed: true, body: JSON.parse(stored.response) as A } as ActOutcome<A>;
+      return { ok: true, replayed: true, body: JSON.parse(stored.response) as A } as ActOutcome<A, R>;
     }
     if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
     if (request.expectedVersion !== undefined && request.expectedVersion !== message.version) {
@@ -183,6 +202,7 @@ export const runAct = <A>(request: ActRequest, mutation: ActMutation<A>) =>
     }
 
     const plan = yield* mutation.plan(message);
+    if ("ok" in plan) return yield* fail(plan as R);
     let changeSequence: number | null = null;
     if (plan.change !== null) {
       const day = utcDay(now);
@@ -202,7 +222,7 @@ export const runAct = <A>(request: ActRequest, mutation: ActMutation<A>) =>
       VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${JSON.stringify(body)},
         ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
-    return { ok: true, replayed: false, body } as ActOutcome<A>;
+    return { ok: true, replayed: false, body } as ActOutcome<A, R>;
   });
 
 // ---------------------------------------------------------------------------
@@ -234,5 +254,86 @@ export const setStateMutation = (messageId: string, state: AgentState): ActMutat
         }),
       respond: readStateBody(messageId),
       details: { from: current.agent_state, to: state },
+    }),
+});
+
+// ---------------------------------------------------------------------------
+// Labels
+
+/** Most agent labels one message carries. */
+export const MAX_LABELS_PER_MESSAGE = 32;
+
+/** One agent label as stored, with who added it. */
+export interface LabelRecord {
+  readonly name: string;
+  readonly added_by: string;
+  readonly added_at: number;
+}
+
+/** The message's agent labels, by name. */
+export const readLabels = (messageId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<LabelRecord>`
+      SELECT label AS name, added_by, added_at FROM message_labels WHERE message_id = ${messageId} ORDER BY label`;
+  });
+
+/** Labels to add and remove: disjoint sets of valid names (checked by the Worker). */
+export interface LabelEdit {
+  readonly add: ReadonlyArray<string>;
+  readonly remove: ReadonlyArray<string>;
+}
+
+/** Who acts: written on the labels they add. */
+export interface Actor {
+  readonly principalId: string;
+  readonly keyId: string;
+}
+
+/**
+ * The effective part of a label edit on a message: names not yet on it to
+ * add, names on it to remove. Empty both ways is a no-op. Refused when the
+ * result would carry more than `MAX_LABELS_PER_MESSAGE`. Reusable by any act
+ * that edits labels (decisions, #45): `write` runs inside the act's change.
+ */
+export const planLabelEdit = (messageId: string, edit: LabelEdit, actor: Actor) =>
+  Effect.gen(function* () {
+    const current = new Set((yield* readLabels(messageId)).map((label) => label.name));
+    const added = edit.add.filter((name) => !current.has(name));
+    const removed = edit.remove.filter((name) => current.has(name));
+    if (current.size + added.length - removed.length > MAX_LABELS_PER_MESSAGE) {
+      return { ok: false, failure: "label_limit_exceeded", limit: MAX_LABELS_PER_MESSAGE } as const satisfies PlanRefusal;
+    }
+    const write = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = Date.now();
+      if (removed.length > 0) yield* sql`DELETE FROM message_labels WHERE message_id = ${messageId} AND ${sql.in("label", removed)}`;
+      for (const name of added) {
+        yield* sql`INSERT INTO message_labels (message_id, label, added_by, added_key_id, added_at)
+          VALUES (${messageId}, ${name}, ${actor.principalId}, ${actor.keyId}, ${now})`;
+      }
+    });
+    return { ok: true, added, removed, write } as const;
+  });
+
+/** The state, version and labels a label act answers with. */
+export interface MessageLabelsBody extends MessageStateBody {
+  readonly labels: ReadonlyArray<LabelRecord>;
+}
+
+/** Label edits (HTTP `/labels`, MCP `add_labels` and `remove_labels`): adding a present label or removing an absent one is a no-op. */
+export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor): ActMutation<MessageLabelsBody, PlanRefusal> => ({
+  operation: "labels",
+  plan: () =>
+    Effect.gen(function* () {
+      const planned = yield* planLabelEdit(messageId, edit, actor);
+      if (!planned.ok) return planned;
+      return {
+        change: planned.added.length === 0 && planned.removed.length === 0 ? null : () => planned.write,
+        respond: Effect.gen(function* () {
+          return { ...(yield* readStateBody(messageId)), labels: yield* readLabels(messageId) };
+        }),
+        details: { labels_added: planned.added, labels_removed: planned.removed },
+      };
     }),
 });

@@ -9,6 +9,7 @@ import {
   DailyBudgetExhausted,
   IdempotencyKeyReused,
   InsufficientScope,
+  LabelLimitExceeded,
   NotFound,
   RateLimited,
   VersionMismatch,
@@ -16,7 +17,7 @@ import {
 import { chargePrincipal } from "./agent-gate.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import type { ActOutcome } from "./inbox-acts.ts";
+import type { ActOutcome, PlanRefusal } from "./inbox-acts.ts";
 
 /** 1–255 visible ASCII characters (`%x21-7E`); a UUID is recommended. */
 const KEY_PATTERN = /^[\x21-\x7e]{1,255}$/;
@@ -92,10 +93,17 @@ export const authorizeAct = (principal: AgentPrincipal, env: Env, inboxId: strin
 export type ActFailures = NotFound | InsufficientScope | RateLimited | VersionMismatch | IdempotencyKeyReused | DailyBudgetExhausted;
 export const ACT_FAILURES = [NotFound, InsufficientScope, RateLimited, VersionMismatch, IdempotencyKeyReused, DailyBudgetExhausted] as const;
 
+/** The failure a mutation's refusal (`PlanRefusal`) becomes. */
+export type RefusalFailure<R extends PlanRefusal> = R extends { failure: "label_limit_exceeded" } ? LabelLimitExceeded : never;
+
 /** The inbox's outcome as the operation's success (`replayed` added) or failure. */
-export const settleAct = <A extends object>(outcome: ActOutcome<A>): Effect.Effect<A & { readonly replayed: boolean }, ActFailures> => {
+export const settleAct = <A extends object, R extends PlanRefusal = never>(
+  outcome: ActOutcome<A, R>,
+): Effect.Effect<A & { readonly replayed: boolean }, ActFailures | RefusalFailure<R>> => {
   if (outcome.ok) return Effect.succeed({ ...outcome.body, replayed: outcome.replayed });
   switch (outcome.failure) {
+    case "label_limit_exceeded":
+      return Effect.fail(new LabelLimitExceeded({ limit: outcome.limit }) as RefusalFailure<R>);
     case "not_found":
       return Effect.fail(new NotFound());
     case "idempotency_key_reused":

@@ -42,6 +42,7 @@ describe("listing delivered messages over HTTP", () => {
       delivered_at: body.messages[0]!["delivered_at"],
       agent_state: "new",
       version: 0,
+      labels: [],
       source: "inbound_email",
       trust: "untrusted_sender_content",
       auth: {
@@ -336,7 +337,7 @@ describe("published schemas", () => {
     const operation = spec.paths["/v1/inboxes/{inboxId}/messages"]!.get;
     expect(operation["parameters"].map((parameter: { name: string; in: string }) => `${parameter.in}:${parameter.name}`).sort())
       .toEqual(["path:inboxId", "query:cursor", "query:delivered_after", "query:delivered_before", "query:from",
-        "query:has_attachments", "query:limit", "query:message_id", "query:state"]);
+        "query:has_attachments", "query:label", "query:limit", "query:message_id", "query:state"]);
     expect(Object.keys(operation["responses"]).sort()).toEqual(["200", "400", "401", "404", "429"]);
     expect(JSON.stringify(operation["responses"]["400"])).toContain("BadCursor");
   });
