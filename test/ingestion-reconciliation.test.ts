@@ -100,7 +100,7 @@ describe("scheduled reconciliation", () => {
     const pointer = (await accept(to, authenticatedMime(to, "Still missing", "hello"))).sent[0]!;
     const { sent, testEnv } = captureEnqueuedMail();
     const scheduledTime = Date.now() + HOUR_MS + 1000;
-    const logs = vi.spyOn(console, "log");
+    const logs = vi.spyOn(console, "error");
     try {
       // Overlapping sweeps within the hour re-enqueue once.
       await Promise.all([0, 1, 2, 3].map((run) => sweep(scheduledTime + run * 5 * 60 * 1000, testEnv)));
@@ -108,7 +108,7 @@ describe("scheduled reconciliation", () => {
       // Later sweeps an hour apart use the remaining attempts, then stop.
       for (const hour of [1, 2, 3, 4]) await sweep(scheduledTime + hour * HOUR_MS, testEnv);
       expect(sentTo(sent, inboxId)).toEqual([pointer, pointer, pointer]);
-      expect(logs.mock.calls.filter(([line]) => String(line).includes('"event":"reconcile.retry-limit"') && String(line).includes(inboxId)))
+      expect(logs.mock.calls.filter(([entry]) => entry?.event === "reconcile.retry-limit" && entry?.inboxId === inboxId))
         .toHaveLength(1);
       expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(pointer.r2Key)!)).toBeNull();
     } finally {
@@ -188,10 +188,10 @@ describe("scheduled reconciliation", () => {
       put: env.MAIL.put.bind(env.MAIL),
       delete: async () => { throw new Error("R2 delete unavailable"); },
     } as unknown as R2Bucket;
-    const logs = vi.spyOn(console, "log");
+    const logs = vi.spyOn(console, "error");
     try {
       await expect(worker.email(fakeEmail(to, raw).message, { ...env, INGEST: queue, MAIL: mail })).rejects.toBe(error);
-      expect(logs).toHaveBeenCalledWith(expect.stringContaining('"event":"email.raw-cleanup-failed"'));
+      expect(logs).toHaveBeenCalledWith(expect.objectContaining({ event: "email.raw-cleanup-failed" }));
     } finally {
       logs.mockRestore();
     }

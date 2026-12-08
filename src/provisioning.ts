@@ -54,6 +54,15 @@ import {
   type InboxRefInputV1,
   type InboxStatusV1,
   type IsAddressAvailableInputV1,
+  type InboxActivityPageV1,
+  type ActorRole,
+  type AuditValueV1,
+  type ControlAuditEntryV1,
+  type ControlAuditPageV1,
+  type ListControlAuditInputV1,
+  type GetInboxUsageInputV1,
+  type InboxUsageV1,
+  type ListInboxActivityInputV1,
   type ListQuarantineInputV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
@@ -67,12 +76,14 @@ import {
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
 import {
-  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listInboxes, markInboxProvisioned, pauseInbox,
-  publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type InboxRow,
+  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listControlAudit, listInboxes, markInboxProvisioned,
+  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
+import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
+import { log, loggedError } from "./log.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -91,6 +102,9 @@ import {
   decodeStrict,
   InboxRefInputV1 as InboxRefInput,
   IsAddressAvailableInputV1 as IsAddressAvailableInput,
+  ListInboxActivityInputV1 as ListInboxActivityInput,
+  ListControlAuditInputV1 as ListControlAuditInput,
+  GetInboxUsageInputV1 as GetInboxUsageInput,
   ListInboxesInputV1 as ListInboxesInput,
   UpdateInboxInputV1 as UpdateInboxInput,
   ListQuarantineInputV1 as ListQuarantineInput,
@@ -145,7 +159,7 @@ const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 /** What a method tells the audit about its call; set as the call learns it. */
 interface AuditNote {
   target?: { readonly type: string; readonly id: string };
-  details?: Record<string, unknown>;
+  details?: Record<string, AuditValueV1>;
   /** Set when the method wrote its own audit row in the batch of its change. */
   recorded?: boolean;
 }
@@ -207,7 +221,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       try {
         await Effect.runPromise(recordAudit(row).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
       } catch (error) {
-        console.error(JSON.stringify({ event: "control_audit_failed", method, outcome: row.outcome, error: String(error) }));
+        log("error", "control_audit_failed", { method, outcome: row.outcome, error: loggedError(error) });
       }
     }
     return result;
@@ -237,7 +251,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     try {
       return await run({ ctx, input, note, auditRow });
     } catch (error) {
-      console.error(JSON.stringify({ event: "provisioning_failed", method, error: String(error) }));
+      log("error", "provisioning_failed", { method, error: loggedError(error) });
       return fail("unavailable", "temporarily unavailable; retry");
     }
   }
@@ -281,7 +295,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       return await hostLookup(this.env).isHost(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
     } catch (error) {
       if (!(error instanceof HostLookupFailed)) throw error;
-      console.error(JSON.stringify({ event: "host_lookup_failed", method, error: error.message }));
+      log("error", "host_lookup_failed", { method, error: loggedError(error) });
       return LOOKUP_FAILED;
     }
   }
@@ -479,6 +493,50 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
+  /** The act audit, newest first: who did what to which message, never free text (ADR 0009). */
+  listInboxActivity(ctx: ProvisioningContextV1, input: ListInboxActivityInputV1): Promise<ProvisioningResult<InboxActivityPageV1>> {
+    return this.#call("listInboxActivity", ctx, input, decodeStrict(ListInboxActivityInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const limit = input.limit ?? DEFAULT_PAGE;
+      note.details = { limit };
+      return { ok: true, ...await inbox.stub.listActivity({ ...input, limit }) };
+    });
+  }
+
+  /** Counts only: reads from the read counters, applied acts from the act audit. */
+  getInboxUsage(ctx: ProvisioningContextV1, input: GetInboxUsageInputV1): Promise<ProvisioningResult<InboxUsageV1>> {
+    return this.#call("getInboxUsage", ctx, input, decodeStrict(GetInboxUsageInput), async ({ ctx, input, note }) => {
+      note.target = { type: "inbox", id: input.inboxId };
+      note.details = { from: input.from, to: input.to };
+      const range = usageRange(input.from, input.to);
+      if (!range) return fail("invalid_input", `from and to must be real UTC days, in order, at most ${MAX_USAGE_DAYS} days`);
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      return { ok: true, ...await inbox.stub.usage(range) };
+    });
+  }
+
+  /** The organization's own control-audit rows, newest first; this call's own row is written after it answers. */
+  listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>> {
+    return this.#call("listControlAudit", ctx, input, decodeStrict(ListControlAuditInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_PAGE;
+      note.details = { limit };
+      const rows = await this.#control(listControlAudit(ctx.organizationId, {
+        limit, cursor: input.cursor, method: input.method, targetId: input.targetId,
+      }));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        entries: page.map(controlAuditView),
+        nextCursor: rows.length > limit && last ? { at: last.at, id: last.id } : null,
+      };
+    });
+  }
+
   /** Stops intake only (ADR 0005): `email()` refuses the inbox; agents keep reading and acting. */
   pauseInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>> {
     return this.#call("pauseInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
@@ -544,7 +602,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         try {
           await startInboxDeletion(this.env, row.id);
         } catch (error) {
-          console.error(JSON.stringify({ event: "inbox_deletion_start_failed", inboxId: row.id, error: String(error) }));
+          log("error", "inbox_deletion_start_failed", { inboxId: row.id, error: loggedError(error) });
         }
       }
       return { ok: true, inboxId: row.id, deletedAt: deleted.deleted_at! };
@@ -892,6 +950,22 @@ const grantView = (row: Grants.GrantRow): GrantV1 => ({
   scopes: [...Grants.scopeList(row.scopes)] satisfies Array<GrantScopeV1>,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+});
+
+const controlAuditView = (row: ControlAuditRow): ControlAuditEntryV1 => ({
+  at: row.at,
+  actorUserId: row.actor_user_id,
+  actorRole: row.actor_role as ActorRole | null,
+  impersonating: row.impersonating === null ? null : row.impersonating === 1,
+  caller: row.caller,
+  requestId: row.request_id,
+  traceId: row.trace_id,
+  correlationId: row.correlation_id,
+  method: row.method,
+  targetType: row.target_type,
+  targetId: row.target_id,
+  outcome: row.outcome as ControlAuditEntryV1["outcome"],
+  details: row.details === null ? null : JSON.parse(row.details) as ControlAuditEntryV1["details"],
 });
 
 const policyActor = (ctx: ProvisioningContextV1): PolicyActor => ({

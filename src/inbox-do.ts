@@ -14,6 +14,7 @@ import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
+import { log, loggedError } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -38,6 +39,7 @@ import {
   type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
+import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -1166,7 +1168,7 @@ export class InboxDO extends DurableObject<Env> {
         deleted.push(prefix);
       } catch (error) {
         // Push only this prefix back, so one failing prefix cannot block the rest.
-        console.error(JSON.stringify({ event: "quarantine.cleanup-failed", prefix, error: String(error) }));
+        log("error", "quarantine.cleanup-failed", { prefix, error: loggedError(error) });
         failed.push(prefix);
       }
     }
@@ -1494,6 +1496,16 @@ export class InboxDO extends DurableObject<Env> {
         };
       }));
     }));
+  }
+
+  /** The act audit, newest first, for Banquinha (`inbox-audit.ts`). */
+  listActivity(query: ActivityQuery) {
+    return this.#run(readActivity(query));
+  }
+
+  /** Read counts and applied acts per UTC day and principal, for Banquinha (`inbox-audit.ts`). */
+  usage(range: UsageRange) {
+    return this.#run(readUsage(range));
   }
 
   /**

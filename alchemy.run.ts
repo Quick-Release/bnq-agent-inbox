@@ -145,7 +145,10 @@ export default Stack(
       domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
       // Mail is swept only after an hour, so every 15 minutes is enough.
       crons: ["*/15 * * * *"],
-      observability: { logs: { enabled: true, invocationLogs: true } },
+      observability: {
+        logs: { enabled: true, invocationLogs: true },
+        redactQueryString: config.redactQueryString,
+      },
       env: workerEnv,
     });
 

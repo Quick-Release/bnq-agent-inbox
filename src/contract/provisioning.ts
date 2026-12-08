@@ -239,6 +239,60 @@ export type ListGrantsInputV1 =
   | { readonly schemaVersion: 1; readonly principalId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 }
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 };
 
+/** A row's place in an audit listing, newest first: its time, then its id. */
+export interface AuditCursorV1 {
+  readonly at: number;
+  readonly id: number;
+}
+
+export const ACT_OUTCOMES = [
+  "applied",
+  "no_op",
+  "replayed",
+  "not_found",
+  "version_mismatch",
+  "idempotency_key_reused",
+  "daily_budget_exhausted",
+  "label_limit_exceeded",
+  "invalid_supersedes",
+] as const;
+/** What became of one agent act: `applied` changed the message; every other outcome changed nothing. */
+export type ActOutcomeV1 = (typeof ACT_OUTCOMES)[number];
+
+export interface ListInboxActivityInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: AuditCursorV1;
+  /** Only this principal's acts. */
+  readonly principalId?: string;
+  /** Only acts with this outcome. */
+  readonly outcome?: ActOutcomeV1;
+}
+
+/**
+ * UTC days as `YYYY-MM-DD`, both included: at most 31 days, `from` not after
+ * `to`; otherwise `invalid_input`.
+ */
+export interface GetInboxUsageInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ListControlAuditInputV1 {
+  readonly schemaVersion: 1;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: AuditCursorV1;
+  /** Only rows of this method, such as `createInbox` or a scheduled run's `purgeInbox`. */
+  readonly method?: string;
+  /** Only rows about this target: an inbox, principal or credential id, or `principalId/inboxId` for a grant. */
+  readonly targetId?: string;
+}
+
 // Outputs
 
 export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
@@ -397,6 +451,107 @@ export interface GrantListV1 {
   readonly nextCursor: GrantCursorV1 | null;
 }
 
+export const AGENT_STATES = ["new", "processed", "ignored", "needs_human"] as const;
+/** The shared state agents give a delivered message (ADR 0009). */
+export type AgentStateV1 = (typeof AGENT_STATES)[number];
+
+/** What an applied or no-op `set_state` recorded. */
+export interface SetStateDetailsV1 {
+  readonly from: AgentStateV1;
+  readonly to: AgentStateV1;
+}
+
+/** Label names an act added and removed; erasing the message empties both. */
+export interface LabelDetailsV1 {
+  readonly labelsAdded: ReadonlyArray<string>;
+  readonly labelsRemoved: ReadonlyArray<string>;
+}
+
+/** A decision's ids and its edits; never its summary or data (ADR 0009). */
+export interface DecisionDetailsV1 extends LabelDetailsV1 {
+  readonly decisionId: string;
+  readonly supersedes: string | null;
+  readonly stateFrom: AgentStateV1 | null;
+  readonly stateTo: AgentStateV1 | null;
+}
+
+interface InboxActivityFieldsV1 {
+  readonly at: number;
+  readonly principalId: string;
+  readonly keyId: string;
+  /** `null` when no delivered message matched the act. */
+  readonly messageId: string | null;
+  readonly outcome: ActOutcomeV1;
+  /** The inbox-wide change sequence an applied act took; `null` otherwise. */
+  readonly changeSequence: number | null;
+}
+
+/**
+ * One agent act on an inbox, from the act audit: no free text (ADR 0009).
+ * `details` is set for `applied` and `no_op`, `null` for every other outcome.
+ * `labels` covers every label edit, on HTTP and MCP alike.
+ */
+export type InboxActivityV1 = InboxActivityFieldsV1 & (
+  | { readonly operation: "set_state"; readonly details: SetStateDetailsV1 | null }
+  | { readonly operation: "labels"; readonly details: LabelDetailsV1 | null }
+  | { readonly operation: "record_decision"; readonly details: DecisionDetailsV1 | null }
+);
+
+export interface InboxActivityPageV1 {
+  readonly activity: ReadonlyArray<InboxActivityV1>;
+  readonly nextCursor: AuditCursorV1 | null;
+}
+
+/** Successful agent reads of one operation (such as `get_message`) by one principal on one UTC day. */
+export interface ReadUsageV1 {
+  readonly day: string;
+  readonly principalId: string;
+  readonly operation: string;
+  readonly reads: number;
+}
+
+/** Applied agent acts by one principal on one UTC day. */
+export interface ActUsageV1 {
+  readonly day: string;
+  readonly principalId: string;
+  readonly applied: number;
+}
+
+/** Only days and principals with a count appear; ordered by day, then principal (then operation). */
+export interface InboxUsageV1 {
+  readonly reads: ReadonlyArray<ReadUsageV1>;
+  readonly acts: ReadonlyArray<ActUsageV1>;
+}
+
+/** One value in a control-audit row's details: flat, never a nested object. */
+export type AuditValueV1 = string | number | boolean | null | ReadonlyArray<string>;
+
+/**
+ * One control-audit row of the organization. Calls through this entrypoint
+ * fill the actor fields; rows of background work (`caller` such as
+ * `scheduled`) leave them `null`. `details` never holds mail or secrets.
+ */
+export interface ControlAuditEntryV1 {
+  readonly at: number;
+  readonly actorUserId: string | null;
+  readonly actorRole: ActorRole | null;
+  readonly impersonating: boolean | null;
+  readonly caller: string;
+  readonly requestId: string | null;
+  readonly traceId: string | null;
+  readonly correlationId: string | null;
+  readonly method: string;
+  readonly targetType: string | null;
+  readonly targetId: string | null;
+  readonly outcome: "ok" | ErrorCode;
+  readonly details: { readonly [key: string]: AuditValueV1 } | null;
+}
+
+export interface ControlAuditPageV1 {
+  readonly entries: ReadonlyArray<ControlAuditEntryV1>;
+  readonly nextCursor: AuditCursorV1 | null;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -478,6 +633,12 @@ export interface ProvisioningMethodsV1 {
   removeGrant(ctx: ProvisioningContextV1, input: GrantRefInputV1): Promise<ProvisioningResult<{}>>;
   /** Oldest first; grants of deleted principals and on deleted inboxes never appear. */
   listGrants(ctx: ProvisioningContextV1, input: ListGrantsInputV1): Promise<ProvisioningResult<GrantListV1>>;
+  /** The inbox's act audit, newest first. `invalid_state` for a deleted inbox. */
+  listInboxActivity(ctx: ProvisioningContextV1, input: ListInboxActivityInputV1): Promise<ProvisioningResult<InboxActivityPageV1>>;
+  /** Read counts and applied acts per UTC day and principal. `invalid_state` for a deleted inbox. */
+  getInboxUsage(ctx: ProvisioningContextV1, input: GetInboxUsageInputV1): Promise<ProvisioningResult<InboxUsageV1>>;
+  /** The organization's own control-audit rows, newest first. */
+  listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -508,4 +669,7 @@ export const PROVISIONING_METHODS = {
   setGrant: "write",
   removeGrant: "write",
   listGrants: "read",
+  listInboxActivity: "read",
+  getInboxUsage: "read",
+  listControlAudit: "read",
 } as const satisfies Record<ProvisioningMethodName, "read" | "write">;

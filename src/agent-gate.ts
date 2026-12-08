@@ -11,7 +11,7 @@
  */
 import { authenticate, type AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log } from "./log.ts";
+import { type AgentRefusalKind, log } from "./log.ts";
 
 /** Every rate-limit window is 60 s, so this is never too short (research note §6). */
 export const RETRY_AFTER_SECONDS = 60;
@@ -95,19 +95,32 @@ export const authenticateRequest = async (input: GateInput, env: Env, ctx: Execu
   });
   if (result.ok) return { ok: true, principal: result.principal };
 
-  log("agent_auth_failed", { reason: result.reason });
+  log("warn", "agent_auth_failed", result.reason === "expired" || result.reason === "revoked"
+    ? { reason: result.reason, keyId: result.keyId }
+    : { reason: result.reason });
   if (ip === undefined) return { ok: false, failure: "unauthorized" };
   const { success } = await env.AUTH_FAIL_LIMIT.limit({ key: ip });
   if (!success) {
     block(ip, now);
+    log("warn", "agent_auth_blocked", { retryAfterSeconds: RETRY_AFTER_SECONDS });
     return { ok: false, failure: "too_many_requests" };
   }
   return { ok: false, failure: "unauthorized" };
 };
 
-/** Charges one request to the principal's budget on a Rate Limiting binding. */
-export const chargePrincipal = async (limiter: RateLimit, principal: AgentPrincipal): Promise<boolean> =>
-  (await limiter.limit({ key: principal.principalId })).success;
+/**
+ * Charges one request to the principal's budget on a Rate Limiting binding;
+ * a refusal is logged as `agent_refused` with `kind`.
+ */
+export const chargePrincipal = async (
+  limiter: RateLimit,
+  principal: AgentPrincipal,
+  kind: Exclude<AgentRefusalKind, "daily_budget">,
+): Promise<boolean> => {
+  const { success } = await limiter.limit({ key: principal.principalId });
+  if (!success) log("warn", "agent_refused", { principalId: principal.principalId, kind });
+  return success;
+};
 
 /**
  * Effect's encoding of a declared `HttpApi` error (`{"_tag":…}` JSON with an

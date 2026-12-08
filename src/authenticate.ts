@@ -29,9 +29,14 @@ export interface AgentPrincipal {
   readonly grants: ReadonlyArray<AgentGrant>;
 }
 
+/** Why authentication failed; a known credential no longer valid adds its public key id, for logs. */
+export type AuthFailureDetail =
+  | { readonly reason: "missing" | "malformed" | "unknown" }
+  | { readonly reason: "expired" | "revoked"; readonly keyId: string };
+
 export type AuthResult =
   | { readonly ok: true; readonly principal: AgentPrincipal }
-  | { readonly ok: false; readonly reason: AuthFailure };
+  | ({ readonly ok: false } & AuthFailureDetail);
 
 interface CredentialLookupRow {
   readonly key_id: string;
@@ -91,8 +96,8 @@ export const authenticate = async (db: D1Database, token: string, options: Authe
     return { ok: false, reason: "unknown" };
   }
   const { now } = options;
-  if (row.revoked_at !== null || row.principal_deleted_at !== null) return { ok: false, reason: "revoked" };
-  if (row.expires_at <= now) return { ok: false, reason: "expired" };
+  if (row.revoked_at !== null || row.principal_deleted_at !== null) return { ok: false, reason: "revoked", keyId: row.key_id };
+  if (row.expires_at <= now) return { ok: false, reason: "expired", keyId: row.key_id };
 
   if (row.last_used_at === null || row.last_used_at <= now - options.lastUsedWriteIntervalMs) {
     // Cheap and best effort: at most one write per credential per interval,

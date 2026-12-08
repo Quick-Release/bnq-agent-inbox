@@ -12,6 +12,7 @@ describe("stage table (ADR 0012)", () => {
       prefix: "bnq-agent-inbox-skeleton",
       testSendingSubdomain: true,
       releaseGuard: false,
+      redactQueryString: false,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });
@@ -25,6 +26,7 @@ describe("stage table (ADR 0012)", () => {
       prefix: "bnq-agent-inbox-production",
       testSendingSubdomain: false,
       releaseGuard: true,
+      redactQueryString: false,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });
