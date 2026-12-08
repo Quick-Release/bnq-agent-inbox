@@ -13,6 +13,7 @@
  * `400 bad_cursor`.
  */
 import { Option, Schema } from "effect";
+import { canonicalJson } from "./canonical-json.ts";
 
 /**
  * What a cursor is for: `list` (newest first, `s` a delivery sequence),
@@ -39,10 +40,6 @@ const CursorJson = Schema.Struct({
 });
 
 const decodeCursorJson = Schema.decodeUnknownOption(CursorJson);
-
-/** The filters with keys sorted, so equal queries compare equal. */
-const canonical = (filters: CursorFilters) =>
-  JSON.stringify(Object.fromEntries(Object.entries(filters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 
 const toBase64Url = (text: string) => {
   let binary = "";
@@ -76,7 +73,7 @@ export const encodeCursor = (scope: CursorScope, position: number | CursorPositi
   const { sequence, offset } = typeof position === "number" ? { sequence: position, offset: undefined } : position;
   const o = offset === undefined ? "" : `,"o":${offset}`;
   return toBase64Url(
-    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":${canonical(scope.filters)}${o}}`,
+    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":${canonicalJson(scope.filters)}${o}}`,
   );
 };
 
@@ -99,7 +96,7 @@ export const readCursorPosition = (cursor: string, scope: CursorScope): Option.O
   }
   return decodeCursorJson(json).pipe(
     Option.filter((decoded) =>
-      decoded.i === scope.inboxId && decoded.k === scope.kind && canonical(decoded.f) === canonical(scope.filters)
+      decoded.i === scope.inboxId && decoded.k === scope.kind && canonicalJson(decoded.f) === canonicalJson(scope.filters)
     ),
     Option.map((decoded) => ({ sequence: decoded.s, offset: decoded.o })),
   );
