@@ -2,7 +2,8 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
-import { fakeDoh } from "./test/fake-doh.ts";
+import { TEST_DNS_READ_TOKEN, TEST_ZONE_ID, TEST_ZONE_RECORDS } from "./test/dns-zone.ts";
+import { fakeDnsRecordsApi } from "./test/fake-dns-records.ts";
 
 /** `InboxRefusalCode` in `src/inbox-do.ts`, which this Node-side config cannot import (it needs `cloudflare:workers`). */
 const INBOX_REFUSALS: ReadonlySet<string> = new Set(["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"]);
@@ -25,8 +26,8 @@ export default defineConfig(async () => {
         wrangler: { configPath: "./wrangler.test.jsonc" },
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations, INGESTION_LIMITS: ingestionLimits, IDENTITY_LIMITS: identityLimits, AGENT_ACTION_LIMITS: agentActionLimits },
-          // Tests never reach a real resolver: DNS-over-HTTPS answers come from a fake.
-          serviceBindings: { DNS_RESOLVER: fakeDoh },
+          // Tests never reach Cloudflare: the host check asks a fake DNS records API (test/dns-zone.ts).
+          serviceBindings: { DNS_RECORDS_API: fakeDnsRecordsApi({ zoneId: TEST_ZONE_ID, token: TEST_DNS_READ_TOKEN, records: TEST_ZONE_RECORDS }) },
           // The same limiter as the Alchemy stack, from the same configuration.
           ratelimits: {
             INBOX_RATE_LIMIT: {

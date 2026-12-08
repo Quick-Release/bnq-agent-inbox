@@ -62,11 +62,29 @@ subdomains (for example `client-a-cms.bnq.pt`, `client-b-cms.bnq.pt`, `admin.bnq
   for `bnq.pt`. Names are compared on a skeleton (dots and hyphens removed,
   `0`→`o`, `1` and `i`→`l`, `rn`→`m`, `vv`→`w`; `i` was added when building
   it, so that `adm1n` meets `admin`), against reserved names only.
-  Host names on `bnq.pt` are caught by a DNS-over-HTTPS lookup of
-  `<name>.bnq.pt` when an inbox is created, since client sites exist only as
-  DNS records today; any A, AAAA or CNAME record makes the name reserved, and
-  a failed lookup fails the create (closed: an address can never be taken
-  back). `isAddressAvailable` runs the same checks for Banquinha. A table that Banquinha feeds through an RPC waits until
+  Names of **hosts** on `bnq.pt` are caught by a lookup of the zone's DNS
+  records when an inbox is created, since client sites exist only as DNS
+  records today; a failed lookup fails the create (closed: an address can
+  never be taken back). `isAddressAvailable` runs the same checks for
+  Banquinha.
+  (Amended after #49, 2026-12-08.) The first check asked DNS-over-HTTPS for
+  A, AAAA and CNAME answers at `<name>.bnq.pt`. On a zone with a wildcard
+  record every name answers, so every create was refused (found on
+  `quickcloud.dev`, which has a proxied `*.quickcloud.dev`). Public DNS cannot
+  tell a proxied explicit record from a proxied wildcard: both answer with
+  Cloudflare anycast addresses. So the check now asks the **Cloudflare DNS
+  records API** of the mail zone (`GET /zones/{zone_id}/dns_records`): a name
+  is a host when the zone has a record of **any type** at `<name>.bnq.pt`
+  (`name.exact`) or at any name below it (`name.endswith=.<name>.bnq.pt`).
+  Wildcard records are stored under the name `*.bnq.pt`, so they never
+  match, and a name that resolves only through a wildcard is not a host
+  (GLOSSARY.md). Each question asks for one record, so an empty answer does
+  not depend on paging. An API error, non-2xx answer (rate limiting
+  included) or timeout fails closed, as before. The Worker reads the zone id
+  from `MAIL_ZONE_ID`, a plain variable, and a DNS-read token from Secrets
+  Store (ADR 0008, the named exception for this token).
+
+  A table that Banquinha feeds through an RPC waits until
   Banquinha creates sites in code. Local parts are 3 to 40 characters of
   `a-z`, `0-9`, `.` and `-`, with no leading, trailing or double dot; one
   address per inbox, no rename, no aliases (changing the address means a new

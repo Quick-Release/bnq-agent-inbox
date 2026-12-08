@@ -174,11 +174,13 @@ specs build on it rather than starting over.
       a real orphan (needs raw mail over an hour old with no message), the
       rate limit tripping, DO alarms (only quarantine clean-up sets one; no
       mail was quarantined) and the full-budget release CPU.
-- [ ] **DNS wildcards and the address check.** On a zone with a wildcard
-      record every inbox name is `reserved` (the ADR 0001 DoH check sees the
-      wildcard's answer). `quickcloud.dev` has one; `bnq.pt` has none today
-      (a random name is NXDOMAIN). Decide how the check treats wildcards
-      before anyone adds one to `bnq.pt`.
+- [x] **DNS wildcards and the address check.** On a zone with a wildcard
+      record every inbox name was `reserved` (the ADR 0001 DoH check saw the
+      wildcard's answer). Decided in #49: the check asks the Cloudflare DNS
+      records API, and a wildcard-only name is not a host (ADR 0001 and
+      ADR 0008 amended 2026-12-08). **Each stage needs its DNS-read token**
+      in Secrets Store before it deploys (`skeleton`:
+      `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`).
 
 ## Deferred (reminder issues)
 
@@ -255,3 +257,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | Agent API unit grilled (spec #36, tickets #37–#47, ADR 0009) and implemented on `feat/implement-spec-36` (draft PR #48, not deployed); `/code-review` fixes on `feat/spec-36-review-fixes`: reuse of an expired idempotency key, fixed unknown-tool MCP error, grant before `Idempotency-Key`, ADR 0003 types, `zod` dropped, duplication removed; 38 test files, 616 tests | (this commit) |
 | 2026-12-08 | First Agent API deploy to test: stage `skeleton` on `quickcloud.dev`, agent API bound to `agent-inbox.quickcloud.dev` (Alchemy custom domain), left running. Email Routing enabled on the zone (~10:51 UTC; `MX 10 mail.quickcloud.dev` deleted, Cloudflare added `route1-3` MX, apex SPF and DKIM). The zone's `*.quickcloud.dev` wildcard made every inbox name `reserved`; the record was deleted and restored twice (11:18:57.6–11:19:30.9 UTC, inbox not created because the resolver still answered from cache; 11:20:00.8–11:20:07.0 UTC, after waiting for NXDOMAIN on a fresh canary name, `smoke-inbox@` created), restored identical in every field but its id. Real mail (one with an attachment, one to a `+tag` address in mixed case, one to an unknown address), 21/21 HTTP checks and 21/21 MCP checks on both lanes; `needsHuman` through the binding. Smoke credentials revoked, caller Worker deleted, minted tokens revoked; smoke scripts kept in `spikes/deploy-smoke-caller/` | (this commit) |
 | 2026-12-08 | PRs #48 and #50 merged; #36 and #37–#47 closed; Agent API unit set to **shipped**; #49 filed (DNS wildcards); next up research step 6 | (this commit) |
+| 2026-12-08 | #49 built on `fix/wildcard-host-check`: the address check asks the Cloudflare DNS records API instead of DoH (any record at or below the name; wildcards never match); `DNS_RESOLVER` removed; `DNS_READ_TOKEN` from Secrets Store and `MAIL_ZONE_ID` bound; `mint-token.mjs --no-expiry`; ADRs 0001 and 0008 amended. Not deployed | (this commit) |
