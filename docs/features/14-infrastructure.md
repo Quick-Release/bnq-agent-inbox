@@ -48,7 +48,9 @@ How to deploy, as done that day:
    Routing Rules Read/Write, Zone Settings Read/Write, Workers Routes
    Read/Write. That token was enough for the custom domain. Since #49,
    include Secrets Store Read/Write too (to copy the DNS-read token and bind
-   it).
+   it), and since #72 Notifications Write (the alerts: Monitors, the Issues
+   policy and automation). The current lists are `DEPLOY_TOKENS` in
+   `stages.ts`.
    Before a stage's first deploy, mint its DNS-read token and copy it to
    Secrets Store (`docs/agents/cloudflare-credentials.md`); the deploy fails
    without it.
