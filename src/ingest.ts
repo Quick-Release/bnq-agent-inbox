@@ -10,7 +10,7 @@ import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
-import { log } from "./log.ts";
+import { log, loggedError } from "./log.ts";
 import { messageIdFromRawKey, messagePrefix, rawKey } from "./mail-keys.ts";
 import { deletePrefix, encodeRawMailMetadata } from "./mail-storage.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
@@ -34,7 +34,7 @@ const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
 export const handleEmail = async (message: ForwardableEmailMessage, env: Env): Promise<void> => {
   const started = Date.now();
   if (message.rawSize > env.INGESTION_LIMITS.sizeCapBytes) {
-    log("email.rejected", { to: message.to, rawSize: message.rawSize, reason: "size_cap" });
+    log("info", "email.rejected", { reason: "size_cap" });
     message.setReject("Message too large");
     return;
   }
@@ -44,19 +44,19 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     ? await Effect.runPromise(lookupAddress(recipient.localPart).pipe(Effect.provide(ControlLayer(env.CONTROL))))
     : undefined;
   if (!recipient || !address || address.status !== "active") {
-    log("email.rejected", { to: message.to, known: Boolean(address) });
+    log("info", "email.rejected", address ? { inboxId: address.inbox_id, reason: "address_inactive" } : { reason: "unknown_address" });
     message.setReject(ADDRESS_REJECT_REASON);
     return;
   }
 
   const { success } = await env.INBOX_RATE_LIMIT.limit({ key: address.inbox_id });
   if (!success) {
-    log("email.deferred", { to: message.to, inboxId: address.inbox_id, reason: "rate_limit" });
+    log("warn", "email.deferred", { inboxId: address.inbox_id, reason: "rate_limit" });
     // Email Routing answers a throw with `421 4.3.0`, so the sender retries.
     throw new Error("Inbox rate limit exceeded");
   }
   if (address.over_quota) {
-    log("email.deferred", { to: message.to, inboxId: address.inbox_id, reason: "storage_quota" });
+    log("warn", "email.deferred", { inboxId: address.inbox_id, reason: "storage_quota" });
     throw new Error("Inbox storage quota exceeded");
   }
 
@@ -88,21 +88,21 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
       message.raw.pipeTo(fixed.writable),
     ]);
   } catch (error) {
-    log("email.deferred", { to: message.to, rawSize: message.rawSize, error: String(error) });
+    log("error", "email.deferred", { inboxId: address.inbox_id, reason: "r2_write", rawSize: message.rawSize, error: loggedError(error) });
     throw error;
   }
   try {
     await env.INGEST.send(pointer, { contentType: "json" });
   } catch (error) {
-    log("email.deferred", { to: message.to, r2Key, rawSize: message.rawSize, error: String(error) });
+    log("error", "email.deferred", { inboxId: address.inbox_id, r2Key, reason: "queue_send", error: loggedError(error) });
     try {
       await env.MAIL.delete(r2Key);
     } catch (cleanupError) {
-      log("email.raw-cleanup-failed", { r2Key, error: String(cleanupError) });
+      log("error", "email.raw-cleanup-failed", { inboxId: address.inbox_id, r2Key, error: loggedError(cleanupError) });
     }
     throw error;
   }
-  log("email.accepted", { to: message.to, inboxId: address.inbox_id, r2Key, rawSize: message.rawSize, ms: Date.now() - started });
+  log("info", "email.accepted", { inboxId: address.inbox_id, r2Key, rawSize: message.rawSize, ms: Date.now() - started });
 };
 
 const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
@@ -114,13 +114,13 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
   if (!inbox || inbox.status === "deleted") {
     // In-flight mail must not repopulate a deleted inbox (ADR 0005).
     await deletePrefix(env.MAIL, messagePrefix(body.inboxId, id));
-    log("consume.inbox-deleted", { inboxId: body.inboxId, r2Key: body.r2Key });
+    log("info", "consume.inbox-deleted", { inboxId: body.inboxId, r2Key: body.r2Key });
     return;
   }
   if (inbox.status !== "active") {
     // A paused inbox keeps accepted mail: the raw object stays in R2 and the
     // reconciliation sweep stores it once the inbox is active again.
-    log("consume.inbox-inactive", { inboxId: body.inboxId, status: inbox.status, r2Key: body.r2Key });
+    log("info", "consume.inbox-inactive", { inboxId: body.inboxId, status: inbox.status, r2Key: body.r2Key });
     return;
   }
   const stub = inboxStub(env, body.inboxId);
@@ -129,7 +129,7 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
   for (const prefix of result.cleanupPrefixes) await deletePrefix(env.MAIL, prefix);
   await publishInboxQuota(env.CONTROL, body.inboxId, inbox.quota_revision, result.quota);
   const { stored, duplicateOf, quota } = result;
-  log("consume.stored", { inboxId: body.inboxId, id, stored, duplicateOf, quota, lagMs: Date.now() - body.receivedAt });
+  log("info", "consume.stored", { inboxId: body.inboxId, id, stored, duplicateOf, quota, lagMs: Date.now() - body.receivedAt });
 };
 
 const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: ReturnType<typeof inboxStub>) => {
@@ -158,7 +158,8 @@ const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: R
   const outcome = await parseMessage(rawBuffer);
   const text = outcome.ok ? outcome.text : undefined;
   const bodyText = text === undefined ? null : utf8Prefix(text, MAX_STORED_TEXT_BYTES);
-  log("consume.parsed", {
+  log("info", "consume.parsed", {
+    inboxId: body.inboxId,
     rawSize: body.rawSize,
     unparsed: outcome.ok ? null : outcome.unparsed,
     attachments: outcome.ok ? outcome.email.attachments.length : null,
@@ -205,7 +206,7 @@ export const handleQueue = async (batch: MessageBatch<IngestMessage>, env: Env):
       await Effect.runPromise(
         recordDeadLetter(batch.queue, msg.body, msg.attempts).pipe(Effect.provide(ControlLayer(env.CONTROL))),
       );
-      log("dlq.recorded", { body: msg.body, attempts: msg.attempts });
+      log("error", "dlq.recorded", { inboxId: msg.body.inboxId, r2Key: msg.body.r2Key, attempts: msg.attempts });
       msg.ack();
     }
     return;
@@ -216,7 +217,7 @@ export const handleQueue = async (batch: MessageBatch<IngestMessage>, env: Env):
       await consumeOne(msg.body, env);
       msg.ack();
     } catch (error) {
-      log("consume.failed", { r2Key: msg.body.r2Key, attempts: msg.attempts, error: String(error) });
+      log("error", "consume.failed", { inboxId: msg.body.inboxId, r2Key: msg.body.r2Key, attempts: msg.attempts, error: loggedError(error) });
       msg.retry({ delaySeconds: 5 });
     }
   }

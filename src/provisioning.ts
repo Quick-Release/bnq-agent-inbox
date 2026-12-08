@@ -83,6 +83,7 @@ import type { Env } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
+import { log, loggedError } from "./log.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -220,7 +221,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       try {
         await Effect.runPromise(recordAudit(row).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
       } catch (error) {
-        console.error(JSON.stringify({ event: "control_audit_failed", method, outcome: row.outcome, error: String(error) }));
+        log("error", "control_audit_failed", { method, outcome: row.outcome, error: loggedError(error) });
       }
     }
     return result;
@@ -250,7 +251,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     try {
       return await run({ ctx, input, note, auditRow });
     } catch (error) {
-      console.error(JSON.stringify({ event: "provisioning_failed", method, error: String(error) }));
+      log("error", "provisioning_failed", { method, error: loggedError(error) });
       return fail("unavailable", "temporarily unavailable; retry");
     }
   }
@@ -294,7 +295,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       return await hostLookup(this.env).isHost(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
     } catch (error) {
       if (!(error instanceof HostLookupFailed)) throw error;
-      console.error(JSON.stringify({ event: "host_lookup_failed", method, error: error.message }));
+      log("error", "host_lookup_failed", { method, error: loggedError(error) });
       return LOOKUP_FAILED;
     }
   }
@@ -601,7 +602,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         try {
           await startInboxDeletion(this.env, row.id);
         } catch (error) {
-          console.error(JSON.stringify({ event: "inbox_deletion_start_failed", inboxId: row.id, error: String(error) }));
+          log("error", "inbox_deletion_start_failed", { inboxId: row.id, error: loggedError(error) });
         }
       }
       return { ok: true, inboxId: row.id, deletedAt: deleted.deleted_at! };

@@ -14,6 +14,7 @@ import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
+import { log, loggedError } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -1167,7 +1168,7 @@ export class InboxDO extends DurableObject<Env> {
         deleted.push(prefix);
       } catch (error) {
         // Push only this prefix back, so one failing prefix cannot block the rest.
-        console.error(JSON.stringify({ event: "quarantine.cleanup-failed", prefix, error: String(error) }));
+        log("error", "quarantine.cleanup-failed", { prefix, error: loggedError(error) });
         failed.push(prefix);
       }
     }

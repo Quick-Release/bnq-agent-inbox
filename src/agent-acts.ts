@@ -78,7 +78,7 @@ export const fingerprint = async (operation: string, messageId: string, input: u
  */
 export const authorizeAct = (principal: AgentPrincipal, env: Env, inboxId: string) =>
   Effect.gen(function* () {
-    if (!(yield* Effect.promise(() => chargePrincipal(env.AGENT_ACT_LIMIT, principal)))) {
+    if (!(yield* Effect.promise(() => chargePrincipal(env.AGENT_ACT_LIMIT, principal, "act_rate")))) {
       return yield* new RateLimited({ retry_after_seconds: RETRY_AFTER_SECONDS });
     }
     yield* requireActGrant(principal, inboxId);

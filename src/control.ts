@@ -262,7 +262,7 @@ export const updateInboxPurpose = (inboxId: string, purpose: string, audit: Audi
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organization_id: string; status: string; quota_revision: number; provisioned_at: number | null }>`
+    const rows = yield* sql<{ organization_id: string; status: "active" | "paused" | "deleted"; quota_revision: number; provisioned_at: number | null }>`
       SELECT organization_id, status, quota_revision, provisioned_at FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });

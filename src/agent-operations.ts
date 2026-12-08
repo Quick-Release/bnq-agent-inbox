@@ -42,6 +42,7 @@ import {
   type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type DecisionPage, inboxStub, isInboxRefusal, type ListQuery, type SearchQuery } from "./inbox-do.ts";
+import { log } from "./log.ts";
 import {
   AgentAttachment,
   AgentDecision,
@@ -637,6 +638,9 @@ const submitAct = <A extends object, R extends PlanRefusal = never>(
       limits: env.AGENT_ACTION_LIMITS,
     };
     const outcome = yield* callInbox(env, target.inboxId, (inbox) => call(inbox, request) as Promise<ActOutcome<A, R>>);
+    if (!outcome.ok && outcome.failure === "daily_budget_exhausted") {
+      log("warn", "agent_refused", { principalId: principal.principalId, kind: "daily_budget" });
+    }
     return yield* settleAct(outcome);
   });
 

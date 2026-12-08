@@ -19,6 +19,12 @@ interface StageRow {
   readonly testSendingSubdomain: boolean;
   /** Deploy only from a clean `main` at a commit whose CI passed (`production-guard.ts`). */
   readonly releaseGuard: boolean;
+  /**
+   * Drop query strings (search text `q`, `from=`) from invocation logs and
+   * traces. Off by default; invocation logs stay on either way (ADR 0011).
+   * The switch to flip if the lawyer/DPO objects to keeping them 7 days.
+   */
+  readonly redactQueryString: boolean;
 }
 
 const STAGES = {
@@ -28,6 +34,7 @@ const STAGES = {
     prefix: "bnq-agent-inbox-skeleton",
     testSendingSubdomain: true,
     releaseGuard: false,
+    redactQueryString: false,
   },
   production: {
     mailDomain: "bnq.pt",
@@ -35,6 +42,7 @@ const STAGES = {
     prefix: "bnq-agent-inbox-production",
     testSendingSubdomain: false,
     releaseGuard: true,
+    redactQueryString: false,
   },
 } as const satisfies Record<string, StageRow>;
 
