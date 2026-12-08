@@ -22,6 +22,7 @@ import {
   createActTables,
   decisionMutation,
   labelsMutation,
+  pruneActBudget,
   readDecisions,
   readLabels,
   runAct,
@@ -330,6 +331,8 @@ export interface MaintenanceResult {
  * already exists, while key-value storage needs none.
  */
 const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
+/** The readers of the unrecorded ids: their access records went with the messages. */
+const UNRECORDED_READERS_KEY = "erasure.unrecorded-readers";
 
 export interface ErasureResult {
   readonly erased: number;
@@ -817,7 +820,7 @@ const messagesPastRetention = Effect.fnUntraced(function* (cutoff: number, limit
 /**
  * The inbox's own records past their service-wide periods (ADR 0010), at most
  * `rowsPerRun` per table: act audit rows by act time, read counters by UTC
- * day and expired idempotency keys, and the acting user's id in old
+ * day, expired idempotency keys and daily act-budget rows, and the acting user's id in old
  * sender-policy changes is replaced by `REMOVED_ACTING_USER`.
  */
 const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: MaintenancePolicy) {
@@ -834,6 +837,8 @@ const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: Main
   const idempotencyKeys = yield* sql<{ idem_key: string }>`DELETE FROM idempotency_keys WHERE (principal_id, idem_key) IN (
       SELECT principal_id, idem_key FROM idempotency_keys WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${rowsPerRun})
     RETURNING idem_key`;
+  // The act pipeline sweeps budget rows too, but only when an act comes.
+  const actBudget = yield* pruneActBudget(now, rowsPerRun);
   // Ids rise with change time, so the oldest changes come first; the table is small.
   const policyChangeActingUsers = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET actor_user_id = ${REMOVED_ACTING_USER}
     WHERE id IN (SELECT id FROM sender_policy_changes
@@ -844,6 +849,7 @@ const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: Main
     actAudit: actAudit.length,
     readCounters: readCounters.length,
     idempotencyKeys: idempotencyKeys.length,
+    actBudget,
     policyChangeActingUsers: policyChangeActingUsers.length,
   };
 });
@@ -1227,6 +1233,14 @@ export class InboxDO extends DurableObject<Env> {
               stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota),
               cleanupPrefixes: yield* readCleanupPrefixes(input.id, existing.body_dropped ? input.r2Key : undefined),
             };
+            // A cleanup record without a row is a deleted message (retention or
+            // erasure) whose R2 content is still waiting for the alarm: a replayed
+            // pointer must not store it again, and can finish the cleanup itself.
+            const prefix = prefixFromRawKey(input.r2Key);
+            const [deleted] = yield* sql`SELECT 1 FROM quarantine_cleanup WHERE prefix = ${prefix}`;
+            if (deleted) return {
+              stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota), cleanupPrefixes: [prefix],
+            };
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
@@ -1350,7 +1364,9 @@ export class InboxDO extends DurableObject<Env> {
         const batch = JSON.stringify(ids.slice(offset, offset + batchSize));
         const rows = yield* sql<{ id: string }>`
           SELECT candidate.value AS id FROM json_each(${batch}) AS candidate
-          WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = candidate.value)`;
+          WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = candidate.value)
+            -- Deleted, its R2 content waiting for the cleanup alarm: not missing.
+            AND NOT EXISTS (SELECT 1 FROM quarantine_cleanup WHERE substr(prefix, -length(candidate.value) - 1) = candidate.value || '/')`;
         for (const { id } of rows) missing.push(id);
       }
       return missing;
@@ -1666,10 +1682,11 @@ export class InboxDO extends DurableObject<Env> {
    * their readers, clears label names in their act-audit rows, then deletes
    * them through `deleteMessages`; the cleanup alarm deletes their R2 content.
    *
-   * The erased ids are also kept here until `erasuresRecorded` confirms the
-   * ledger holds them, and `unrecorded` returns every id so kept: a repeated
-   * by-sender call resolves to no ids, so without this a failed ledger write
-   * would lose them for good.
+   * The erased ids and their readers are also kept here until
+   * `erasuresRecorded` confirms the ledger holds them, and `unrecorded` and
+   * `readers` return every id and reader so kept: a repeated by-sender call
+   * resolves to no ids, and the access records are gone, so without this a
+   * failed ledger write would lose both for good.
    */
   eraseMessages(target: ErasureTarget, batch: number, quota: IngestionLimits["storageQuota"]): Promise<ErasureResult> {
     const storage = this.ctx.storage;
@@ -1678,12 +1695,14 @@ export class InboxDO extends DurableObject<Env> {
       return yield* sql.withTransaction(Effect.gen(function* () {
         const recheckAt = Date.now();
         const { ids, skipped, more } = yield* erasableMessages(target, batch);
-        const readers = yield* readersOf(ids);
+        const newReaders = yield* readersOf(ids);
         yield* clearAuditLabels(ids);
         const erased = yield* deleteMessages(ids, recheckAt);
         if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
         const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
+        const readers = [...storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [], ...newReaders];
         if (ids.length > 0) storage.kv.put(UNRECORDED_ERASURES_KEY, unrecorded);
+        if (newReaders.length > 0) storage.kv.put(UNRECORDED_READERS_KEY, readers);
         return { erased, skipped, more, readers, unrecorded, quota: yield* refreshQuotaState(quota) };
       }));
     }));
@@ -1696,6 +1715,10 @@ export class InboxDO extends DurableObject<Env> {
     const left = (this.ctx.storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? []).filter((id) => !recorded.has(id));
     if (left.length > 0) this.ctx.storage.kv.put(UNRECORDED_ERASURES_KEY, left);
     else this.ctx.storage.kv.delete(UNRECORDED_ERASURES_KEY);
+    const readersLeft = (this.ctx.storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [])
+      .filter(({ messageId }) => !recorded.has(messageId));
+    if (readersLeft.length > 0) this.ctx.storage.kv.put(UNRECORDED_READERS_KEY, readersLeft);
+    else this.ctx.storage.kv.delete(UNRECORDED_READERS_KEY);
   }
 
   /**

@@ -591,8 +591,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   /**
    * Erases by ids or by sender, at most `ERASE_BATCH` per call (ADR 0010),
    * then records the erased ids in the erasure ledger. A failed ledger write
-   * answers `unavailable`: the repeated call erases nothing more and writes
-   * the ids the Durable Object still holds as unrecorded. The audit holds
+   * answers `unavailable`: the repeated call erases nothing more, writes the
+   * ids the Durable Object still holds as unrecorded and returns their
+   * readers. The audit holds
    * counts, never the sender.
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>> {

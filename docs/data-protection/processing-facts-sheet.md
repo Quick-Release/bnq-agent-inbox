@@ -88,7 +88,7 @@ confirm)**.
 | Read counters | 90 days | Their UTC day | `retentionLimits.servicePeriodsDays.readCounters` | Scheduled run, maintenance call |
 | Acting user id in sender-policy changes (the change itself stays while the inbox lives) | 365 days | The change | `retentionLimits.servicePeriodsDays.policyChangeActingUser` | Scheduled run replaces it with `removed` |
 | Control audit rows | 365 days | Each call | `retentionLimits.servicePeriodsDays.controlAudit` | Scheduled run, control-plane job |
-| Dead letters | 14 days | Arrival in the dead-letter queue | `retentionLimits.servicePeriodsDays.deadLetters` | Scheduled run, control-plane job; also deleted with their inbox |
+| Dead letters | 14 days | Arrival in the dead-letter queue | `retentionLimits.servicePeriodsDays.deadLetters` | Scheduled run, control-plane job; also deleted with their inbox, and one arriving after its inbox was deleted is not stored |
 | Name, description, label and token hash of deleted principals and ended credentials | 365 days | The principal's deletion; the credential's revocation or expiry, whichever is first | `retentionLimits.servicePeriodsDays.endedPrincipalsAndCredentials` | Scheduled run anonymises them; the rows stay |
 | Orphaned raw mail (accepted but never stored by its inbox) | 14 days | Arrival | `retentionLimits.servicePeriodsDays.orphanedRawMail` | Scheduled run, control-plane job |
 | R2 backstop: any mail object | 760 days | Upload | `retentionLimits.storageBackstopDays` | The mail bucket's one lifecycle rule (`mailBackstopRule`) |
@@ -159,7 +159,7 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 | Scheduled run interval | 15 minutes | Cron in `alchemy.run.ts` |
 | Reconciliation records (R2 keys, ids only) | 7 days plus 1 hour | Code constants in `src/reconcile.ts`; records of orphaned mail stay until the orphan step deletes the mail |
 | Search snapshots (delivery sequences only) | 1 hour | Code constant in `src/inbox-do.ts` |
-| Daily act budget rows (principal, day, count) | 1 day after their day | Code in `src/inbox-acts.ts` |
+| Daily act budget rows (principal, day, count) | 1 day after their day | Code in `src/inbox-acts.ts`; swept by each act and by the scheduled run's maintenance call |
 | Failed-authentication IP block | 60 seconds | Code constant in `src/agent-gate.ts`; isolate memory only |
 | Half-created inbox abandoned | 1 day | Code constant in `src/scheduled.ts` |
 | Breach notice to the organization (promise) | 48 hours | ADR 0010 |

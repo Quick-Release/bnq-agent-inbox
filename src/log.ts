@@ -54,6 +54,8 @@ export interface InboxPruningCounts {
   readonly actAudit: number;
   readonly readCounters: number;
   readonly idempotencyKeys: number;
+  /** Daily act-budget rows. */
+  readonly actBudget: number;
   /** Sender-policy changes whose acting user's id was replaced. */
   readonly policyChangeActingUsers: number;
 }

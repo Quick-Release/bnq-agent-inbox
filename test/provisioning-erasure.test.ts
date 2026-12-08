@@ -16,7 +16,7 @@ import { messageIdFromRawKey, messagePrefix } from "../src/mail-keys.ts";
 import { decisionHttp, labelsHttp } from "./agent-act-helpers.ts";
 import { agent, freshIp, freshOrganization, HOST, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, mailWithAttachments, NOT_FOUND, outward, plainMail, SENDER } from "./agent-mail-helpers.ts";
-import { acceptAndConsume, inboxIdOf } from "./mail-test-helpers.ts";
+import { acceptAndConsume, consume, inboxIdOf } from "./mail-test-helpers.ts";
 import { contextFor, type TestOrganization } from "./provisioning-test-helpers.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -265,6 +265,35 @@ describe("the erasure audit", () => {
   });
 });
 
+describe("a replayed queue pointer after erasure", () => {
+  it("stores nothing again, though the raw mail waits in R2 for the cleanup alarm, and finishes the cleanup", async () => {
+    const inbox = await erasableInbox();
+    const pointer = await acceptAndConsume(inbox.address, plainMail(inbox.address, "Jane", "Body"));
+    const id = messageIdFromRawKey(pointer.r2Key)!;
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, messageIds: [id] }))).toMatchObject({ erased: 1 });
+    expect(await r2Objects(inbox.id, id)).toBe(1);
+    // Being deleted is not missing: the reconciliation sweep must not re-enqueue it.
+    expect(await inboxStub(env, inbox.id).missingMessages([id])).toEqual([]);
+
+    expect((await consume(pointer)).explicitAcks).toHaveLength(1);
+
+    expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages).toEqual([]);
+    expect(await inbox.org.getInboxStatus(inbox.id)).toMatchObject({ delivered: { messages: 0, bytes: 0 } });
+    expect(await r2Objects(inbox.id, id)).toBe(0);
+  });
+});
+
+describe("a sender that is not an address", () => {
+  it.each(["   ", "", "no-at-sign", " @ "])("refuses %j for both methods", async (sender) => {
+    const inbox = await erasableInbox();
+    await deliverRaw(inbox.address, plainMail(inbox.address, "Kept", "Body"));
+    const invalid = { ok: false, error: { code: "invalid_input" } };
+    expect(await inbox.erasure.findMessages({ inboxId: inbox.id, sender })).toMatchObject(invalid);
+    expect(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender })).toMatchObject(invalid);
+    expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages).toHaveLength(1);
+  });
+});
+
 describe("repeating an erasure", () => {
   it("erases nothing more, skips what is gone and writes no second ledger entry", async () => {
     const inbox = await erasableInbox();
@@ -312,9 +341,12 @@ describe("paging", () => {
 });
 
 describe("a failed ledger write", () => {
-  it("answers unavailable after the erasure, and the repeated call records the ids it erased", async () => {
+  it("answers unavailable after the erasure, and the repeated call records the ids it erased and returns their readers", async () => {
     const inbox = await erasableInbox();
+    const reader = await agent(inbox.org);
+    ok(await inbox.org.setGrant(reader.principalId, inbox.id, ["read"]));
     const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Jane", "Body"));
+    expect((await get(reader.token, `/v1/inboxes/${inbox.id}/messages/${id}`)).status).toBe(200);
     // The ledger is unwritable for the first call only.
     await env.CONTROL.exec("ALTER TABLE erasure_ledger RENAME TO erasure_ledger_away");
     const failed = await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })
@@ -324,12 +356,16 @@ describe("a failed ledger write", () => {
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages).toEqual([]);
     expect(await ledgerOf(inbox.id)).toEqual([]);
 
-    // The by-sender retry resolves to nothing, yet records what the first call erased.
+    // The by-sender retry resolves to nothing, yet records what the first call
+    // erased and returns its readers, whose access records went with the mail.
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toEqual({
+      ok: true, erased: 0, skipped: 0, more: false,
+      readers: [{ messageId: id, principalId: reader.principalId, firstAt: expect.any(Number), lastAt: expect.any(Number) }],
+    });
+    expect((await ledgerOf(inbox.id)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([[id]]);
+    // Once recorded, never again, and its readers are not returned again.
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
       .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false });
-    expect((await ledgerOf(inbox.id)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([[id]]);
-    // Once recorded, never again.
-    ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }));
     expect(await ledgerOf(inbox.id)).toHaveLength(1);
   });
 });

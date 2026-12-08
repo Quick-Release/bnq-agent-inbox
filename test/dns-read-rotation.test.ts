@@ -146,15 +146,45 @@ describe("DNS-read token rotation", () => {
     }
   });
 
-  it("still revokes the new token and keeps the first failure when putting the old one back fails", async () => {
-    const { cloudflare, old, ports, request } = setup();
+  it("keeps the new token live and keeps the first failure when putting the old one back in Secrets Store fails", async () => {
+    const { cloudflare, old, vault, ports, request } = setup();
     cloudflare.failNext("PATCH", /\/secrets\/[^/]+$/, 1);
 
     const error = await rotateDnsReadToken({ ...request, checkHost: "no-record.example.test" }, ports).then(() => undefined, (e: unknown) => e as Error);
 
     expect(error?.message).toMatch(/no-record\.example\.test/);
     expect(error?.message).toMatch(/copy the old value back to Secrets Store/);
-    expect(cloudflare.tokens.filter((t) => !t.revoked)).toEqual([old]);
+    // The Worker still reads the new token from Secrets Store: revoking it would break the host check.
+    const fresh = cloudflare.tokens.find((t) => t.value === cloudflare.storeValue(NAME));
+    expect(fresh).toBeDefined();
+    expect(fresh).not.toBe(old);
+    expect(fresh!.revoked).toBe(false);
+    expect(old.revoked).toBe(false);
+    expect(error?.message).toMatch(new RegExp(`then revoke the new token ${fresh!.id}`));
+    expect(vault.get(NAME)).toBe(old.value);
+  });
+
+  it("keeps the new token live when putting the old value back in Sigillo fails", async () => {
+    const { cloudflare, old, ports, request } = setup();
+    let sets = 0;
+    const failingSecondSet: RotationPorts = {
+      ...ports,
+      vault: { ...ports.vault, set: async (name, value) => {
+        // The first set saves the new value; the second, the rollback, fails.
+        if (++sets === 2) throw new Error("Sigillo unavailable");
+        await ports.vault.set(name, value);
+      } },
+    };
+
+    const error = await rotateDnsReadToken({ ...request, checkHost: "no-record.example.test" }, failingSecondSet).then(() => undefined, (e: unknown) => e as Error);
+
+    expect(error?.message).toMatch(/Sigillo unavailable/);
+    expect(cloudflare.storeValue(NAME)).toBe(old.value);
+    // Sigillo still holds the new value, so the new token stays live until that is fixed by hand.
+    const fresh = cloudflare.tokens.find((t) => t.name === "bnq-agent-inbox skeleton dns read (2026-12-08)");
+    expect(fresh?.revoked).toBe(false);
+    expect(old.revoked).toBe(false);
+    expect(error?.message).toMatch(new RegExp(`then revoke the new token ${fresh!.id}`));
   });
 
   it("refuses before minting anything when Sigillo has no id for the current token", async () => {

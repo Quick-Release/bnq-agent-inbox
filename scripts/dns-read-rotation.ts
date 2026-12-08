@@ -150,15 +150,18 @@ export const rotateDnsReadToken = async (request: RotationRequest, ports: Rotati
       await checkLookup(cloudflare, zoneId, fresh.value, checkHost, sleep);
       log(`3/6 the host check found ${checkHost} with the new token`);
     } catch (error) {
-      // The old token is still live: put it back everywhere and drop the new one. Each undo runs even if another fails.
+      // The old token is still live: put it back everywhere, then drop the new one.
+      // Both puts run even if one fails; the new token is revoked only once neither
+      // Secrets Store (which the Worker reads) nor Sigillo still holds it.
       log(`failed before revoking anything: ${message(error)}; putting the old token back`);
       const undo: Array<[string, () => Promise<unknown>]> = [
         [`set ${names.value} in Sigillo back to the old value`, () => vault.set(names.value, oldValue)],
         ["copy the old value back to Secrets Store", () => copy(oldValue)],
-        [`revoke the new token ${fresh.id}`, () => revoke(fresh.id)],
       ];
       const left: string[] = [];
       for (const [what, run] of undo) await run().catch((undoError: unknown) => void left.push(`${what} (${message(undoError)})`));
+      if (left.length) left.push(`then revoke the new token ${fresh.id}`);
+      else await revoke(fresh.id).catch((undoError: unknown) => void left.push(`revoke the new token ${fresh.id} (${message(undoError)})`));
       if (left.length) throw new Error(`${message(error)}. Rolling back failed; still to do by hand: ${left.join("; ")}.`, { cause: error });
       log(`rolled back: the old token ${oldId} is in Sigillo and Secrets Store again, the new token ${fresh.id} is revoked`);
       throw error;

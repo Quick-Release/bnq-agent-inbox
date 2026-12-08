@@ -521,9 +521,17 @@ export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRe
   }).pipe(Effect.provide(ControlLayer(db))));
 };
 
+/**
+ * Stores a dead letter, unless it names a deleted inbox: the deletion's purge
+ * drops that inbox's dead letters once, so a late one must not bring its
+ * envelope addresses back (ADR 0005, ADR 0010). The check and the insert are
+ * one statement, so a purge cannot slip between them.
+ */
 export const recordDeadLetter = (queue: string, body: unknown, attempts: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const json = JSON.stringify(body);
     yield* sql`INSERT INTO dead_letters (queue, body, attempts, received_at)
-      VALUES (${queue}, ${JSON.stringify(body)}, ${attempts}, ${Date.now()})`;
+      SELECT ${queue}, ${json}, ${attempts}, ${Date.now()}
+      WHERE NOT EXISTS (SELECT 1 FROM inboxes WHERE id = json_extract(${json}, '$.inboxId') AND status = 'deleted')`;
   });

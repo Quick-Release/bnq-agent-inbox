@@ -118,6 +118,23 @@ describe("inbox pruning", () => {
     expect(await keys()).toBe(0);
   });
 
+  it("removes daily act-budget rows a day after their day in an inbox that sees no further acts", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const actedAt = Date.now();
+    expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state: "processed" })).status).toBe(200);
+    const budgetRows = () => runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM act_budget").one().n);
+    expect(await budgetRows()).toBe(1);
+
+    // The act's day and the day after it: kept, as the act pipeline's own sweep keeps it.
+    await runScheduled(Date.parse(`${utcDay(actedAt)}T23:59:00Z`) + DAY_MS);
+    expect(await budgetRows()).toBe(1);
+
+    const jobs = await completedJobs(Date.parse(`${utcDay(actedAt)}T00:00:00Z`) + 2 * DAY_MS + 60_000);
+    expect(jobs?.["inboxPruning"]).toMatchObject({ actBudget: counted });
+    expect(await budgetRows()).toBe(0);
+  });
+
   it("replaces the acting user's id in a sender-policy change after a year, and keeps the change", async () => {
     const org = freshOrganization();
     const localPart = `policy-${crypto.randomUUID().slice(0, 8)}`;

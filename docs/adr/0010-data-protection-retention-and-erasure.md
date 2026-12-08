@@ -42,7 +42,8 @@ purged with the inbox); read counters 90 days; control audit 1 year;
 after 1 year; deleted principals and revoked or expired credentials lose name,
 description and hash 1 year after deletion or expiry; dead letters 14 days and
 deleted with the inbox; orphaned raw mail 14 days; quarantined content 30 days
-(ADR 0007); expired idempotency keys swept by the retention job.
+(ADR 0007); expired idempotency keys and past daily act-budget rows swept by
+the retention job.
 
 **Enforcement.** The `*/15` cron's per-inbox call becomes one maintenance call
 (quarantine expiry, mail retention in bounded batches, audit, counter and key

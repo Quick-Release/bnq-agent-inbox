@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "35632a776ba140d96ee867d7b6145f4efa31a1aa7f9eddbc3546be00574ca3fe";
+const CONTRACT_SHA256 = "8318e8ea55db0db020f69bebe480fa11dc33586d52d2155f9293055207b5065b";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -219,9 +219,10 @@ describe("provisioning contract", () => {
     expect(erase({ schemaVersion: 1, inboxId, messageIds: ids(501) })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, messageIds: [] })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, messageIds: ids(1), sender: "person@outside.test" })).toBeUndefined();
-    expect(erase({ schemaVersion: 1, inboxId, sender: "x".repeat(320) })).toBeDefined();
-    expect(erase({ schemaVersion: 1, inboxId, sender: "x".repeat(321) })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: `${"x".repeat(315)}@x.pt` })).toBeDefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: `${"x".repeat(316)}@x.pt` })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, sender: "" })).toBeUndefined();
+    expect(erase({ schemaVersion: 1, inboxId, sender: "   " })).toBeUndefined();
   });
 
   it("checks ids against the contract's safe-id pattern and roles against its list", () => {

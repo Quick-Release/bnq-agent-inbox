@@ -45,7 +45,7 @@ const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceR
   let quarantineExpiry = 0;
   let delivered = 0;
   let stubs = 0;
-  let pruning: InboxPruningCounts = { actAudit: 0, readCounters: 0, idempotencyKeys: 0, policyChangeActingUsers: 0 };
+  let pruning: InboxPruningCounts = { actAudit: 0, readCounters: 0, idempotencyKeys: 0, actBudget: 0, policyChangeActingUsers: 0 };
   for (const { id: inboxId, retention_days, quota_revision } of inboxes) {
     try {
       const result = await inboxStub(env, inboxId).maintain(now, { ...policy, retentionDays: retention_days });

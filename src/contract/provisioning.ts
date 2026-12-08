@@ -312,7 +312,9 @@ export interface FoundMessageCursorV1 {
 
 /**
  * `sender` is one address, matched without regard to case against each
- * message's envelope sender and its `From:` author address; 1 to 320 characters.
+ * message's envelope sender and its `From:` author address; at most 320
+ * characters, with an `@` that has something other than white space on each
+ * side (else `invalid_input`).
  */
 export interface FindMessagesInputV1 {
   readonly schemaVersion: 1;
@@ -641,7 +643,10 @@ export interface MessageReaderV1 {
 export interface ErasedMessagesV1 {
   readonly erased: number;
   readonly skipped: number;
-  /** For telling each recipient about the erasure (GDPR Art. 19). */
+  /**
+   * For telling each recipient about the erasure (GDPR Art. 19). After an
+   * `unavailable` answer, the repeated call returns the first call's readers.
+   */
   readonly readers: ReadonlyArray<MessageReaderV1>;
   readonly more: boolean;
 }

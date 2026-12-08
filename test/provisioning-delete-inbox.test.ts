@@ -4,7 +4,7 @@
  * through `email()` and `queue()`, agents through `fetch`, and the scheduled
  * run's restarts and abandoned creates through `scheduled()`.
  */
-import { createExecutionContext, createScheduledController, env, introspectWorkflow, introspectWorkflowInstance, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, createMessageBatch, createScheduledController, env, introspectWorkflow, introspectWorkflowInstance, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import type { ProvisioningResult } from "../src/contract/provisioning.ts";
@@ -210,6 +210,32 @@ describe("deleteInbox", () => {
     expect(await org.listQuarantine(inboxId)).toEqual(inboxDeleted);
     expect(ok(await org.getSenderPolicy(neighbour))).toMatchObject({ mode: "allowlist" });
   }, 30_000);
+
+  it("drops a dead letter that arrives after the purge, and still records one for an inbox not deleted", async () => {
+    const org = freshOrganization();
+    const [gone, kept] = [freshLocalPart("late-dlq"), freshLocalPart("kept-dlq")];
+    const goneId = await createAllowlistedInbox(org, gone);
+    const keptId = await createAllowlistedInbox(org, kept);
+    const pointerTo = async (localPart: string) => {
+      const to = `${localPart}@example.test`;
+      return (await accept(to, authenticatedMime(to, "Late", "hello"))).sent[0]!;
+    };
+    const [late, live] = [await pointerTo(gone), await pointerTo(kept)];
+    await using deletion = await introspectWorkflowInstance(env.INBOX_DELETION, goneId);
+    await deletion.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    ok(await org.deleteInbox(goneId));
+    await deletion.waitForStatus("complete");
+    expect((await inboxRow(goneId))!.purged_at).not.toBeNull();
+
+    const batch = createMessageBatch(env.DEAD_LETTER_QUEUE, [late, live].map((body) =>
+      ({ id: crypto.randomUUID(), timestamp: new Date(), attempts: 4, body })));
+    await worker.queue(batch, env);
+
+    // The purge is not undone: no envelope addresses come back for the deleted inbox.
+    expect(await deadLetterInboxes([goneId, keptId])).toEqual([keptId]);
+  });
 
   it("is repeatable: a second call returns the same result and starts no second run", async () => {
     const org = freshOrganization();

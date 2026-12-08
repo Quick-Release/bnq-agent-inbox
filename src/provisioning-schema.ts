@@ -204,8 +204,12 @@ export const ListControlAuditInputV1 = Schema.Struct({
 /** A message id as the inbox stores it; bounded like the quarantine cursor's. */
 const MessageId = Schema.NonEmptyString.check(Schema.isMaxLength(128));
 
-/** One address, matched by the methods; bounded so the audit and the match stay cheap. */
-const Sender = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(320));
+/**
+ * One address, matched by the methods; bounded so the audit and the match stay
+ * cheap. It must hold an `@` with something other than white space on each
+ * side, so blank input cannot match mail with an empty envelope sender.
+ */
+const Sender = Schema.String.check(Schema.isMaxLength(320), Schema.isPattern(/\S@\S/));
 
 export const FindMessagesInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
