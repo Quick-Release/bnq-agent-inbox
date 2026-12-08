@@ -31,3 +31,14 @@ export class BadCursor extends Schema.Error<BadCursor>("bnq/agent/BadCursor")({
   _tag: Schema.tag("BadCursor"),
   code: Schema.tag("bad_cursor"),
 }, { description: "Bad Request", httpApiStatus: 400 }) {}
+
+/**
+ * `416 range_not_satisfiable`: an attachment download whose `Range` selects
+ * no byte of the attachment, or names more than one range (only a single
+ * range is served). `Content-Range` carries the attachment size, as RFC
+ * 9110 §14.4 asks.
+ */
+export class RangeNotSatisfiable extends Schema.Error<RangeNotSatisfiable>("bnq/agent/RangeNotSatisfiable")({
+  _tag: Schema.tag("RangeNotSatisfiable"),
+  code: Schema.tag("range_not_satisfiable"),
+}, { description: "Range Not Satisfiable", httpApiStatus: 416 }) {}

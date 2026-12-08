@@ -15,16 +15,20 @@ import { Context, Effect, Layer, Schema } from "effect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { BadCursor, NotFound } from "./agent-failures.ts";
+import { BadCursor, NotFound, RangeNotSatisfiable } from "./agent-failures.ts";
 import {
+  AttachmentIndex,
+  callInbox,
   feed,
   FeedInput,
   getInbox,
@@ -37,7 +41,10 @@ import {
   MessageId,
   searchMessages,
   SearchMessagesInput,
+  requireGrant,
 } from "./agent-operations.ts";
+import { attachmentResponse } from "./attachment-download.ts";
+import { parseRange } from "./byte-range.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
 
@@ -117,9 +124,24 @@ class Inboxes extends HttpApiGroup.make("inboxes")
       error: [NotFound, TooManyRequests],
     }),
   )
+  .add(
+    // Served raw (spike 0006): `200` streams; a second streaming success is
+    // refused at construction, so the `206` is declared buffered.
+    HttpApiEndpoint.get("getAttachment", "/v1/inboxes/:inboxId/messages/:messageId/attachments/:index", {
+      params: { inboxId: InboxId, messageId: MessageId, index: AttachmentIndex },
+      success: [
+        HttpApiSchema.StreamUint8Array({ contentType: "application/octet-stream" }),
+        Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "application/octet-stream" }), HttpApiSchema.status(206)),
+      ],
+      error: [NotFound, RangeNotSatisfiable, TooManyRequests],
+    }),
+  )
   .middleware(Authorization) {}
 
 export class AgentApi extends HttpApi.make("agent").add(Inboxes) {}
+
+/** The read counters' operation name for a download (HTTP only: MCP serves no bytes). */
+const DOWNLOAD_ATTACHMENT = "download_attachment";
 
 /** Charges one request to the principal's budget; `429` when it is spent. */
 const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
@@ -189,6 +211,23 @@ const InboxesLive = (env: Env) =>
             ...(query.text_offset === undefined ? {} : { textOffset: query.text_offset }),
             ...(query.text_limit === undefined ? {} : { textLimit: query.text_limit }),
           }, { principal, env });
+        }))
+      .handleRaw("getAttachment", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const range = parseRange(request.headers["range"]);
+          yield* requireGrant(principal, params.inboxId, "read");
+          const opened = yield* callInbox(env, params.inboxId, (inbox) =>
+            inbox.openAttachment(params.messageId, params.index, range, {
+              principalId: principal.principalId,
+              operation: DOWNLOAD_ATTACHMENT,
+            }));
+          if (opened === null) return yield* new NotFound();
+          const response = yield* Effect.promise(() => attachmentResponse(env.MAIL, opened));
+          if (response === null) return yield* new NotFound();
+          return HttpServerResponse.raw(response);
         })),
   );
 

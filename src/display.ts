@@ -67,17 +67,24 @@ export const cleanDisplayName = (raw: string): CleanedText => {
 };
 
 const MAX_FILENAME = 255;
+/** `String.prototype.toWellFormed` (ES2024, outside this project's `lib`): no `u` flag, so halves match alone. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 const FALLBACK_FILENAME = "attachment";
 
 /**
  * An attachment filename for display only (RFC 2183 §2.3, RFC 6266 §4.3):
- * cleaned as display text, then reduced to its last path segment (`/` or
+ * made well-formed, cleaned as display text without tabs (a saved name must
+ * not contain one), then reduced to its last path segment (`/` or
  * `\`), leading dots and surrounding whitespace removed, capped at 255 code
  * points keeping the extension. Never use it as a storage key.
  */
 export const cleanFilename = (raw: string): CleanedText => {
   const flags: DisplayFlag[] = [];
-  const cleaned = clean(raw, flags);
+  // Lone surrogates become U+FFFD, so the name encodes and round-trips
+  // (spike 0006 question 4); workerd's NFC happens to repair them as well.
+  const tabless = raw.replace(LONE_SURROGATE, "\ufffd").replace(/\t/g, "");
+  const cleaned = clean(tabless, flags);
+  if (tabless.length !== raw.length && !flags.includes("controls_stripped")) flags.unshift("controls_stripped");
   const segment = cleaned.slice(Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\")) + 1);
   let value = segment.trim().replace(/^[.\s]+/u, "");
   if (value !== cleaned.trim()) flags.push("path_stripped");

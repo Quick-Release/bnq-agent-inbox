@@ -56,3 +56,24 @@ export const outward = async (response: Response) => ({
 });
 
 export const NOT_FOUND = { status: 404, type: "application/json", body: '{"_tag":"NotFound","code":"not_found"}' };
+
+export const base64 = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary).replace(/.{76}/g, "$&\r\n");
+};
+
+export const encodedWord = (text: string) => `=?utf-8?b?${base64(text).replace(/\r\n/g, "")}?=`;
+
+/** A multipart message: a base64 text/plain body (exact bytes) and the given extra parts, authenticated for outside.test. */
+export const multipartMail = (to: string, headers: ReadonlyArray<string>, body: string, parts: ReadonlyArray<string> = []) =>
+  [authFor("outside.test"), ...headers, `To: <${to}>`, `Message-ID: <${crypto.randomUUID()}@outside.test>`,
+    'Content-Type: multipart/mixed; boundary="b"', "",
+    "--b", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", base64(body),
+    ...parts, "--b--", ""].join("\r\n");
+
+/** A base64 attachment part with an encoded-word filename (exact bytes, any name). */
+export const attachmentPart = (filename: string, type: string, content: string) =>
+  ["--b", `Content-Type: ${type}`, `Content-Disposition: attachment; filename="${encodedWord(filename)}"`,
+    "Content-Transfer-Encoding: base64", "", base64(content)].join("\r\n");

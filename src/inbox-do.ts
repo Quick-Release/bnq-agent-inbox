@@ -11,6 +11,7 @@ import type * as Statement from "effect/sql/Statement";
 import { addressParser, decodeWords } from "postal-mime";
 import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
+import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
@@ -356,6 +357,16 @@ export interface AgentReader {
 }
 
 /**
+ * An attachment opened for download, with the bytes to serve: `null` all of
+ * them; `"unsatisfiable"` none (the range is outside it, or there was more
+ * than one).
+ */
+export interface OpenedAttachment {
+  readonly attachment: AttachmentRecord;
+  readonly range: { readonly offset: number; readonly length: number } | "unsatisfiable" | null;
+}
+
+/**
  * A delivered message as the agent read operations shape it. Internal only:
  * the Worker builds the agent response from an allowlist of these fields
  * (`message-view.ts`). Leaves out storage and deduplication keys, arrival
@@ -683,6 +694,14 @@ const selectSummaries = Effect.fnUntraced(function* (
     SELECT ${summaryColumns(sql)} FROM messages m WHERE ${sql.and(conditions)}
     ORDER BY m.delivery_sequence ${sql.literal(order)} LIMIT ${limit}`;
   return rows.map(toDeliveredSummary);
+});
+
+/** The attachment at `index` of a delivered message (never of a quarantined one), with its storage key. */
+const deliveredAttachment = Effect.fnUntraced(function* (messageId: string, index: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+  if (!visible) return null;
+  return (yield* readAttachments(messageId)).find((attachment) => attachment.attachment_index === index) ?? null;
 });
 
 /** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
@@ -1209,6 +1228,53 @@ export class InboxDO extends DurableObject<Env> {
         const counter = yield* readDeliveryCounter;
         yield* countRead(reader, Date.now());
         return counter.last_value;
+      }));
+    }));
+  }
+
+  /**
+   * One attachment's metadata (no storage key) of a delivered message, and
+   * the read counted in the same transaction; metadata is not an attachment
+   * access. Null when the message is unknown or quarantined or has no
+   * attachment at `index`, without accounting.
+   */
+  readAttachmentInfo(messageId: string, index: number, reader: AgentReader): Promise<Omit<AttachmentRecord, "r2_key"> | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const attachment = yield* deliveredAttachment(messageId, index);
+        if (attachment === null) return null;
+        yield* countRead(reader, Date.now());
+        const { r2_key: _key, ...info } = attachment;
+        return info;
+      }));
+    }));
+  }
+
+  /**
+   * One attachment of a delivered message, with its storage key, for an
+   * agent's download, and the bytes `range` selects of it. A download that
+   * will be served is counted and recorded as the reader's attachment access
+   * in the same transaction. Null when the message is unknown or quarantined
+   * or has no attachment at `index`, without accounting.
+   */
+  openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const attachment = yield* deliveredAttachment(messageId, index);
+        if (attachment === null) return null;
+        const served: OpenedAttachment["range"] = range.kind === "full"
+          ? null
+          : range.kind === "single"
+          ? resolveRange(range.range, attachment.size) ?? "unsatisfiable"
+          : "unsatisfiable";
+        if (served !== "unsatisfiable") {
+          const now = Date.now();
+          yield* countRead(reader, now);
+          yield* recordAccess(messageId, reader.principalId, "attachment", now);
+        }
+        return { attachment, range: served };
       }));
     }));
   }
