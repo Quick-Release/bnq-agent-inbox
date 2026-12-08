@@ -7,6 +7,7 @@ import * as SqliteMigrator from "@effect/sql-sqlite-do/SqliteMigrator";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Layer, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import { addressParser, decodeWords } from "postal-mime";
 import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
@@ -129,11 +130,19 @@ const migrations = SqliteMigrator.fromRecord({
       PRIMARY KEY (message_id, attachment_index)
     )`;
     // Keeps the high-water mark even if delivered messages are later deleted.
+    // `retention_floor` is the highest delivery sequence ever removed: only
+    // retention deletes a delivered row (agents change state, never delete),
+    // so the trigger below keeps it for the feed's `expired_since_cursor`.
     yield* sql`CREATE TABLE delivery_counter (
       id INTEGER PRIMARY KEY CHECK (id = 1),
-      last_value INTEGER NOT NULL
+      last_value INTEGER NOT NULL,
+      retention_floor INTEGER NOT NULL DEFAULT 0
     )`;
     yield* sql`INSERT INTO delivery_counter (id, last_value) VALUES (1, 0)`;
+    yield* sql`CREATE TRIGGER raise_retention_floor AFTER DELETE ON messages WHEN OLD.state = 'delivered'
+      BEGIN
+        UPDATE delivery_counter SET retention_floor = max(retention_floor, OLD.delivery_sequence) WHERE id = 1;
+      END`;
     yield* sql`CREATE TABLE delivered_usage (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       bytes INTEGER NOT NULL,
@@ -401,6 +410,22 @@ export interface ListQuery {
   readonly hasAttachments?: boolean | undefined;
 }
 
+/** A page of the delivery feed, oldest delivery first (spec #36). */
+export interface FeedQuery {
+  readonly limit: number;
+  /** Only deliveries with a higher sequence: the agent's position. */
+  readonly afterSequence: number;
+}
+
+export interface FeedPage {
+  readonly messages: ReadonlyArray<DeliveredSummary>;
+  readonly hasMore: boolean;
+  /** The highest delivery sequence assigned so far: the inbox's current feed position. */
+  readonly head: number;
+  /** The highest delivery sequence removed by retention; 0 when none was. */
+  readonly retentionFloor: number;
+}
+
 export interface ListPage {
   readonly messages: ReadonlyArray<DeliveredSummary>;
   /** Set when more matching messages follow: the sequence to continue before. */
@@ -636,6 +661,28 @@ const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
   ...row,
   auth_record: JSON.parse(row.auth_record) as AuthRecord,
   has_risky_attachment: row.has_risky_attachment === 1,
+});
+
+const readDeliveryCounter = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [counter] = yield* sql<{ last_value: number; retention_floor: number }>`
+    SELECT last_value, retention_floor FROM delivery_counter WHERE id = 1`;
+  return counter!;
+});
+
+/**
+ * Agent summaries (`DeliveredSummary`) of the messages matching
+ * `conditions`, in delivery order. The conditions must include
+ * `m.state = 'delivered'` literally for the partial indexes to apply.
+ */
+const selectSummaries = Effect.fnUntraced(function* (
+  conditions: ReadonlyArray<Statement.Fragment>, order: "ASC" | "DESC", limit: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<SummaryRow>`
+    SELECT ${summaryColumns(sql)} FROM messages m WHERE ${sql.and(conditions)}
+    ORDER BY m.delivery_sequence ${sql.literal(order)} LIMIT ${limit}`;
+  return rows.map(toDeliveredSummary);
 });
 
 /** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
@@ -1118,16 +1165,50 @@ export class InboxDO extends DurableObject<Env> {
           const exists = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`;
           conditions.push(query.hasAttachments ? exists : sql`NOT ${exists}`);
         }
-        const rows = yield* sql<SummaryRow>`
-          SELECT ${summaryColumns(sql)}
-          FROM messages m WHERE ${sql.and(conditions)}
-          ORDER BY m.delivery_sequence DESC LIMIT ${query.limit + 1}`;
+        const rows = yield* selectSummaries(conditions, "DESC", query.limit + 1);
         yield* countRead(reader, Date.now());
         const page = rows.slice(0, query.limit);
         return {
-          messages: page.map(toDeliveredSummary),
+          messages: page,
           nextBefore: rows.length > query.limit ? page[page.length - 1]!.delivery_sequence : null,
         };
+      }));
+    }));
+  }
+
+  /**
+   * One page of the delivery feed: retained deliveries after the agent's
+   * position, oldest first, with their current agent state, the inbox's
+   * head and retention floor, and its read accounting, in one transaction.
+   * A sequence is taken in the transaction that makes mail visible, so no
+   * delivery with a lower one can commit after this read.
+   */
+  readFeed(query: FeedQuery, reader: AgentReader): Promise<FeedPage> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const rows = yield* selectSummaries(
+          [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`], "ASC", query.limit + 1);
+        const counter = yield* readDeliveryCounter;
+        yield* countRead(reader, Date.now());
+        return {
+          messages: rows.slice(0, query.limit),
+          hasMore: rows.length > query.limit,
+          head: counter.last_value,
+          retentionFloor: counter.retention_floor,
+        };
+      }));
+    }));
+  }
+
+  /** The inbox's current feed position (its highest delivery sequence), counted as one read by `reader`. */
+  feedHead(reader: AgentReader): Promise<number> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const counter = yield* readDeliveryCounter;
+        yield* countRead(reader, Date.now());
+        return counter.last_value;
       }));
     }));
   }
@@ -1213,8 +1294,7 @@ export class InboxDO extends DurableObject<Env> {
             next: rows.length > query.limit ? { sequence: messages[messages.length - 1]!.delivery_sequence } : null,
           };
         } else {
-          const [counter] = yield* sql<{ last_value: number }>`SELECT last_value FROM delivery_counter WHERE id = 1`;
-          const maxSequence = query.maxSequence ?? counter!.last_value;
+          const maxSequence = query.maxSequence ?? (yield* readDeliveryCounter).last_value;
           const offset = query.offset ?? 0;
           const limit = Math.max(0, Math.min(query.limit, RELEVANCE_WINDOW - offset));
           const rows = limit === 0 ? [] : yield* sql<SummaryRow>`

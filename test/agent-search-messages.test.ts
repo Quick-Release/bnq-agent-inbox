@@ -368,8 +368,8 @@ describe("published schemas", () => {
   it.each(LANES)("lists search_messages as a read-only tool after get_message, with its bounds (%s lane)", async (lane) => {
     const { reader } = await readableInbox();
     const { result } = await readRpc(await mcpFetch(rpc("tools/list", {}, { lane, token: reader.token })));
-    expect(result.tools.map((tool: { name: string }) => tool.name).slice(0, 4))
-      .toEqual(["list_inboxes", "list_messages", "get_message", "search_messages"]);
+    expect(result.tools.map((tool: { name: string }) => tool.name))
+      .toEqual(["list_inboxes", "get_inbox", "list_messages", "messages_since", "get_message", "search_messages"]);
     const tool = result.tools.find((candidate: { name: string }) => candidate.name === "search_messages");
     expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(tool.inputSchema).toMatchObject({
