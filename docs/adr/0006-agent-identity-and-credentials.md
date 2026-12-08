@@ -92,6 +92,13 @@ the inbox DO.
 Starting budgets (config): read 600 and act 120 requests per 60 s per
 principal; 20 failed authentications per 60 s per client IP.
 
+(Spike 0006, 2026-12-04.) The binding allows a call whenever its count is
+still at or below the limit, whatever the call's `delta`, and does not count
+refused calls; windows behaved as fixed 60 s windows. So charge `delta` 1
+per request; a weighted call can overshoot the limit by its own weight. An
+authenticated read measured ~60 ms for this D1 lookup from Iberia (with the
+grants subquery), part of ~200 ms for a whole message read.
+
 **Principals and grants.** `act` requires `read`. A grant joins a principal
 and an inbox of the same organization, on an active or paused inbox, never a
 deleted one. Deleting a principal marks it deleted (the row stays for the
@@ -117,9 +124,25 @@ Effect's `401` lacks) and, in the Agent API unit, MCP through
 `requireBearerAuth`. Clients see one answer for every authentication failure.
 
 **Plain bearer tokens on MCP in v1, no OAuth.** The MCP specification makes
-authorization optional. Still unconfirmed: whether claude.ai custom
-connectors accept a static bearer token; if they need OAuth, that is a later
-decision.
+authorization optional. Whether claude.ai custom connectors accept a static
+bearer token was open until step 9; **confirmed (2026-12-04,
+[mcp-interface.md](../research/mcp-interface.md) §1):** claude.ai custom
+connectors (web, Desktop, mobile, Cowork) send a fixed `Authorization`
+value through "Request headers" on every plan
+([Add a connector that isn't in the directory](https://claude.com/docs/connectors/custom/remote-mcp#authenticate-with-request-headers));
+so do Claude Code, the Messages API MCP connector and Codex. ChatGPT accepts
+only OAuth or no auth, so it is out of reach until OAuth exists. A claude.ai
+connector's authentication cannot be changed after it is added: rotating its
+token means removing and re-adding the connector. OAuth, if ever added, can
+sit on the same endpoint, told apart by the `bnqai_` prefix.
+
+(Step 9 finding, for the Agent API grilling.) `requireBearerAuth` does not
+fit the rule above as it stands: its verifier sees only the token, not the
+client IP the failed-authentication limit is keyed on, and it refuses an
+`AuthInfo` without `expiresAt`. The note proposes one request-level gate
+shared by `/v1` and `/mcp` instead. claude.ai calls come from Anthropic's
+published ranges, so one IP may carry many tenants' connectors (spike 0006,
+question 13).
 
 **GitHub's secret scanning partner programme: later**, once agents are in
 real use. The token format is ready for it; it needs a public revoke

@@ -1,0 +1,11 @@
+{
+  "name": "bnq-spike-agent-api-deployed",
+  "private": true,
+  "type": "module",
+  "description": "Spike 0006 deployed probe only (questions 7–13). npm install here before deploying.",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "0.34.1",
+    "zod": "4.6.7"
+  }
+}

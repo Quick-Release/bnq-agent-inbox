@@ -16,17 +16,24 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**Research step 7 (agent read API)**, for the Agent API unit, which also needs
-steps 8 and 9. The Provisioning and identity unit is shipped to `main` (PRs
-#31 and #32, 2026-12-04; not deployed). Banquinha must follow its contract
-changes: `createInbox` needs `purpose` and returns `{ inbox }`;
-`createPrincipal` has a creates-per-day cap; the identity listings page with
-`limit`, `cursor` and `nextCursor`.
+**Grill the Agent API unit** (features 06, 07, 08, 10): it is **ready to
+grill**. Research steps 7, 8 and 9 are done (three notes and spike 0006,
+2026-12-04). Run the build path in one unbroken session. The grilling takes
+the decisions from the notes' "Decisions for the user" lists (about 20, among
+them the hostname, not `api`; soft-delete; `needs_human`; the daily act
+budget; read auditing; release metadata; connector token lifetime; ChatGPT)
+plus spike 0006's latency result: a message read is ~200 ms from Iberia,
+three EU round trips in sequence.
 
-The Agent API unit inherits from this grilling: MCP behind
-the same `authenticate()`, plain bearer tokens (whether claude.ai custom
-connectors need OAuth is unconfirmed), exact daily act budgets in the inbox
-DO, and the agent API's hostname (not `api`, a reserved name).
+Known open items that do not block the grilling (the user chose to skip
+them): claude.ai custom connectors in practice, the Messages API connector,
+and latency outside Europe.
+
+The Provisioning and identity unit is shipped to `main` (PRs #31 and #32,
+not deployed). Banquinha must follow its contract changes: `createInbox`
+needs `purpose` and returns `{ inbox }`; `createPrincipal` has a
+creates-per-day cap; the identity listings page with `limit`, `cursor` and
+`nextCursor`.
 
 ## Build pipeline
 
@@ -41,7 +48,7 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; not deployed) |
-| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7, 8, 9 | research | — | — | — |
+| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **ready to grill** | — | — | — |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -58,9 +65,9 @@ specs build on it rather than starting over.
 | 4 | Threat model, before API design | 11 | **done** 2026-12-02 | [Research note](threat-model-mail-security.md); [spike 0004](../spikes/0004-mail-authentication-and-abuse.md); ADRs 0001, 0005, 0006, 0007 amended |
 | 5 | Identity and the provisioning contract | 05, 01 | **done** 2026-12-03 | [Research note](identity-and-provisioning-contract.md); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md); ADRs 0002, 0004 updated, 0004 identity open for the grilling |
 | 6 | Data-protection decision, before any real mail is stored | 12 | not started | — |
-| 7 | Agent read API | 06 | not started | — |
-| 8 | Agent actions and decisions | 07 | not started | — |
-| 9 | MCP interface | 10 | not started | — |
+| 7 | Agent read API | 06, 08 | **done** 2026-12-04 | [Research note](agent-read-api.md); [spike 0006](../spikes/0006-agent-api-on-the-platform.md); ADRs 0002, 0007 updated |
+| 8 | Agent actions and decisions | 07 | **done** 2026-12-04 | [Research note](agent-actions-and-decisions.md); spike 0006; ADR 0006 updated |
+| 9 | MCP interface | 10 | **done** 2026-12-04 | [Research note](mcp-interface.md); spike 0006; ADRs 0003, 0006 updated |
 | 10 | Audit log and observability | 13 | not started | — |
 
 ## Features
@@ -72,11 +79,11 @@ specs build on it rather than starting over.
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; threads, labels, decisions with the Agent API |
 | 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
-| 06 | [Agent read API](../features/06-agent-read-api.md) | not started | Effect `HttpApi` decided |
-| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | not started | Claims deferred (#3) |
-| 08 | [New-mail notifications](../features/08-notifications.md) | not started | v1 is a cursor; webhooks deferred (#2) |
+| 06 | [Agent read API](../features/06-agent-read-api.md) | researched (step 7) | Endpoints under `/v1/inboxes/:inboxId`, unsigned cursors, field allowlist, FTS query builder, streamed attachments; spike 0006 for latency |
+| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | researched (step 8) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
+| 08 | [New-mail notifications](../features/08-notifications.md) | researched (step 7) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
-| 10 | [MCP interface](../features/10-mcp-interface.md) | not started | `createMcpHandler` decided |
+| 10 | [MCP interface](../features/10-mcp-interface.md) | researched (step 9) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17, not deployed) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
@@ -88,12 +95,12 @@ specs build on it rather than starting over.
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [0001](../adr/0001-catch-all-on-bnq-pt-apex.md) | Apex catch-all on `bnq.pt` to one Worker | accepted, confirmed by spike 0001; reserved names amended in the Provisioning and identity grilling |
-| [0002](../adr/0002-storage-split-d1-do-r2.md) | D1 control plane, a Durable Object per inbox, R2; EU storage | accepted, confirmed by spike 0002 |
-| [0003](../adr/0003-alchemy-and-effect.md) | Alchemy for infrastructure; Effect for HTTP, SQL, schemas | accepted, friction list checked in spike 0002 |
+| [0002](../adr/0002-storage-split-d1-do-r2.md) | D1 control plane, a Durable Object per inbox, R2; EU storage | accepted, confirmed by spike 0002; EU DO placement measured in spike 0006 |
+| [0003](../adr/0003-alchemy-and-effect.md) | Alchemy for infrastructure; Effect for HTTP, SQL, schemas | accepted, friction list checked in spike 0002; Effect Schema → MCP adapters checked in step 9 |
 | [0004](../adr/0004-banquinha-service-binding.md) | Banquinha provisions through a service binding | accepted, confirmed by spike 0002; amended in the Provisioning and identity grilling (organization as a context argument) |
 | [0005](../adr/0005-ingestion-idempotency-and-limits.md) | Ingestion hand-off, duplicate flagging, limits | accepted; amended by spikes 0003, 0004, the Ingestion and the Provisioning and identity grillings |
-| [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details settled in the Provisioning and identity grilling |
-| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004, the Ingestion and the Provisioning and identity grillings |
+| [0006](../adr/0006-agent-identity-and-credentials.md) | Agent principals, grants, opaque expiring tokens | accepted; details settled in the Provisioning and identity grilling; claude.ai static bearer confirmed in step 9 |
+| [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004, the Ingestion and the Provisioning and identity grillings; nested-message flag gap noted in step 7 |
 | [0008](../adr/0008-runtime-secrets-in-secrets-store.md) | Runtime secrets in Secrets Store, bound by reference | accepted, verified by probe |
 
 ## Spikes and research notes
@@ -104,10 +111,14 @@ specs build on it rather than starting over.
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
 | [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | done, torn down |
+| [Spike 0006](../spikes/0006-agent-api-on-the-platform.md) | Read latency (D1 + EU DO + R2), attachment streaming, FTS cost, act cost, `delta`; local `HttpApi` shapes, FTS builder, feed, shared gate; MCP clients (claude.ai skipped) | done, torn down |
 | [Spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) | D1 auth latency, Rate Limiting bindings, RPC errors, deletion Workflow, `deleteAll()`; local RPC exposure, shared auth for `HttpApi` and MCP, token format, resume | done, torn down |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [identity-and-provisioning-contract.md](identity-and-provisioning-contract.md) | Caller identity over the binding (`ctx.props` vs context argument), token format and lifetime, rate limits, shared auth for `HttpApi` and MCP, inbox lifecycle and deletion, addresses and reserved names, RPC surface, control-plane audit | done (spike 0005 answered the open items) |
 | [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (spike 0004 answered the open items) |
+| [agent-read-api.md](agent-read-api.md) | Step 7: endpoints under `/v1/inboxes/:inboxId`, feed cursor on the delivery sequence (never skips, never expires), unsigned opaque cursors, exposed fields, FTS5 query builder, `1_init` changes, attachment streaming, latency of D1 + DO | done |
+| [agent-actions-and-decisions.md](agent-actions-and-decisions.md) | Step 8: message state, agent labels, append-only decisions, idempotency keys, `version` and `expected_version`, activity audit, daily act budget in the inbox DO | done |
+| [mcp-interface.md](mcp-interface.md) | Step 9: claude.ai custom connectors accept a static bearer (ChatGPT does not), stateless MCP 2026-07-28 plus the 2025 lane, our own auth gate before `createMcpHandler`, host and CORS options, Effect Schema adapters, tool surface and errors | done |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -119,6 +130,9 @@ specs build on it rather than starting over.
   zone-wide DNS edit on `bnq.pt` (14).
 - **Effect layers per isolate:** the skeleton builds the D1 layer per call;
   build once per isolate in the real service.
+- **Test config bug (spike 0006):** the root `vitest.config.ts` calls
+  `isInboxRefusal`, which is defined nowhere; an unhandled test error would
+  throw `ReferenceError` instead of being filtered.
 - **`support_subaddress`** on the zone is `false`; whether enabling it changes
   literal-rule matching is untested (02).
 
@@ -207,6 +221,9 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-03 | Spike 0005 run (workers.dev only) and torn down; features 01, 05, the note and ADRs 0002, 0004 updated; Provisioning and identity ready to grill; RPC exposure fix on PR #18; this research on PR #17 (the public repository's own numbering) | `d140ede` |
 | 2026-12-03 | PRs #18 (RPC exposure fix) and #17 (step 5) merged; Provisioning and identity unit grilled (31 decisions; GLOSSARY.md gains organization, acting user, inbox status, tombstone, reserved name, credential; ADRs 0001, 0004–0007 amended); spec #19 and tickets #20–#29; deferred #30 | `3040624` |
 | 2026-12-03 | Provisioning and identity built: tickets #20–#29 implemented one commit each by delegated threads, `/code-review` (standards + spec) fixes in one commit, ADRs 0005 (abandoned creates) and 0006 (failed-authentication IP block list) amended; 377 tests; draft PR #32, not deployed | `2e99b26` |
-| 2026-12-04 | Independent review (Muse) fixes: bounded caller strings, input-independent create retry, IP block list eviction; #33 (principal creates per day, paged identity listings); 393 tests; PRs #31 and #32 fast-forwarded to `main`, issues #19–#29 and #33 closed; not deployed | (this commit) |
-| 2026-12-07 | Refreshed the Matt Pocock skills pins to upstream `b2fb441` and verified the GitHub tracker, triage labels and single-context setup | (this commit) |
-| 2026-12-07 | Checked all 40 pinned Matt Pocock skills into `.agents/skills/` for Codex discovery in fresh checkouts and T3 worktrees | (this commit) |
+| 2026-12-04 | Independent review (Muse) fixes: bounded caller strings, input-independent create retry, IP block list eviction; #33 (principal creates per day, paged identity listings); 393 tests; PRs #31 and #32 fast-forwarded to `main`, issues #19–#29 and #33 closed; not deployed | `48f60bb` |
+| 2026-12-04 | Steps 7–9 reading: notes on the agent read API, actions and decisions, and MCP (claude.ai accepts a static bearer; ChatGPT needs OAuth); spike 0006 planned; features 06, 07, 08, 10 and ADRs 0003, 0006, 0007 updated | `a509193` |
+| 2026-12-04 | Spike 0006 run in three threads (local read/actions, local MCP, deployed on `workers.dev`) and torn down; findings merged into the spike, notes, features 06, 07, 10 and ADRs 0002, 0006; steps 7–9 done; Agent API ready to grill | `234535e` |
+| 2026-12-07 | Refreshed the Matt Pocock skills pins to upstream `b2fb441` and verified the GitHub tracker, triage labels and single-context setup | `7d32fa2` |
+| 2026-12-07 | Checked all 40 pinned Matt Pocock skills into `.agents/skills/` for Codex discovery in fresh checkouts and T3 worktrees | `fbd9817` |
+| 2026-12-08 | Updated PR #34 with `main` and reconciled the research index. Typecheck and all 393 repository tests passed. | (this commit) |

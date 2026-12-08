@@ -77,6 +77,11 @@ comes from `smtp.remote-ip` in Cloudflare's field (IPv6 is quoted).
 - agent-written decisions carry their own provenance (which principal wrote
   them), since other agents read them later.
 
+(Gap found in step 7, 2026-12-04, [agent-read-api.md](../research/agent-read-api.md)
+§4: `hidden_nested_message` is not stored yet. postal-mime flags
+`rfc822DepthExceeded` on the attachment, and ingestion drops it. The Agent API
+unit adds the column to `1_init` before the first deploy.)
+
 **Clean-up** before agents see header-derived values (`src/display.ts`): strip
 C0/C1 controls (except tab), bidi controls and invisible characters; NFC;
 keep the raw value and a flag when anything changed; flag `@` in display
