@@ -66,6 +66,7 @@ describe("createInbox", () => {
       purpose: "Café invoices",
       status: "active",
       createdAt: expect.any(Number),
+      retentionDays: 90,
     });
     expect(inbox.createdAt).toBeGreaterThanOrEqual(before);
     expect(await orgA.getInbox(inbox.inboxId)).toEqual({ ok: true, inbox });
@@ -85,7 +86,7 @@ describe("createInbox", () => {
       expect(await org.createInbox("registry-bad-purpose", { purpose }, requestId), JSON.stringify(purpose)).toEqual(invalidPurpose);
       expect(await auditRows({ requestId })).toEqual([{
         method: "createInbox", target_type: null, target_id: null, outcome: "invalid_input",
-        details: JSON.stringify({ localPart: "registry-bad-purpose", policyMode: "allowlist", purposeLength: [...purpose].length }),
+        details: JSON.stringify({ localPart: "registry-bad-purpose", policyMode: "allowlist", retentionDays: 90, purposeLength: [...purpose].length }),
       }]);
     }
     expect(await inboxCount(org.organizationId)).toBe(0);
@@ -110,11 +111,11 @@ describe("createInbox", () => {
     expect(await auditRows({ requestId, organizationId: org.organizationId })).toEqual([
       {
         method: "createInbox", target_type: "inbox", target_id: first.inbox.inboxId, outcome: "ok",
-        details: JSON.stringify({ localPart: "registry-retry", policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }),
+        details: JSON.stringify({ localPart: "registry-retry", policyMode: "allowlist", retentionDays: 90, purposeLength: TEST_PURPOSE.length }),
       },
       ...[TEST_PURPOSE.length, "Other".length].map((purposeLength) => ({
         method: "createInbox", target_type: "inbox", target_id: first.inbox.inboxId, outcome: "ok",
-        details: JSON.stringify({ localPart: "registry-retry", policyMode: "allowlist", purposeLength, retry: true }),
+        details: JSON.stringify({ localPart: "registry-retry", policyMode: "allowlist", retentionDays: 90, purposeLength, retry: true }),
       })),
     ]);
   });
@@ -132,7 +133,7 @@ describe("createInbox", () => {
     // Audited as unavailable only: no `ok` row for an inbox nobody can use.
     expect(await auditRows({ requestId })).toEqual([{
       method: "createInbox", target_type: "inbox", target_id: half!.id, outcome: "unavailable",
-      details: JSON.stringify({ localPart: "registry-half", policyMode: "any_authenticated", purposeLength: TEST_PURPOSE.length }),
+      details: JSON.stringify({ localPart: "registry-half", policyMode: "any_authenticated", retentionDays: 90, purposeLength: TEST_PURPOSE.length }),
     }]);
 
     // Hidden: not found, not listed, no status or policy, mail refused; yet its address is held.
@@ -254,8 +255,60 @@ describe("getInbox and listInboxes", () => {
   });
 });
 
+describe("the retention period", () => {
+  it("keeps mail 90 days unless the create chooses a period from 7 to 730 days", async () => {
+    const org = freshOrganization();
+    for (const retentionDays of [7, 30, 730]) {
+      const inbox = ok(await org.createInbox(`registry-retention-${retentionDays}`, { retentionDays })).inbox;
+      expect(inbox.retentionDays).toBe(retentionDays);
+      expect(ok(await org.getInbox(inbox.inboxId)).inbox.retentionDays).toBe(retentionDays);
+    }
+    expect((await created(org, "registry-retention-default")).retentionDays).toBe(90);
+  });
+
+  it("refuses a period outside 7 to 730 days, or not whole days, and creates nothing", async () => {
+    const org = freshOrganization();
+    for (const retentionDays of [6, 731]) {
+      const requestId = crypto.randomUUID();
+      expect(await org.createInbox("registry-retention-bad", { retentionDays }, requestId), String(retentionDays))
+        .toEqual(failure("invalid_input", "retentionDays must be 7 to 730"));
+      expect(await auditRows({ requestId })).toEqual([{
+        method: "createInbox", target_type: null, target_id: null, outcome: "invalid_input",
+        details: JSON.stringify({ localPart: "registry-retention-bad", policyMode: "allowlist", retentionDays, purposeLength: TEST_PURPOSE.length }),
+      }]);
+    }
+    for (const retentionDays of [0, -1, 7.5]) {
+      expect(await org.createInbox("registry-retention-bad", { retentionDays }), String(retentionDays))
+        .toEqual(failure("invalid_input", "invalid input"));
+    }
+    expect(await inboxCount(org.organizationId)).toBe(0);
+  });
+
+  it("changes on updateInbox, keeps its value when left out, and is audited with the previous period", async () => {
+    const inbox = await created(orgA, "registry-retention-update");
+    const requestId = crypto.randomUUID();
+    const updated = await env.PROVISIONING.updateInbox(
+      contextFor("org-a", { requestId }),
+      { schemaVersion: 1, inboxId: inbox.inboxId, purpose: TEST_PURPOSE, retentionDays: 14 },
+    );
+    expect(updated).toEqual({ ok: true, inbox: { ...inbox, retentionDays: 14 } });
+    expect(await auditRows({ requestId })).toEqual([{
+      method: "updateInbox", target_type: "inbox", target_id: inbox.inboxId, outcome: "ok",
+      details: JSON.stringify({
+        previousPurposeLength: TEST_PURPOSE.length, purposeLength: TEST_PURPOSE.length, previousRetentionDays: 90, retentionDays: 14,
+      }),
+    }]);
+    expect(ok(await orgA.updateInbox(inbox.inboxId, "New purpose")).inbox).toEqual({ ...inbox, purpose: "New purpose", retentionDays: 14 });
+    for (const retentionDays of [6, 731]) {
+      expect(await orgA.updateInbox(inbox.inboxId, "Other", { retentionDays }))
+        .toEqual(failure("invalid_input", "retentionDays must be 7 to 730"));
+    }
+    expect(ok(await orgA.getInbox(inbox.inboxId)).inbox).toEqual({ ...inbox, purpose: "New purpose", retentionDays: 14 });
+  });
+});
+
 describe("updateInbox", () => {
-  it("changes only the purpose, and the audit holds the old and new lengths, never the text", async () => {
+  it("changes the purpose, and the audit holds the old and new lengths, never the text", async () => {
     const inbox = await created(orgA, "registry-update", "Old purpose text");
     const requestId = crypto.randomUUID();
     const updated = await env.PROVISIONING.updateInbox(

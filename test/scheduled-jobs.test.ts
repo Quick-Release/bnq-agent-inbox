@@ -1,5 +1,5 @@
 /**
- * Scheduled jobs (quota refresh, quarantine expiry). They visit every inbox in
+ * Scheduled jobs (quota refresh, quarantine expiry in the maintenance call; retention is in mail-retention.test.ts). They visit every inbox in
  * this file's storage, so they live apart from the other ingestion tests.
  */
 import { createScheduledController, env, runDurableObjectAlarm } from "cloudflare:test";

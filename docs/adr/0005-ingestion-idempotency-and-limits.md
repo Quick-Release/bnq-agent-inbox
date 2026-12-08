@@ -175,6 +175,12 @@ provisioned again, so a new owner never receives a previous owner's mail.
   or Workers. Check on the first
   deploy that R2 returns delimited prefixes as workerd does (the code accepts
   them with or without the trailing slash).
+  Amended 2026-12-08 (#66, ADR 0010): quarantine expiry is now the first step
+  of one maintenance call per active or paused inbox, which in the same
+  transaction deletes mail past the inbox's retention period (at most 200
+  messages per run, oldest first) and returns the quota state, which the run
+  publishes as the consumer does (revision-guarded). Still one DO call per
+  inbox, plus a D1 write only when the quota state changed.
   The sweep also retries recent dead-lettered mail. The DLQ consumer keeps
   recording to D1, and alerting on DLQ depth and `email` outcome rates is the
   Operations unit's responsibility (feature 13), including failures outside the sweep window.

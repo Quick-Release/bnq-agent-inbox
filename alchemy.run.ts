@@ -14,6 +14,7 @@ import { Config, Effect, Redacted } from "effect";
 import { MONITORS } from "./alerts.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
+import { mailBackstopRule, retentionLimits } from "./retention-limits.ts";
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
 import { resolveStage } from "./stages.ts";
@@ -95,7 +96,12 @@ export default Stack(
       jurisdiction: "eu",
       migrations: "./migrations/control",
     });
-    const mail = yield* Cloudflare.R2.Bucket("Mail", { name: `${PREFIX}-mail`, jurisdiction: "eu" });
+    const mail = yield* Cloudflare.R2.Bucket("Mail", {
+      name: `${PREFIX}-mail`,
+      jurisdiction: "eu",
+      // A backstop only (ADR 0010): retention deletes through each inbox's cleanup alarm; this catches what that missed.
+      lifecycleRules: [mailBackstopRule],
+    });
     const ingest = yield* Cloudflare.Queues.Queue("Ingest", { name: `${PREFIX}-ingest`, jurisdiction: "eu" });
     const deadLetter = yield* Cloudflare.Queues.Queue("IngestDeadLetter", {
       name: `${PREFIX}-ingest-dlq`,
@@ -135,6 +141,7 @@ export default Stack(
       INGESTION_LIMITS: ingestionLimits,
       IDENTITY_LIMITS: identityLimits,
       AGENT_ACTION_LIMITS: agentActionLimits,
+      RETENTION_LIMITS: retentionLimits,
     };
     yield* assertNoSecretValues(workerEnv);
 

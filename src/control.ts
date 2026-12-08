@@ -141,9 +141,10 @@ export interface InboxRow {
   readonly provisioned_at: number | null;
   readonly deleted_at: number | null;
   readonly purged_at: number | null;
+  readonly retention_days: number;
 }
 
-const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at";
+const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at, i.retention_days";
 
 /** The inbox an (organization, request id) created, if any, provisioned or not. */
 export const inboxByRequest = (organizationId: string, requestId: string) =>
@@ -183,6 +184,7 @@ export interface NewInbox {
   readonly organizationId: string;
   readonly localPart: string;
   readonly purpose: string;
+  readonly retentionDays: number;
   readonly requestId: string;
   readonly now: number;
   /** Inboxes not deleted, and creates in the last `dayMs`, per organization. */
@@ -209,8 +211,8 @@ export const claimInbox = (input: NewInbox) =>
     const [inserted, , existing, counts] = yield* d1
       .batch([
         d1<{ id: string }>`
-          INSERT INTO inboxes (id, organization_id, purpose, created_at, created_request_id)
-          SELECT ${input.id}, ${org}, ${input.purpose}, ${now}, ${input.requestId}
+          INSERT INTO inboxes (id, organization_id, purpose, retention_days, created_at, created_request_id)
+          SELECT ${input.id}, ${org}, ${input.purpose}, ${input.retentionDays}, ${now}, ${input.requestId}
           WHERE (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND status != 'deleted') < ${limits.inboxes}
             AND (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND created_at > ${since}) < ${limits.createsPerDay}
           ON CONFLICT (organization_id, created_request_id) DO NOTHING
@@ -247,12 +249,13 @@ export const markInboxProvisioned = (inboxId: string, now: number, audit: AuditR
     return changed.length === 1;
   });
 
-/** Sets a new purpose on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
-export const updateInboxPurpose = (inboxId: string, purpose: string, audit: AuditRow) =>
+/** Sets a new purpose and retention period on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
+export const updateInbox = (inboxId: string, change: { readonly purpose: string; readonly retentionDays: number }, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const [changed] = yield* d1.batch([
-      d1<{ id: string }>`UPDATE inboxes SET purpose = ${purpose} WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+      d1<{ id: string }>`UPDATE inboxes SET purpose = ${change.purpose}, retention_days = ${change.retentionDays}
+        WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;
@@ -262,8 +265,13 @@ export const updateInboxPurpose = (inboxId: string, purpose: string, audit: Audi
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organization_id: string; status: "active" | "paused" | "deleted"; quota_revision: number; provisioned_at: number | null }>`
-      SELECT organization_id, status, quota_revision, provisioned_at FROM inboxes WHERE id = ${inboxId}`;
+    const rows = yield* sql<{
+      organization_id: string;
+      status: "active" | "paused" | "deleted";
+      quota_revision: number;
+      provisioned_at: number | null;
+      retention_days: number;
+    }>`SELECT organization_id, status, quota_revision, provisioned_at, retention_days FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });
 
@@ -380,11 +388,14 @@ export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: Audit
     ]);
   });
 
-/** Provisioned inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
-export const liveInboxIds = Effect.gen(function* () {
+/**
+ * Provisioned inboxes not deleted, with what their maintenance call needs
+ * (ADR 0010): pausing stops intake only, so maintenance still covers paused ones (ADR 0005).
+ */
+export const maintainedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
-  return rows.map(({ id }) => id);
+  return yield* sql<{ id: string; retention_days: number; quota_revision: number }>`
+    SELECT id, retention_days, quota_revision FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
 });
 
 export const overQuotaInboxes = Effect.gen(function* () {

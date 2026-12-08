@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "7c9e7d5e0925d5cd4019abaa9372a9a264e1d9efcb0d0d5c973172b553e18d71";
+const CONTRACT_SHA256 = "1a0f0b8744177fcb9a94ba55c4cd8a49c94c2fd39c9397a93b0bbc8f30595585";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -69,7 +69,8 @@ const examples: ReadonlyArray<{
   { name: "context", schema: Schemas.ProvisioningContextV1, value: { ...context }, optional: ["traceId", "correlationId"] },
   {
     name: "createInbox", schema: Schemas.CreateInboxInputV1,
-    value: { schemaVersion: 1, localPart: "name", purpose: "Invoices", policyMode: "any_authenticated" }, optional: ["policyMode"],
+    value: { schemaVersion: 1, localPart: "name", purpose: "Invoices", policyMode: "any_authenticated", retentionDays: 30 },
+    optional: ["policyMode", "retentionDays"],
   },
   {
     name: "listInboxes", schema: Schemas.ListInboxesInputV1,
@@ -78,7 +79,7 @@ const examples: ReadonlyArray<{
   },
   {
     name: "updateInbox", schema: Schemas.UpdateInboxInputV1,
-    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), purpose: "Invoices" }, optional: [],
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), purpose: "Invoices", retentionDays: 30 }, optional: ["retentionDays"],
   },
   { name: "isAddressAvailable", schema: Schemas.IsAddressAvailableInputV1, value: { schemaVersion: 1, localPart: "name" }, optional: [] },
   { name: "inboxRef", schema: Schemas.InboxRefInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID() }, optional: [] },

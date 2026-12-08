@@ -44,7 +44,8 @@ describe("inbox Durable Object provisioned marker", () => {
     await expect(inbox.changeAllowlist("add", ["sender@outside.test"], actor, quota)).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.setPolicyMode("any_authenticated", actor, quota)).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.missingMessages(["x"])).rejects.toThrow(NOT_PROVISIONED);
-    await expect(inbox.expireQuarantine(Date.now(), 1)).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.maintain(Date.now(), { retentionDays: 90, messagesPerRun: 200, quarantineExpirySeconds: 1, storageQuota: quota }))
+      .rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.getMessage("x")).rejects.toThrow(NOT_PROVISIONED);
     // Marking deleting or purging an object that was never provisioned has nothing to do.
     await inbox.markDeleting();

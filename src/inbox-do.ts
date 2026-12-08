@@ -14,7 +14,7 @@ import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
-import { log, loggedError } from "./log.ts";
+import { log, loggedError, type RetentionCounts } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -44,6 +44,7 @@ import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type 
 import { utf8Prefix } from "./text.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
 // Queue consumers have a 15-minute wall time limit. By this check any
 // consumer that saw a full message before it was stubbed has finished.
@@ -291,6 +292,21 @@ interface MessageHeaders {
   readonly auto_submitted: string | null;
   readonly list_id: string | null;
   readonly content_type: string | null;
+}
+
+/** What the scheduled run tells an inbox's maintenance call: config, and the inbox's own retention period. */
+export interface MaintenancePolicy {
+  readonly retentionDays: number;
+  readonly messagesPerRun: number;
+  readonly quarantineExpirySeconds: number;
+  readonly storageQuota: IngestionLimits["storageQuota"];
+}
+
+export interface MaintenanceResult {
+  /** Full quarantined messages stubbed on expiry. */
+  readonly quarantineExpiry: number;
+  readonly retention: RetentionCounts;
+  readonly quota: QuotaState;
 }
 
 export interface IngestInput {
@@ -706,6 +722,64 @@ const makeQuarantineRoom = Effect.fnUntraced(function* (
   return true;
 });
 
+/**
+ * Deletes messages: the one path that removes a message, which any later
+ * deletion (such as erasure) should also take. The row's cascades and triggers take everything derived from it:
+ * attachments, labels, decisions, access records, the search row, replay
+ * content and, for delivered mail, the usage counters and the feed's
+ * retention floor. Its R2 prefix goes to the cleanup records for this
+ * object's alarm. Call inside a transaction, then schedule the alarm when
+ * anything was deleted.
+ */
+const deleteMessages = Effect.fnUntraced(function* (ids: ReadonlyArray<string>, recheckAt: number) {
+  const sql = yield* SqlClient.SqlClient;
+  if (ids.length === 0) return 0;
+  const deleted = yield* sql<{ id: string; r2_key: string }>`DELETE FROM messages
+    WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) RETURNING id, r2_key`;
+  for (const { id, r2_key } of deleted) {
+    // A stub's prefix may still be waiting for its own cleanup.
+    yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
+      VALUES (${prefixFromRawKey(r2_key)}, ${id}, ${recheckAt}) ON CONFLICT (prefix) DO NOTHING`;
+  }
+  return deleted.length;
+});
+
+/** Stubs one batch of expired quarantine, oldest first; returns how many. */
+const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, recheckAt: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
+    WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
+    ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
+  let stubbed = 0;
+  for (const { id } of candidates) {
+    // The cleanup record is keyed by the message's own id, so a replayed
+    // queue pointer for it also finds and finishes the cleanup.
+    const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
+    if (prefix !== undefined) stubbed++;
+  }
+  return stubbed;
+});
+
+/**
+ * The oldest messages past the retention cutoff, at most `limit`: delivered
+ * mail by delivery time (a release is a delivery) and quarantine stubs by
+ * arrival. Delivery sequences and delivery times rise together (both are set
+ * in the same serial transaction), so the oldest deliveries are the lowest
+ * sequences and the read stays on the sequence index, never the whole inbox.
+ */
+const expiredMessages = Effect.fnUntraced(function* (cutoff: number, limit: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const delivered = yield* sql<{ id: string; aged_from: number }>`SELECT id, delivered_at AS aged_from FROM (
+      SELECT id, delivered_at FROM messages WHERE delivery_sequence IS NOT NULL ORDER BY delivery_sequence LIMIT ${limit}
+    ) WHERE delivered_at < ${cutoff}`;
+  const stubs = yield* sql<{ id: string; aged_from: number }>`SELECT id, received_at AS aged_from FROM messages
+    WHERE state = 'quarantined' AND body_dropped = 1 AND received_at < ${cutoff}
+    ORDER BY received_at, id LIMIT ${limit}`;
+  return [...delivered.map((row) => ({ ...row, delivered: true })), ...stubs.map((row) => ({ ...row, delivered: false }))]
+    .sort((a, b) => a.aged_from - b.aged_from || (a.id < b.id ? -1 : 1))
+    .slice(0, limit);
+});
+
 const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubKey?: string) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup WHERE ingest_id = ${ingestId}`;
@@ -1027,33 +1101,35 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /**
-   * Stubs one batch of expired quarantine, oldest first, and returns how many.
+   * The scheduled run's one call per active or paused inbox (ADR 0010), in
+   * one transaction: stubs one batch of expired quarantine, then deletes the
+   * oldest messages past the retention period, delivered mail and stubs
+   * together, at most `messagesPerRun`. Returns the counts and the quota state
+   * for the caller to publish (ADR 0005).
+   *
    * R2 content is deleted by this object's cleanup alarm, through the same
-   * cleanup records as eviction (#12), not by the scheduled run: the budget is
-   * freed when the stub is written, and the scheduled run keeps its
-   * subrequests for the other jobs.
+   * cleanup records as eviction (#12), not by the scheduled run: usage drops
+   * when the rows go, and the scheduled run keeps its subrequests for the
+   * other jobs.
    */
-  expireQuarantine(now: number, expirySeconds: number): Promise<number> {
+  maintain(now: number, policy: MaintenancePolicy): Promise<MaintenanceResult> {
     const storage = this.ctx.storage;
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        // Age is measured against the scheduled time; the cleanup time is real time.
-        const cutoff = now - expirySeconds * 1000;
-        const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
-          WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
-          ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
+        // Ages are measured against the scheduled time; the cleanup time is real time.
         // Mail this old has no ingest still writing to it, so no grace period.
         const recheckAt = Date.now();
-        let stubbed = 0;
-        for (const { id } of candidates) {
-          // The cleanup record is keyed by the message's own id, so a replayed
-          // queue pointer for it also finds and finishes the cleanup.
-          const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
-          if (prefix !== undefined) stubbed++;
-        }
-        if (stubbed > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
-        return stubbed;
+        const quarantineExpiry = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
+        const expired = yield* expiredMessages(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
+        const deleted = yield* deleteMessages(expired.map(({ id }) => id), recheckAt);
+        if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const delivered = expired.filter((message) => message.delivered).length;
+        return {
+          quarantineExpiry,
+          retention: { delivered, stubs: deleted - delivered },
+          quota: yield* refreshQuotaState(policy.storageQuota),
+        };
       }));
     }));
   }

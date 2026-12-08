@@ -134,7 +134,7 @@ describe("host check over the zone's DNS records", () => {
       // The address row and the inbox row are one batch, so no address means no inbox.
       expect(await addressCount(localPart)).toBe(0);
       expect(await auditRows(requestId)).toEqual([
-        { method: "createInbox", outcome: "unavailable", target_type: null, details: JSON.stringify({ localPart, policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }) },
+        { method: "createInbox", outcome: "unavailable", target_type: null, details: JSON.stringify({ localPart, policyMode: "allowlist", retentionDays: 90, purposeLength: TEST_PURPOSE.length }) },
       ]);
       expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(lookupFailed);
     }

@@ -19,6 +19,16 @@ export interface IngestionLimits {
   readonly quarantineExpirySeconds: number;
 }
 
+/** Retention (ADR 0010). */
+export interface RetentionLimits {
+  /** An inbox's mail retention period: the default and the bounds `createInbox` and `updateInbox` accept. */
+  readonly mailRetentionDays: { readonly default: number; readonly min: number; readonly max: number };
+  /** At most this many messages deleted per inbox per scheduled run, oldest first. */
+  readonly messagesPerRun: number;
+  /** The bucket-wide R2 lifecycle rule deletes any object this long after upload. */
+  readonly storageBackstopDays: number;
+}
+
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
 export interface IdentityLimits {
   /** Inboxes not deleted, per organization. */
@@ -71,6 +81,7 @@ export interface Env {
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
+  readonly RETENTION_LIMITS: RetentionLimits;
   /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
   readonly MAIL_ZONE_ID: string;
   /**
