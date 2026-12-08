@@ -298,7 +298,7 @@ interface MessageHeaders {
  * What a sender-policy change keeps as its acting user once that id is past
  * its period (ADR 0010): the change itself still explains its releases.
  */
-export const REMOVED_ACTOR = "removed";
+export const REMOVED_ACTING_USER = "removed";
 
 /** What the scheduled run tells an inbox's maintenance call: config, and the inbox's own retention period. */
 export interface MaintenancePolicy {
@@ -307,7 +307,7 @@ export interface MaintenancePolicy {
   readonly quarantineExpirySeconds: number;
   readonly storageQuota: IngestionLimits["storageQuota"];
   /** The service-wide periods of the inbox's own records (ADR 0010). */
-  readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActor">;
+  readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActingUser">;
   /** At most this many rows pruned per table. */
   readonly rowsPerRun: number;
 }
@@ -795,7 +795,7 @@ const expiredMessages = Effect.fnUntraced(function* (cutoff: number, limit: numb
  * The inbox's own records past their service-wide periods (ADR 0010), at most
  * `rowsPerRun` per table: act audit rows by act time, read counters by UTC
  * day and expired idempotency keys, and the acting user's id in old
- * sender-policy changes is replaced by `REMOVED_ACTOR`.
+ * sender-policy changes is replaced by `REMOVED_ACTING_USER`.
  */
 const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: MaintenancePolicy) {
   const sql = yield* SqlClient.SqlClient;
@@ -812,16 +812,16 @@ const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: Main
       SELECT principal_id, idem_key FROM idempotency_keys WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${rowsPerRun})
     RETURNING idem_key`;
   // Ids rise with change time, so the oldest changes come first; the table is small.
-  const policyChangeActors = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET actor_user_id = ${REMOVED_ACTOR}
+  const policyChangeActingUsers = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET actor_user_id = ${REMOVED_ACTING_USER}
     WHERE id IN (SELECT id FROM sender_policy_changes
-      WHERE changed_at < ${now - periodsDays.policyChangeActor * DAY_MS} AND actor_user_id <> ${REMOVED_ACTOR}
+      WHERE changed_at < ${now - periodsDays.policyChangeActingUser * DAY_MS} AND actor_user_id <> ${REMOVED_ACTING_USER}
       ORDER BY id LIMIT ${rowsPerRun})
     RETURNING id`;
   return {
     actAudit: actAudit.length,
     readCounters: readCounters.length,
     idempotencyKeys: idempotencyKeys.length,
-    policyChangeActors: policyChangeActors.length,
+    policyChangeActingUsers: policyChangeActingUsers.length,
   };
 });
 
@@ -1149,8 +1149,10 @@ export class InboxDO extends DurableObject<Env> {
    * The scheduled run's one call per active or paused inbox (ADR 0010), in
    * one transaction: stubs one batch of expired quarantine, then deletes the
    * oldest messages past the retention period, delivered mail and stubs
-   * together, at most `messagesPerRun`. Returns the counts and the quota state
-   * for the caller to publish (ADR 0005).
+   * together, at most `messagesPerRun`, then prunes the inbox's own records
+   * past their service-wide periods (act audit, read counters, idempotency
+   * keys, policy-change acting users), at most `rowsPerRun` each. Returns the
+   * counts and the quota state for the caller to publish (ADR 0005).
    *
    * R2 content is deleted by this object's cleanup alarm, through the same
    * cleanup records as eviction (#12), not by the scheduled run: usage drops

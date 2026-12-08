@@ -42,13 +42,13 @@ export interface ServicePeriodsDays {
   /** An inbox's read counters, from their UTC day. */
   readonly readCounters: number;
   /** The acting user's id in an inbox's sender-policy changes, from the change; the change itself stays. */
-  readonly policyChangeActor: number;
+  readonly policyChangeActingUser: number;
   /** The control audit, from each call. */
   readonly controlAudit: number;
   /** Dead letters, from their arrival in the dead-letter queue. */
   readonly deadLetters: number;
   /** A deleted principal's or a revoked or expired credential's name, description and hash, from deletion or end. */
-  readonly endedIdentities: number;
+  readonly endedPrincipalsAndCredentials: number;
   /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
   readonly orphanedRawMail: number;
 }

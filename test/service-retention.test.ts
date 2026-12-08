@@ -11,7 +11,7 @@
 import { createMessageBatch, createScheduledController, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env.ts";
-import { inboxStub, REMOVED_ACTOR } from "../src/inbox-do.ts";
+import { inboxStub, REMOVED_ACTING_USER } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import worker from "../src/index.ts";
 import { actableInbox, readState, setStateHttp } from "./agent-act-helpers.ts";
@@ -27,10 +27,10 @@ const runScheduled = (scheduledTime: number, testEnv: Env = env) =>
   worker.scheduled(createScheduledController({ scheduledTime }), testEnv);
 
 /** Runs the scheduled handler and returns the job counts its `scheduled.completed` reported. */
-const completedJobs = async (scheduledTime: number) => {
+const completedJobs = async (scheduledTime: number, testEnv: Env = env) => {
   const info = vi.spyOn(console, "info");
   try {
-    await runScheduled(scheduledTime);
+    await runScheduled(scheduledTime, testEnv);
     const completed = info.mock.calls.map(([entry]) => entry as { event: string; jobs?: Record<string, unknown> })
       .find(({ event }) => event === "scheduled.completed");
     return completed?.jobs;
@@ -38,6 +38,9 @@ const completedJobs = async (scheduledTime: number) => {
     info.mockRestore();
   }
 };
+
+/** At least one: the scheduled run visits every inbox in this file's storage, so other tests' rows may count too. */
+const counted = expect.toSatisfy((n: number) => n >= 1);
 
 const activity = async (organizationId: string, inboxId: string) => {
   const result = await env.PROVISIONING.listInboxActivity(contextFor(organizationId), { schemaVersion: 1, inboxId });
@@ -63,9 +66,24 @@ describe("inbox pruning", () => {
     await runScheduled(actedAt + 364 * DAY_MS);
     expect(await activity(org.organizationId, inbox.id)).toHaveLength(1);
 
-    // Other tests' inboxes may count too.
     const jobs = await completedJobs(actedAt + 365 * DAY_MS + 60_000);
-    expect(jobs?.["inboxPruning"]).toMatchObject({ actAudit: expect.toSatisfy((n: number) => n >= 1) });
+    expect(jobs?.["inboxPruning"]).toMatchObject({ actAudit: counted });
+    expect(await activity(org.organizationId, inbox.id)).toEqual([]);
+  });
+
+  it("prunes a paused inbox too, at most rowsPerRun rows per run", async () => {
+    const { org, inbox, actor, messageId } = await actableInbox();
+    const actedAt = Date.now();
+    for (const state of ["processed", "ignored", "needs_human"]) {
+      expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state })).status).toBe(200);
+    }
+    ok(await org.pauseInbox(inbox.id));
+    const twoPerRun: Env = { ...env, RETENTION_LIMITS: { ...env.RETENTION_LIMITS, rowsPerRun: 2 } };
+
+    await runScheduled(actedAt + 365 * DAY_MS + 60_000, twoPerRun);
+    expect(await activity(org.organizationId, inbox.id)).toHaveLength(1);
+
+    await runScheduled(actedAt + 365 * DAY_MS + 60_000, twoPerRun);
     expect(await activity(org.organizationId, inbox.id)).toEqual([]);
   });
 
@@ -79,7 +97,8 @@ describe("inbox pruning", () => {
     await runScheduled(readAt + 89 * DAY_MS);
     expect((await usage(org.organizationId, inbox.id, day)).reads).toHaveLength(1);
 
-    await runScheduled(readAt + 91 * DAY_MS);
+    const jobs = await completedJobs(readAt + 91 * DAY_MS);
+    expect(jobs?.["inboxPruning"]).toMatchObject({ readCounters: counted });
     expect((await usage(org.organizationId, inbox.id, day)).reads).toEqual([]);
   });
 
@@ -94,7 +113,8 @@ describe("inbox pruning", () => {
     await runScheduled(actedAt + env.AGENT_ACTION_LIMITS.idempotencyRetentionSeconds * 1000 - 60_000);
     expect(await keys()).toBe(1);
 
-    await runScheduled(actedAt + env.AGENT_ACTION_LIMITS.idempotencyRetentionSeconds * 1000 + 60_000);
+    const jobs = await completedJobs(actedAt + env.AGENT_ACTION_LIMITS.idempotencyRetentionSeconds * 1000 + 60_000);
+    expect(jobs?.["inboxPruning"]).toMatchObject({ idempotencyKeys: counted });
     expect(await keys()).toBe(0);
   });
 
@@ -114,8 +134,9 @@ describe("inbox pruning", () => {
     await runScheduled(changedAt + 364 * DAY_MS);
     expect(await change()).toEqual(before);
 
-    await runScheduled(changedAt + 365 * DAY_MS + 60_000);
-    expect(await change()).toEqual({ ...before, actor_user_id: REMOVED_ACTOR });
+    const jobs = await completedJobs(changedAt + 365 * DAY_MS + 60_000);
+    expect(jobs?.["inboxPruning"]).toMatchObject({ policyChangeActingUsers: counted });
+    expect(await change()).toEqual({ ...before, actor_user_id: REMOVED_ACTING_USER });
   });
 });
 
@@ -134,7 +155,8 @@ describe("control-plane pruning", () => {
     await runScheduled(calledAt + 364 * DAY_MS);
     expect(await audit()).toEqual(["createInbox"]);
 
-    await runScheduled(calledAt + 365 * DAY_MS + 60_000);
+    const jobs = await completedJobs(calledAt + 365 * DAY_MS + 60_000);
+    expect(jobs?.["controlPlaneRetention"]).toMatchObject({ controlAudit: counted });
     expect(await audit()).toEqual([]);
   });
 
@@ -153,7 +175,7 @@ describe("control-plane pruning", () => {
     expect(await deadLetters()).toBe(1);
 
     const jobs = await completedJobs(arrivedAt + 14 * DAY_MS + 60_000);
-    expect(jobs?.["controlPlaneRetention"]).toMatchObject({ deadLetters: expect.toSatisfy((n: number) => n >= 1) });
+    expect(jobs?.["controlPlaneRetention"]).toMatchObject({ deadLetters: counted });
     expect(await deadLetters()).toBe(0);
   });
 
@@ -184,7 +206,8 @@ describe("control-plane pruning", () => {
     expect(await labels()).toEqual({ [revokedKey]: "main", [expiringKey]: "short" });
     expect(await hashCleared(revokedKey)).toBe(false);
 
-    await runScheduled(endedAt + 365 * DAY_MS + 60_000);
+    const jobs = await completedJobs(endedAt + 365 * DAY_MS + 60_000);
+    expect(jobs?.["controlPlaneRetention"]).toMatchObject({ principals: counted, credentials: counted });
     expect(await principals()).toEqual({ ...named, [deleted]: { name: "", description: null } });
     // The expiring credential ended a day after the others.
     expect(await labels()).toEqual({ [revokedKey]: null, [expiringKey]: "short" });
@@ -195,6 +218,10 @@ describe("control-plane pruning", () => {
     expect(await principals()).toEqual({ ...named, [deleted]: { name: "", description: null } });
     expect(await labels()).toEqual({ [revokedKey]: null, [expiringKey]: null });
     expect(await hashCleared(expiringKey)).toBe(true);
+    // Younger audit rows (the listings above) still name the anonymised principal, and its id still resolves.
+    const audit = ok(await env.PROVISIONING.listControlAudit(contextFor(org.organizationId), { schemaVersion: 1, targetId: deleted }));
+    expect(audit.entries.length).toBeGreaterThan(0);
+    expect(Object.keys(await principals())).toContain(deleted);
   });
 
   it("deletes raw mail the sweep gave up on 14 days after arrival, unless it was stored after all", async () => {
@@ -216,7 +243,8 @@ describe("control-plane pruning", () => {
     await runScheduled(arrivedAt + 13 * DAY_MS, testEnv);
     expect(await raw(orphan.r2Key)).toBe(true);
 
-    await runScheduled(arrivedAt + 14 * DAY_MS + 60_000, testEnv);
+    const jobs = await completedJobs(arrivedAt + 14 * DAY_MS + 60_000, testEnv);
+    expect(jobs?.["controlPlaneRetention"]).toMatchObject({ orphanedRawMail: counted });
     expect(await raw(orphan.r2Key)).toBe(false);
     expect(await raw(late.r2Key)).toBe(true);
     expect(await inboxStub(env, inboxId).getMessage(messageIdFromRawKey(late.r2Key)!)).toMatchObject({ state: "delivered" });

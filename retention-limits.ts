@@ -13,10 +13,10 @@ export const retentionLimits = {
   servicePeriodsDays: {
     actAudit: 365,
     readCounters: 90,
-    policyChangeActor: 365,
+    policyChangeActingUser: 365,
     controlAudit: 365,
     deadLetters: 14,
-    endedIdentities: 365,
+    endedPrincipalsAndCredentials: 365,
     orphanedRawMail: 14,
   },
   rowsPerRun: 1000,

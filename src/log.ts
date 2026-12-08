@@ -55,7 +55,7 @@ export interface InboxPruningCounts {
   readonly readCounters: number;
   readonly idempotencyKeys: number;
   /** Sender-policy changes whose acting user's id was replaced. */
-  readonly policyChangeActors: number;
+  readonly policyChangeActingUsers: number;
 }
 
 /** What the control-plane retention job removed or anonymised (ADR 0010). */
