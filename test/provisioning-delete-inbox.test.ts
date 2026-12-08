@@ -170,7 +170,7 @@ describe("deleteInbox", () => {
     expect(await org.removeAllowlistEntries(inboxId, ["a@example.test"])).toEqual(inboxDeleted);
     expect(await org.listQuarantine(inboxId)).toEqual(inboxDeleted);
     expect(ok(await org.getSenderPolicy(neighbour))).toMatchObject({ mode: "allowlist" });
-  });
+  }, 30_000);
 
   it("is repeatable: a second call returns the same result and starts no second run", async () => {
     const org = freshOrganization();

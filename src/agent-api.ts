@@ -29,6 +29,9 @@ import { BadCursor, NotFound, RangeNotSatisfiable } from "./agent-failures.ts";
 import {
   AttachmentIndex,
   callInbox,
+  feed,
+  FeedInput,
+  getInbox,
   getMessage,
   GetMessageInput,
   InboxId,
@@ -63,6 +66,21 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     HttpApiEndpoint.get("listInboxes", "/v1/inboxes", {
       success: listInboxes.output,
       error: TooManyRequests,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("getInbox", "/v1/inboxes/:inboxId", {
+      params: { inboxId: InboxId },
+      success: getInbox.output,
+      error: [NotFound, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("feed", "/v1/inboxes/:inboxId/feed", {
+      params: { inboxId: InboxId },
+      query: { cursor: FeedInput.fields.cursor, limit: FeedInput.fields.limit },
+      success: feed.output,
+      error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
   .add(
@@ -123,6 +141,22 @@ const InboxesLive = (env: Env) =>
         yield* charge(env.AGENT_READ_LIMIT, principal);
         return yield* listInboxes.run({}, { principal, env });
       }))
+      .handle("getInbox", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* getInbox.run(params, { principal, env });
+        }))
+      .handle("feed", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* feed.run({
+            ...params,
+            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+            ...(query.limit === undefined ? {} : { limit: query.limit }),
+          }, { principal, env });
+        }))
       .handle("listMessages", ({ params, query }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
