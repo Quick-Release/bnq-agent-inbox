@@ -1,6 +1,8 @@
 # 13 — Audit log and observability
 
-**Status:** researched (step 10, 2026-12-08,
+**Status:** grilled (Operations unit, 2026-12-08): decisions in
+[ADR 0011](../adr/0011-observability-logs-and-alerts.md) and ADR 0004
+(audit readers). Researched in step 10 (2026-12-08,
 [audit-and-observability.md](../research/audit-and-observability.md));
 [spike 0007](../spikes/0007-observability-on-the-platform.md) planned and
 waiting for a go-ahead. The audit split was decided in

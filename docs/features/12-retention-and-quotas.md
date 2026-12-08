@@ -1,6 +1,8 @@
 # 12 — Retention, quotas, deletion and data protection
 
-**Status:** researched (step 6, 2026-12-08):
+**Status:** grilled (Operations unit, 2026-12-08): decisions in
+[ADR 0010](../adr/0010-data-protection-retention-and-erasure.md); the open
+questions below are answered there. Researched in step 6:
 [data-protection.md](../research/data-protection.md);
 [spike 0008](../spikes/0008-data-protection-checks.md) planned (needs a
 go-ahead). Decisions go to the Operations grilling, **before any real mail

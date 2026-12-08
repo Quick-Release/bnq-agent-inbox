@@ -79,7 +79,8 @@ so the 4 attempts take seconds.
 
 **Safety nets:** a scheduled reconciliation sweep compares recent R2 objects
 with each active inbox's index to catch accepted mail that never got stored.
-The Operations unit owns the alert on dead-letter queue depth.
+The Operations unit owns the alert on dead-letter queue depth: a Monitor on
+the platform's dead-letter writes (ADR 0011).
 
 **Address reuse:** deleted addresses stay as tombstones in D1 and cannot be
 provisioned again, so a new owner never receives a previous owner's mail.
@@ -234,3 +235,19 @@ provisioned again, so a new owner never receives a previous owner's mail.
   `abandonCreate` with caller `scheduled`), and the deletion Workflow purges
   it. A later retry of that create answers `invalid_state`; if it had already
   initialised the DO, it marks it deleting and purges it again first.
+
+## Operations grilling (2026-12-08)
+
+- **The purge also deletes the inbox's `dead_letters` rows and clears its
+  purpose**, writes an erasure-ledger entry, and `getInbox` returns
+  `purgedAt`, which is Banquinha's confirmation (ADR 0010).
+- **Deadline:** purged from live storage within 2 days of `deleteInbox`. The
+  scheduled run logs `inbox.deletion-overdue` at error level for a deleted
+  inbox still without `purged_at` 6 hours after deletion; Issues alerts
+  (ADR 0011).
+- **Proof (#58):** "inbox deletion removes Durable Object data" holds only
+  once a live check on the test stage passes: mail delivered, inbox deleted,
+  then `purgedAt` set, the R2 prefix empty, the D1 rows gone and the object
+  refusing as not provisioned.
+- **Dead letters are kept 14 days**; the sweep's retries of recent dead
+  letters fit inside that.

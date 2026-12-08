@@ -40,7 +40,7 @@ second system.
 - **Secrets in Alchemy state (confirmed):** a `Config.Redacted` binding is
   written in plaintext, twice, to `.alchemy/state/…/<Worker>.json` (mode 664).
   Removing the binding removes it from state. Before production: either a
-  protected state store, or keep runtime secrets out of Alchemy entirely
+  protected state store (chosen too, ADR 0012), or keep runtime secrets out of Alchemy entirely
   (`wrangler secret put` or Secrets Store bindings). **Decided in
   [ADR 0008](0008-runtime-secrets-in-secrets-store.md):** Secrets Store,
   bound by reference; the stack refuses secret values.

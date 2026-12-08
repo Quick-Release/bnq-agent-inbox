@@ -1,6 +1,8 @@
 # 14 — Infrastructure, deployment and CI
 
-**Status:** in progress. Tooling decided in [ADR 0003](../adr/0003-alchemy-and-effect.md),
+**Status:** grilled (Operations unit, 2026-12-08): CI, deploys, state and
+the production stage in [ADR 0012](../adr/0012-operator-deploys-and-remote-state.md);
+DNS-read token lifecycle in ADR 0008. Tooling decided in [ADR 0003](../adr/0003-alchemy-and-effect.md),
 checked in [spike 0002](../spikes/0002-walking-skeleton.md); secrets decided in
 [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md).
 

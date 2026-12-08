@@ -1,0 +1,58 @@
+# 0011 — Observability: closed log events, platform datasets and alerts as code
+
+**Status:** accepted (Operations unit grilling, 2026-12-08), from
+[audit-and-observability.md](../research/audit-and-observability.md) (step
+10, its seven decisions taken 2026-12-08) and
+[spike 0007](../spikes/0007-observability-on-the-platform.md).
+
+## Context
+
+Every event went out through `console.log(JSON.stringify(…))`, so Workers
+Issues saw almost none of our failures, and the few it saw were grouped into
+one issue by their keys. Some failures never reach our code at all (#57: a
+provisioning call that failed with an internal error and left no line of
+ours). Monitors compare per-minute rates, and the SQL API has platform
+datasets for invocations, queues and Durable Objects.
+
+## Decision
+
+- **One `log(level, event, fields)` over a closed union of events**, each with
+  its own field type, logged as an object (`console.error({ event, … })`), never
+  a JSON string. Failures are `error`, deferrals and refusals `warn`, normal
+  events `info` (never `console.log`, whose level is empty in the SQL API).
+  Errors are `{ name, message }` with the message cut at 200 characters; a
+  test pins that no event has another free-text field.
+- **What our events never carry:** e-mail addresses, client IPs, subjects,
+  bodies, search text, tokens. `email.*` events log the inbox id when known,
+  otherwise only the reason; dead letters log ids and attempts, not the body.
+- **Platform invocation logs stay on** (step 10, decision 5). The client IP,
+  envelope sender and recipient, and the query string (`q`, `from=`) they
+  record are Quick-Release's operational data, kept up to 7 days and disclosed
+  (ADR 0010, lawyer/DPO). `observability.redactQueryString` is the fallback if
+  the lawyer objects.
+- **Alerts are declared in `alchemy.run.ts`, the same on every stage**, to one
+  shared e-mail address per stage (no relay, no Discord):
+  - Workers Issues on, with one automation at threshold 1;
+  - Monitors, every threshold written as a per-minute rate, short windows
+    because long ones are sampled:
+    1. `email()` SLO from `events.workersInvocations` (99 % over 15 m and 6 h);
+    2. dead-letter writes `> 0` in 15 m and
+    3. queue lag over 30 m, both from `events.queuesMessages`;
+    4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
+    5. anomaly on `agent_auth_failed`;
+    6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57),
+       from `events.workersInvocations`.
+  - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
+    error-level events, with no Monitor of their own.
+- **Platform datasets before our own events:** backlog, dead letters and
+  invocation outcomes come from the platform, so failures outside our code
+  are seen too.
+
+## Considered
+
+- A Discord relay Worker (the house channel for security alerts) and
+  PagerDuty (needs a Business zone): e-mail needs nothing and reached the
+  inbox end to end in spike 0007.
+- Turning invocation logs off: loses per-request status and the outcome of
+  calls that never reach our code.
+- Analytics Engine: sampled, so not an audit; none before go-live.

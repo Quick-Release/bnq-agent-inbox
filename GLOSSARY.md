@@ -41,6 +41,22 @@ _Avoid_: Subdomain (any name under the domain, claimed or not)
 **Envelope recipient**:
 The address the sending server delivered to (SMTP `RCPT TO`), as opposed to the `To:` header, which the sender writes freely. Routing uses only the envelope recipient.
 
+**Retention period**:
+How long an **inbox** keeps **delivered** mail, counted from delivery, and its **quarantine stubs**, counted from arrival; chosen by the **organization** within the service's bounds. When it runs out the mail is deleted, whatever its **message state**.
+_Avoid_: TTL, expiry (that is quarantine's 30 days)
+
+**Purge**:
+Removing everything a deleted **inbox** held from live storage, after its deletion; it ends when the inbox's purge time is set, which is Banquinha's confirmation.
+_Avoid_: Delete (that is the request; the purge is the work)
+
+**Erasure**:
+Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail.
+_Avoid_: Delete, redaction
+
+**Erasure ledger**:
+The list of what each **erasure** and **purge** removed, ids only, kept so that a restore from recovery copies removes it again.
+_Avoid_: Deletion log
+
 **Purpose**:
 The **organization**'s description of what an **inbox** is for; shown to agents as data, never as instructions.
 

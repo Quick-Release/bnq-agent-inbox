@@ -1,0 +1,108 @@
+# 0010 — Data protection: roles, retention, erasure and residency
+
+**Status:** accepted as the design basis (Operations unit grilling,
+2026-12-08), from [data-protection.md](../research/data-protection.md) (step
+6). Points marked **(lawyer/DPO)** are working positions that a lawyer or DPO
+must confirm before go-live; they are not final.
+
+## Context
+
+Mail in an agent inbox holds third parties' personal data, and before this
+decision nothing deleted delivered mail, quarantine stubs, the audits, read
+counters or dead letters. Organizations had no way to answer an access or
+erasure request about one sender without deleting the whole inbox. Cloudflare
+keeps 30 days of point-in-time recovery for D1 and Durable Objects that
+cannot be turned off, and Workers Logs are stored globally with no delete.
+
+## Decision
+
+**Roles (lawyer/DPO).** Each organization is the controller of its inboxes'
+mail, its agents' decisions and the access records. Quick-Release is its
+processor, and controller only of its own service data (operational logs, the
+failed-authentication IP block list, abuse handling). Cloudflare is
+Quick-Release's sub-processor. If Banquinha turns out to be a separate legal
+entity, it is the processor and Quick-Release its sub-processor. Considered:
+joint controllership (Art. 26; we would answer data subjects) and
+Quick-Release as sole controller (contradicts organizations choosing purpose,
+access and duration).
+
+**Mail retention is the organization's choice, within bounds.** Each inbox has
+a retention period (`retentionDays`, optional on `createInbox`, changeable
+through `updateInbox`): 90 days by default, 7 days to 2 years, config values,
+never unlimited. Delivered mail ages from delivery (a release counts as
+delivery), whatever its message state; quarantine stubs age from arrival with
+the same period. Lowering the period applies to existing mail at the next run.
+An agent inbox is a work queue, not the organization's legal archive; the DPA
+says so. Considered: one service-wide period (takes an essential means from
+the controller, EDPB 07/2020 §40) and per-organization periods.
+
+**Service-wide periods (lawyer/DPO for the numbers):** act audit 1 year (and
+purged with the inbox); read counters 90 days; control audit 1 year;
+`sender_policy_changes` kept while the inbox lives, acting-user id replaced
+after 1 year; deleted principals and revoked or expired credentials lose name,
+description and hash 1 year after deletion or expiry; dead letters 14 days and
+deleted with the inbox; orphaned raw mail 14 days; quarantined content 30 days
+(ADR 0007); expired idempotency keys swept by the retention job.
+
+**Enforcement.** The `*/15` cron's per-inbox call becomes one maintenance call
+(quarantine expiry, mail retention in bounded batches, audit, counter and key
+pruning, one transaction), for active and paused inboxes; R2 objects go
+through the existing cleanup record and alarm. One D1 job prunes the control
+plane's tables. One bucket-wide R2 lifecycle rule deletes any object
+2 years + 30 days after upload, as a backstop only.
+
+**Erasure means: gone from live storage at once, from recovery copies within
+30 days.** Two provisioning methods, owner or admin only, refused while
+impersonating, audited: `findMessages` (metadata only, by sender: envelope
+sender and `From:` author) and `eraseMessages` (by message ids or sender, at
+most 500 per call). Erasure deletes the message with everything that
+cascades from it, clears label names in those messages' act-audit details,
+and returns the message's readers (`message_access`) for Art. 19 before they
+go. Mentions of a person inside other messages cannot be found and are not
+promised.
+
+**Erasure ledger.** Every erasure and every inbox purge writes ids only (no
+addresses; a by-sender erasure is resolved to ids first) to a D1 ledger kept
+60 days. No D1 or Durable Object restore happens without re-applying it, and a
+D1 restore exports the ledger first, because the restore would roll it back.
+Considered: never using point-in-time recovery (loses recovery from our own
+bugs).
+
+**Inbox deletion must prove it finished.** The purge also deletes the inbox's
+dead letters and clears its purpose, finishes within 2 days of `deleteInbox`,
+writes a ledger entry, and `getInbox` returns `purgedAt` (Banquinha pulls; the
+binding calls only one way). A deletion still unpurged 6 hours after
+`deleteInbox` is an alert (ADR 0011). Since #58 (the purge's deletion was
+discarded on the platform), "inbox deletion removes Durable Object data" is
+claimed only after a live check on the test stage passes.
+
+**Residency (lawyer/DPO).** EU storage for every store we choose (ADR 0002),
+processing anywhere under Cloudflare's SCCs and Data Privacy Framework
+certification. No Regional Services or Customer Metadata Boundary (Enterprise;
+Regional Services does not apply to Email Routing). Workers Logs are the one
+store not bound to the EU: global, up to 7 days, disclosed. Watch the appeal
+C-703/25 P.
+
+**No application-level encryption key in v1.** Cloudflare encrypts at rest; a
+key of ours would not shorten recovery copies or keep data out of logs.
+
+**Subject access:** `findMessages` plus an operator runbook for raw copies;
+self-service export waits for the operator path (#4).
+
+**Contracts.** The repo keeps a processing facts sheet that the lawyer turns
+into Banquinha's Art. 28 DPA annex and Quick-Release's two Art. 30 records
+(processor and controller): data, subjects, sub-processors (changes passed on
+within 2 days, 7 days to object), transfer basis, every period above, the
+30-day recovery lag, deletion at the end, breach notice to the organization
+within 48 hours, and the platform's own copies (logs 7 days, Email Routing
+analytics 31 days).
+
+## Consequences
+
+- An organization-level offboarding purge is promised in the DPA and built
+  before the first organization leaves.
+- Spike 0008 is superseded: its log questions were answered by spike 0007,
+  the wording assumes the worst case for point-in-time recovery, and the rest
+  are settings we declare plus one read in the go-live checks.
+- Retention deletes `needs_human` mail on time; Banquinha's `needsHuman`
+  count drops with it.

@@ -50,13 +50,18 @@ on one shared database, and so per-inbox activity does not fill D1's 10 GB cap.
   `locationHint` (any region) was accepted but changed nothing. Each agent
   read pays a round trip to that colo (40–65 ms from Madrid).
 - D1 and DO keep 30 days of point-in-time recovery, so erased data is fully
-  gone only after 30 days. State this in the data-protection decision (12).
+  gone only after 30 days. Decided in [ADR 0010](0010-data-protection-retention-and-erasure.md):
+  disclosed, with an erasure ledger re-applied after any restore.
 
 ## Consequences
 
 - Cross-inbox queries over messages are not possible in one SQL query.
 - Deleting an inbox touches all three stores, so it runs as a Workflow.
-- Residency of Workers Logs and Analytics Engine is not yet verified.
+- Residency of Workers Logs: stored globally, up to 7 days, unless a
+  Customer Metadata Boundary (Enterprise) is set; disclosed (ADR 0010).
+  Analytics Engine is not used.
+- The inbox activity audit is acts in `act_audit` plus reads as daily
+  counters and first and last body access, not one row per read (spec #36).
   Workflows can be created in the EU jurisdiction, and Alchemy's `Workflow`
   takes `jurisdiction` (step 5 research, 2026-12-03); spike 0005 confirmed it
   (the API reports `jurisdiction: "eu"` on the Workflow).

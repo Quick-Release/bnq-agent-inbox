@@ -126,3 +126,19 @@ other through service bindings to named RPC entrypoints (for example
   one file), and Banquinha writing the types itself (drifts silently).
 - Changes stay compatible: add methods or optional fields, or add a new
   `schemaVersion` and accept both, because the two Workers deploy separately.
+
+## Operations grilling (2026-12-08)
+
+The closed method list grows (ADRs 0010, 0011):
+
+- **Read methods, any role:** `listInboxActivity` (the act audit, newest
+  first, paged, optional principal and outcome filters), `getInboxUsage` (read
+  counts and applied acts by day and principal, at most 31 days) and
+  `listControlAudit` (the organization's own rows; rows without an
+  organization stay operator-only).
+- **Owner or admin, refused while impersonating, unlike other reads:**
+  `findMessages` (metadata only, by sender) and `eraseMessages` (by message ids
+  or sender), because they serve data-subject requests and erase mail.
+- `createInbox` and `updateInbox` take an optional `retentionDays`;
+  `getInbox` returns the retention period and `purgedAt`; `getInboxStatus`
+  returns the storage quota next to usage, and the retention period.
