@@ -20,6 +20,12 @@ If the token manager is rotated, update both copies.
 - **Never use the token manager directly** for deploys or API work. Use it only
   to mint a **narrow, expiring** token for the task, and store what you mint in
   this project's Sigillo env (never on disk in the repo).
+- **One exception to expiry:** the runtime DNS-read token of the address
+  check (ADR 0001, ADR 0008). It is non-expiring, account-owned, one per
+  stage, with only `DNS Read` on that stage's mail zone. It is bound from
+  Secrets Store as `BNQ_AGENT_INBOX_DNS_READ_TOKEN` and rotated yearly and
+  after any incident. Mint it with `--no-expiry` (below); never give any other
+  token that option.
 - Mint with the smallest scope that works: zone-scoped permissions on the one
   zone you need, account permissions only where the API requires them, and an
   expiry (hours, not months). Revoke it when done (`DELETE
@@ -42,7 +48,8 @@ If the token manager is rotated, update both copies.
 
 ## How to mint
 
-Use `scripts/mint-token.mjs` (any permission groups, 72 h at most). Pattern:
+Use `scripts/mint-token.mjs` (any permission groups, 72 h at most, 4 h by
+default). Pattern:
 
 ```sh
 sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
@@ -53,6 +60,19 @@ sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> -
 
 The token's id goes to stderr; keep it (for example as `MY_TASK_CLOUDFLARE_API_TOKEN_ID`)
 so you can revoke the token afterwards.
+
+The runtime DNS-read token (the exception above) uses `--no-expiry` instead of
+`--hours`. The script then takes only `--zone` and `--zone-group`:
+
+```sh
+sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
+  | node scripts/mint-token.mjs --name "skeleton dns read" --no-expiry \
+      --zone <MAIL_ZONE_ID> --zone-group "DNS Read" \
+  | sigillo secrets set BNQ_AGENT_INBOX_DNS_READ_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+```
+
+Then copy it to Secrets Store with `scripts/put-store-secret.mjs` under the
+same name before deploying. The deploy fails if the secret is missing.
 
 ## Runtime secrets (ADR 0008)
 
