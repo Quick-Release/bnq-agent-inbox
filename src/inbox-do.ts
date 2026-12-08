@@ -118,6 +118,8 @@ const migrations = SqliteMigrator.fromRecord({
     yield* sql`CREATE INDEX messages_delivered_author ON messages(author_mailbox, delivery_sequence) WHERE state = 'delivered'`;
     yield* sql`CREATE INDEX messages_delivered_author_domain ON messages(author_domain, delivery_sequence) WHERE state = 'delivered'`;
     yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id, delivery_sequence) WHERE state = 'delivered'`;
+    // Banquinha's needs_human count (getInboxStatus) reads only this index, however large the inbox.
+    yield* sql`CREATE INDEX messages_delivered_needs_human ON messages(id) WHERE state = 'delivered' AND agent_state = 'needs_human'`;
     yield* sql`CREATE TABLE attachments (
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       attachment_index INTEGER NOT NULL,
@@ -295,6 +297,8 @@ export interface InboxUsageStatus {
   readonly quarantine: { readonly messages: number; readonly bytes: number };
   readonly overQuota: boolean;
   readonly lastDeliveredAt: number | null;
+  /** Delivered messages whose agent state is `needs_human`. */
+  readonly needsHuman: number;
 }
 
 export interface MessageSummary {
@@ -1327,11 +1331,14 @@ export class InboxDO extends DurableObject<Env> {
         const quarantine = yield* readQuarantineUsage;
         const [last] = yield* sql<{ delivered_at: number }>`
           SELECT delivered_at FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 1`;
+        const [needsHuman] = yield* sql<{ count: number }>`
+          SELECT count(*) AS count FROM messages WHERE state = 'delivered' AND agent_state = 'needs_human'`;
         return {
           delivered: { messages: delivered!.messages, bytes: delivered!.bytes },
           quarantine: { messages: quarantine.messages, bytes: quarantine.bytes },
           overQuota: delivered!.over_quota === 1,
           lastDeliveredAt: last?.delivered_at ?? null,
+          needsHuman: needsHuman!.count,
         };
       }));
     }));
