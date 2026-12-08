@@ -15,6 +15,7 @@ import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limi
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
 import { resolveStage } from "./stages.ts";
+import { STATE_STORE_WORKER, stateBackend } from "./state-store.ts";
 
 /**
  * The account's Secrets Store (ADR 0008), found by name so no id is committed.
@@ -57,9 +58,23 @@ const rateLimit = (name: keyof typeof agentRateLimits) => {
   return Cloudflare.RateLimit(name, { namespaceId, simple: { limit, period } });
 };
 
+/**
+ * ADR 0012: encrypted state in our account, under its own Worker
+ * (`state-store.ts`). Local until the `skeleton` state is moved there;
+ * `BNQ_AGENT_INBOX_STATE=cloudflare` switches (docs/features/14-infrastructure.md).
+ * Pinned to `CLOUDFLARE_ACCOUNT_ID` when set, so another login can't reach another account's store.
+ */
+const state = () =>
+  stateBackend(process.env) === "cloudflare"
+    ? Cloudflare.state({
+        workerName: STATE_STORE_WORKER,
+        ...(process.env.CLOUDFLARE_ACCOUNT_ID ? { accountId: process.env.CLOUDFLARE_ACCOUNT_ID } : {}),
+      })
+    : localState();
+
 export default Stack(
   "bnq-agent-inbox",
-  { providers: Cloudflare.providers(), state: localState() },
+  { providers: Cloudflare.providers(), state: state() },
   Effect.gen(function* () {
     const stage = yield* Stage;
     // Refuses an unknown stage, or a missing zone id or alert address (from the stage's Sigillo env).
