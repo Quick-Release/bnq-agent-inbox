@@ -86,6 +86,12 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization, { pr
   { error: [HttpApiError.Unauthorized, TooManyRequests], security: { bearer: HttpApiSecurity.bearer } },
 ) {}
 
+/**
+ * An act's `Idempotency-Key`: a bare key or a quoted Structured Field string,
+ * parsed in the handler after the grant check (`actKey`).
+ */
+const ACT_HEADERS = { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) };
+
 class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("listInboxes", "/v1/inboxes", {
@@ -164,8 +170,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     .add(
     HttpApiEndpoint.post("setState", "/v1/inboxes/:inboxId/messages/:messageId/state", {
       params: { inboxId: InboxId, messageId: MessageId },
-      // A bare key or a quoted Structured Field string; parsed in the handler.
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       payload: Schema.Struct({ state: SetStateInput.fields.state, expected_version: Schema.optionalKey(ExpectedVersion) }),
       success: setState.output,
       error: [...ACT_FAILURES, InvalidIdempotencyKey],
@@ -174,7 +179,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.post("changeLabels", "/v1/inboxes/:inboxId/messages/:messageId/labels", {
       params: { inboxId: InboxId, messageId: MessageId },
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       // Up to 20 names each; at least one name, none both added and removed.
       payload: Schema.Struct({ add: Schema.optionalKey(LabelNames), remove: Schema.optionalKey(LabelNames) }).check(
         Schema.makeFilter((edit) => isLabelEdit(edit.add ?? [], edit.remove ?? []) || "add or remove a label, never both at once"),
@@ -186,7 +191,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.post("recordDecision", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
       params: { inboxId: InboxId, messageId: MessageId },
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       payload: Schema.Struct({
         summary: DecisionSummary,
         data: Schema.optionalKey(DecisionData),
@@ -221,11 +226,19 @@ const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
     if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal)))) return yield* new TooManyRequests({});
   });
 
-/** The decoded `Idempotency-Key`, or `400 invalid_idempotency_key`. */
-const actKey = (header: string) => {
-  const key = parseIdempotencyKeyHeader(header);
-  return key === undefined ? Effect.fail(new InvalidIdempotencyKey()) : Effect.succeed(key);
-};
+/**
+ * An act request's decoded `Idempotency-Key`. The read grant is checked first
+ * (`404`), so the error depends on the caller's access before the bytes it
+ * sent; then a malformed key is `400 invalid_idempotency_key`. (A missing or
+ * over-long header fails the endpoint's schema first, like any bad input.)
+ * The act operation repeats the full check (charge, then scope).
+ */
+const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
+  Effect.gen(function* () {
+    yield* requireGrant(principal, inboxId, "read");
+    const key = parseIdempotencyKeyHeader(header);
+    return key === undefined ? yield* new InvalidIdempotencyKey() : key;
+  });
 
 const setResponseHeader = (name: string, value: string) =>
   HttpEffect.appendPreResponseHandler((_request, response) => Effect.succeed(HttpServerResponse.setHeader(response, name, value)));
@@ -321,7 +334,7 @@ const InboxesLive = (env: Env) =>
       .handle("setState", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const result = yield* setState.run({
             ...params,
             state: payload.state,
@@ -334,7 +347,7 @@ const InboxesLive = (env: Env) =>
       .handle("changeLabels", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const result = yield* changeLabels.run({
             ...params,
             add: payload.add ?? [],
@@ -347,7 +360,7 @@ const InboxesLive = (env: Env) =>
       .handle("recordDecision", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const { expected_version, ...decision } = payload;
           const result = yield* recordDecision.run({
             ...params,

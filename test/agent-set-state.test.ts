@@ -5,13 +5,14 @@
  * the exact daily act budget and the act audit.
  */
 import { env, runInDurableObject } from "cloudflare:test";
+import { exports } from "cloudflare:workers";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
   actableInbox, deliver, readState, SENDER, sendWith, setStateHttp, setStateMcp, setStateMcpRequest, type StateCall,
-  stateRequest, toolErrorOf,
+  decisionRequest, labelsRequest, stateRequest, toolErrorOf,
 } from "./agent-act-helpers.ts";
 import { LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
 import { agent, newInbox, ok } from "./agent-test-helpers.ts";
@@ -178,6 +179,25 @@ describe("idempotency keys", () => {
       expect(await response.text()).toBe('{"_tag":"InvalidIdempotencyKey","code":"invalid_idempotency_key"}');
     }
     expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "new", version: 0 });
+  });
+});
+
+describe("the order of an act's checks", () => {
+  it("answers 404 to a principal without a grant whatever Idempotency-Key it sends, on every act endpoint", async () => {
+    const { inbox, messageId, org } = await actableInbox();
+    const stranger = await agent(org);
+    const call = { token: stranger.token, inboxId: inbox.id, messageId };
+    for (const key of ["has space", '"unterminated', "fine-key"]) {
+      for (const request of [
+        stateRequest({ ...call, state: "processed", key }),
+        labelsRequest({ ...call, add: ["x"], key }),
+        decisionRequest({ ...call, body: { summary: "s" }, key }),
+      ]) {
+        const response = await exports.default.fetch(request);
+        expect({ key, url: request.url, status: response.status, body: await response.text() })
+          .toEqual({ key, url: request.url, status: 404, body: '{"_tag":"NotFound","code":"not_found"}' });
+      }
+    }
   });
 });
 
