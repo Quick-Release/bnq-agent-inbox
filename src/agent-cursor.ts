@@ -16,9 +16,12 @@ import { Option, Schema } from "effect";
 
 /**
  * What a cursor is for: `list` (newest first, `s` a delivery sequence),
- * `changes` (a `changed_since` list, `s` a version), `feed`, `search`.
+ * `changes` (a `changed_since` list, `s` a version), `feed` (`s` a delivery
+ * sequence), `search` (`s` a delivery sequence, plus `o` when ranked),
+ * `decisions` (one message's history, `s` a version).
  */
-export type CursorKind = "list" | "changes" | "feed" | "search" | "decisions";
+const CursorKind = Schema.Literals(["list", "changes", "feed", "search", "decisions"]);
+export type CursorKind = typeof CursorKind.Type;
 
 /** A query's filters, by their public (snake_case) names; absent filters are left out. */
 export type CursorFilters = Readonly<Record<string, string | number | boolean>>;
@@ -29,7 +32,7 @@ export const MAX_CURSOR_LENGTH = 2048;
 const CursorJson = Schema.Struct({
   v: Schema.Literal(1),
   i: Schema.String,
-  k: Schema.Literals(["list", "changes", "feed", "search", "decisions"]),
+  k: CursorKind,
   s: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   f: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
   o: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),

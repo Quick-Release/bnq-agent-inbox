@@ -37,6 +37,7 @@ import {
   type MessageStateBody,
   type PlanRefusal,
 } from "./inbox-acts.ts";
+import type { AgentState } from "./message-view.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -376,8 +377,6 @@ interface PolicyChangeRecord {
   readonly change: PolicyChange;
 }
 
-/** Shared agent state of a delivered message (spec #36); every delivery and release starts at `new`. */
-export type AgentState = "new" | "processed" | "ignored" | "needs_human";
 
 /** Who reads, for the read accounting: the principal from the credential and the agent operation's name. */
 export interface AgentReader {

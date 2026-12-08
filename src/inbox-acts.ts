@@ -29,7 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { v7 as uuidv7 } from "uuid";
 import type { AgentActionLimits } from "./env.ts";
-import type { AgentState } from "./inbox-do.ts";
+import type { AgentState } from "./message-view.ts";
 
 /** Expired keys and stale budget rows removed per act, at most. */
 const SWEEP_BATCH = 50;

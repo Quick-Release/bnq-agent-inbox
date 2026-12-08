@@ -24,6 +24,7 @@ import {
 } from "./agent-cursor.ts";
 import { BadCursor, type InvalidSupersedes, type LabelLimitExceeded, NotFound } from "./agent-failures.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
+import { GRANT_SCOPES } from "./contract/provisioning.ts";
 import { ControlLayer } from "./control.ts";
 import type { Env } from "./env.ts";
 import {
@@ -99,7 +100,7 @@ export interface AgentOperation<I extends Schema.Decoder<unknown>, O extends Sch
    * registered on MCP only for a principal with an act grant somewhere, and
    * charged to the act binding inside the operation.
    */
-  readonly scope: "read" | "act";
+  readonly scope: GrantScope;
   readonly input: I;
   readonly output: O;
   readonly annotations: OperationAnnotations;
@@ -112,7 +113,8 @@ export type AnyAgentOperation = AgentOperation<any, any, AgentFailure>;
 // ---------------------------------------------------------------------------
 // Inbox discovery
 
-export const GrantScope = Schema.Literals(["read", "act"]);
+export const GrantScope = Schema.Literals(GRANT_SCOPES);
+export type GrantScope = typeof GrantScope.Type;
 
 export const AgentInbox = Schema.Struct({
   id: Schema.String,
@@ -189,7 +191,7 @@ export const AttachmentIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)
  * operation needs `read`; act operations will fail `insufficient_scope` when
  * only `read` is held.)
  */
-export const requireGrant = (principal: AgentPrincipal, inboxId: string, scope: "read" | "act") =>
+export const requireGrant = (principal: AgentPrincipal, inboxId: string, scope: GrantScope) =>
   principal.grants.some((grant) => grant.inboxId === inboxId && grant.scopes.includes(scope))
     ? Effect.void
     : Effect.fail(new NotFound());
