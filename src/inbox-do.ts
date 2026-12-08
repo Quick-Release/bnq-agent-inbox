@@ -13,8 +13,8 @@ import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
-import type { Env, IngestionLimits } from "./env.ts";
-import { log, loggedError, type RetentionCounts } from "./log.ts";
+import type { Env, IngestionLimits, ServicePeriodsDays } from "./env.ts";
+import { log, loggedError, type InboxPruningCounts, type RetentionCounts } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -294,18 +294,29 @@ interface MessageHeaders {
   readonly content_type: string | null;
 }
 
+/**
+ * What a sender-policy change keeps as its acting user once that id is past
+ * its period (ADR 0010): the change itself still explains its releases.
+ */
+export const REMOVED_ACTOR = "removed";
+
 /** What the scheduled run tells an inbox's maintenance call: config, and the inbox's own retention period. */
 export interface MaintenancePolicy {
   readonly retentionDays: number;
   readonly messagesPerRun: number;
   readonly quarantineExpirySeconds: number;
   readonly storageQuota: IngestionLimits["storageQuota"];
+  /** The service-wide periods of the inbox's own records (ADR 0010). */
+  readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActor">;
+  /** At most this many rows pruned per table. */
+  readonly rowsPerRun: number;
 }
 
 export interface MaintenanceResult {
   /** Full quarantined messages stubbed on expiry. */
   readonly quarantineExpiry: number;
   readonly retention: RetentionCounts;
+  readonly pruning: InboxPruningCounts;
   readonly quota: QuotaState;
 }
 
@@ -780,6 +791,40 @@ const expiredMessages = Effect.fnUntraced(function* (cutoff: number, limit: numb
     .slice(0, limit);
 });
 
+/**
+ * The inbox's own records past their service-wide periods (ADR 0010), at most
+ * `rowsPerRun` per table: act audit rows by act time, read counters by UTC
+ * day and expired idempotency keys, and the acting user's id in old
+ * sender-policy changes is replaced by `REMOVED_ACTOR`.
+ */
+const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: MaintenancePolicy) {
+  const sql = yield* SqlClient.SqlClient;
+  const { periodsDays, rowsPerRun } = policy;
+  const actAudit = yield* sql<{ id: number }>`DELETE FROM act_audit WHERE id IN (
+      SELECT id FROM act_audit WHERE at < ${now - periodsDays.actAudit * DAY_MS} ORDER BY at, id LIMIT ${rowsPerRun})
+    RETURNING id`;
+  const readCounters = yield* sql<{ day: string }>`DELETE FROM read_counters WHERE (day, principal_id, operation) IN (
+      SELECT day, principal_id, operation FROM read_counters WHERE day < ${utcDay(now - periodsDays.readCounters * DAY_MS)}
+      ORDER BY day LIMIT ${rowsPerRun})
+    RETURNING day`;
+  // The act pipeline sweeps keys too, but only when an act comes.
+  const idempotencyKeys = yield* sql<{ idem_key: string }>`DELETE FROM idempotency_keys WHERE (principal_id, idem_key) IN (
+      SELECT principal_id, idem_key FROM idempotency_keys WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${rowsPerRun})
+    RETURNING idem_key`;
+  // Ids rise with change time, so the oldest changes come first; the table is small.
+  const policyChangeActors = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET actor_user_id = ${REMOVED_ACTOR}
+    WHERE id IN (SELECT id FROM sender_policy_changes
+      WHERE changed_at < ${now - periodsDays.policyChangeActor * DAY_MS} AND actor_user_id <> ${REMOVED_ACTOR}
+      ORDER BY id LIMIT ${rowsPerRun})
+    RETURNING id`;
+  return {
+    actAudit: actAudit.length,
+    readCounters: readCounters.length,
+    idempotencyKeys: idempotencyKeys.length,
+    policyChangeActors: policyChangeActors.length,
+  };
+});
+
 const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubKey?: string) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup WHERE ingest_id = ${ingestId}`;
@@ -1125,9 +1170,11 @@ export class InboxDO extends DurableObject<Env> {
         const deleted = yield* deleteMessages(expired.map(({ id }) => id), recheckAt);
         if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
         const delivered = expired.filter((message) => message.delivered).length;
+        const pruning = yield* pruneInboxRecords(now, policy);
         return {
           quarantineExpiry,
           retention: { delivered, stubs: deleted - delivered },
+          pruning,
           quota: yield* refreshQuotaState(policy.storageQuota),
         };
       }));

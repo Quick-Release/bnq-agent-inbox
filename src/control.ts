@@ -435,11 +435,15 @@ export const markReconciliationInvalidReported = (r2Key: string, now: number) =>
     return rows.length > 0;
   });
 
-/** Drops attempt records older than the sweep window: their mail is no longer swept. */
+/**
+ * Drops attempt records older than the sweep window: their mail is no longer
+ * swept. A record at the re-enqueue cap stays: it marks orphaned raw mail for
+ * the control-plane retention job, which deletes both (ADR 0010).
+ */
 export const pruneReconciliationAttempts = (before: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before}`;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before} AND limit_reported = 0`;
   });
 
 export const markReconciliationLimitReported = (r2Key: string, limit: number) =>

@@ -49,6 +49,27 @@ export interface RetentionCounts {
   readonly stubs: number;
 }
 
+/** An inbox's own records the maintenance call pruned (ADR 0010), summed over inboxes. */
+export interface InboxPruningCounts {
+  readonly actAudit: number;
+  readonly readCounters: number;
+  readonly idempotencyKeys: number;
+  /** Sender-policy changes whose acting user's id was replaced. */
+  readonly policyChangeActors: number;
+}
+
+/** What the control-plane retention job removed or anonymised (ADR 0010). */
+export interface ControlPlaneRetentionCounts {
+  readonly controlAudit: number;
+  readonly deadLetters: number;
+  /** Deleted principals anonymised. */
+  readonly principals: number;
+  /** Revoked or expired credentials anonymised. */
+  readonly credentials: number;
+  /** Messages whose raw mail the reconciliation sweep gave up on, deleted. */
+  readonly orphanedRawMail: number;
+}
+
 /** Counts per scheduled job; `null` when the job failed before it could count. */
 export interface ScheduledJobCounts {
   /** Over-quota inboxes whose quota state was refreshed. */
@@ -59,6 +80,10 @@ export interface ScheduledJobCounts {
   readonly quarantineExpiry: number | null;
   /** Delivered messages and quarantine stubs deleted by retention, by the maintenance call. */
   readonly retention: RetentionCounts | null;
+  /** Act audit rows, read counters and idempotency keys pruned and policy-change actors replaced, by the maintenance call. */
+  readonly inboxPruning: InboxPruningCounts | null;
+  /** Control-plane rows pruned or anonymised, and orphaned raw mail deleted, by the control-plane retention job. */
+  readonly controlPlaneRetention: ControlPlaneRetentionCounts | null;
   /** Half-created inboxes abandoned. */
   readonly abandonCreates: number | null;
   /** Deletion Workflows started or restarted. */
@@ -118,6 +143,9 @@ export interface LogEvents {
   "quota.refresh-failed": Caught<{}>;
   "reconcile.failed": Caught<{}>;
   "maintenance.failed": Caught<{}>;
+  "retention.control-plane-failed": Caught<{}>;
+  /** The control-plane retention job could not check or delete one inbox's orphaned raw mail. */
+  "retention.orphan-inbox-failed": Caught<InboxField>;
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */

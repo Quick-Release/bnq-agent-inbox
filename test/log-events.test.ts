@@ -206,7 +206,12 @@ describe("scheduled log events", () => {
         level: "info",
         entry: {
           event: "scheduled.completed",
-          jobs: { quotaRefresh: 0, reconcile: 0, quarantineExpiry: 0, retention: { delivered: 0, stubs: 0 }, abandonCreates: 0, deletionResume: 0 },
+          jobs: {
+            quotaRefresh: 0, reconcile: 0, quarantineExpiry: 0, retention: { delivered: 0, stubs: 0 },
+            inboxPruning: { actAudit: 0, readCounters: 0, idempotencyKeys: 0, policyChangeActors: 0 },
+            controlPlaneRetention: { controlAudit: 0, deadLetters: 0, principals: 0, credentials: 0, orphanedRawMail: 0 },
+            abandonCreates: 0, deletionResume: 0,
+          },
           durationMs: expect.any(Number),
         },
       },
@@ -238,7 +243,10 @@ describe("scheduled log events", () => {
         level: "info",
         entry: {
           event: "scheduled.completed",
-          jobs: { quotaRefresh: null, reconcile: null, quarantineExpiry: null, retention: null, abandonCreates: null, deletionResume: null },
+          jobs: {
+            quotaRefresh: null, reconcile: null, quarantineExpiry: null, retention: null, inboxPruning: null,
+            controlPlaneRetention: null, abandonCreates: null, deletionResume: null,
+          },
           durationMs: expect.any(Number),
         },
       },

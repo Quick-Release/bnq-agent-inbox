@@ -27,6 +27,30 @@ export interface RetentionLimits {
   readonly messagesPerRun: number;
   /** The bucket-wide R2 lifecycle rule deletes any object this long after upload. */
   readonly storageBackstopDays: number;
+  /** Service-wide periods, in days (ADR 0010); each is enforced by the scheduled run. */
+  readonly servicePeriodsDays: ServicePeriodsDays;
+  /** At most this many rows pruned or anonymised per table (per inbox, for an inbox's tables) per scheduled run. */
+  readonly rowsPerRun: number;
+  /** At most this many orphaned raw messages deleted per scheduled run. */
+  readonly orphansPerRun: number;
+}
+
+/** The service-wide retention periods (ADR 0010), in whole days. */
+export interface ServicePeriodsDays {
+  /** An inbox's act audit, from each act. */
+  readonly actAudit: number;
+  /** An inbox's read counters, from their UTC day. */
+  readonly readCounters: number;
+  /** The acting user's id in an inbox's sender-policy changes, from the change; the change itself stays. */
+  readonly policyChangeActor: number;
+  /** The control audit, from each call. */
+  readonly controlAudit: number;
+  /** Dead letters, from their arrival in the dead-letter queue. */
+  readonly deadLetters: number;
+  /** A deleted principal's or a revoked or expired credential's name, description and hash, from deletion or end. */
+  readonly endedIdentities: number;
+  /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
+  readonly orphanedRawMail: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
