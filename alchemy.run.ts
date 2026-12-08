@@ -17,9 +17,10 @@ const MAIL_DOMAIN = "quickcloud.dev";
 const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
 const PREFIX = "bnq-agent-inbox-skeleton";
 /**
- * The agent API's hostname (`/v1` and `/mcp`). The name `agent-inbox` is
- * reserved in the address rules; DNS verification and binding the route are
- * rollout (spec #36). Production is `agent-inbox.bnq.pt`.
+ * The agent API's hostname (`/v1` and `/mcp`), bound to the Worker as a
+ * Cloudflare custom domain (Cloudflare creates its DNS record and
+ * certificate). The name `agent-inbox` is reserved in the address rules.
+ * Production is `agent-inbox.bnq.pt`.
  */
 const AGENT_HOSTNAME = `agent-inbox.${MAIL_DOMAIN}`;
 
@@ -106,6 +107,8 @@ export default Stack(
       main: "./src/index.ts",
       compatibility: { date: "2026-11-25", flags: ["nodejs_compat"] },
       workersDev: false,
+      // The agent API's only public entry; the zone is pinned so no zone lookup is needed.
+      domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
       // Mail is swept only after an hour, so every 15 minutes is enough.
       crons: ["*/15 * * * *"],
       observability: { logs: { enabled: true, invocationLogs: true } },
@@ -142,6 +145,7 @@ export default Stack(
       workerName: worker.workerName,
       d1: control.databaseId,
       sendingSubdomain: sending.name,
+      agentUrl: worker.url,
     };
   }),
 );

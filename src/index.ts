@@ -10,7 +10,7 @@ export { ProvisioningEntrypoint } from "./provisioning.ts";
 
 export default {
   // The agent API (ADR 0006): MCP on `/mcp`, the HTTP API on everything else.
-  // Its public hostname (`AGENT_HOSTNAME`) is bound at rollout.
+  // Served on its custom domain, `AGENT_HOSTNAME` (alchemy.run.ts).
   fetch: (request, env, ctx) =>
     new URL(request.url).pathname === MCP_PATH ? handleMcpFetch(request, env, ctx) : handleAgentFetch(request, env, ctx),
   email: (message, env) => handleEmail(message, env),
