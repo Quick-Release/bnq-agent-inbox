@@ -102,6 +102,7 @@ describe("reading one delivered message over HTTP", () => {
       delivered_at: body["delivered_at"],
       agent_state: "new",
       version: 0,
+      labels: [],
       source: "inbound_email",
       trust: "untrusted_sender_content",
       auth: {

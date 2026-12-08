@@ -17,7 +17,20 @@ import type { Env, IngestionLimits } from "./env.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
-import { createActTables, runAct, setStateMutation, type ActOutcome, type ActRequest, type MessageStateBody } from "./inbox-acts.ts";
+import {
+  createActTables,
+  labelsMutation,
+  readLabels,
+  runAct,
+  setStateMutation,
+  type ActOutcome,
+  type ActRequest,
+  type LabelEdit,
+  type LabelRecord,
+  type MessageLabelsBody,
+  type MessageStateBody,
+  type PlanRefusal,
+} from "./inbox-acts.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -400,13 +413,15 @@ export interface DeliveredMessage extends MessageHeaders {
   readonly headers_truncated: ReadonlyArray<string>;
   readonly agent_state: AgentState;
   readonly version: number;
+  /** Agent labels by name, with who added them. */
+  readonly labels: ReadonlyArray<LabelRecord>;
   readonly attachments: ReadonlyArray<Omit<AttachmentRecord, "r2_key">>;
 }
 
 /** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
 export type DeliveredSummary = Pick<DeliveredMessage,
   | "id" | "delivery_sequence" | "delivered_at" | "agent_state" | "version" | "duplicate_of" | "raw_size" | "unparsed_code"
-  | "author_mailbox" | "authentication_verdict" | "auth_record" | "subject" | "from_header"
+  | "author_mailbox" | "authentication_verdict" | "auth_record" | "subject" | "from_header" | "labels"
 > & {
   readonly attachment_count: number;
   readonly has_risky_attachment: boolean;
@@ -429,6 +444,8 @@ export interface ListQuery {
   /** Epoch ms, exclusive. */
   readonly deliveredBefore?: number | undefined;
   readonly hasAttachments?: boolean | undefined;
+  /** Only messages carrying this agent label. */
+  readonly label?: string | undefined;
   /**
    * Only messages an agent changed after this version, in version order
    * (oldest change first) instead of newest delivery first. `beforeSequence`
@@ -676,8 +693,10 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
 });
 
 /** A `DeliveredSummary` row as SQLite returns it, from `summaryColumns` over `messages m`. */
-type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment"> & {
+type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels"> & {
   readonly auth_record: string;
+  /** JSON array of `LabelRecord`, by name. */
+  readonly labels: string;
   readonly has_risky_attachment: 0 | 1;
 };
 
@@ -686,12 +705,16 @@ const summaryColumns = (sql: SqlClient.SqlClient) =>
   sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
     m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
     (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
-    EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment`;
+    EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment,
+    (SELECT json_group_array(json_object('name', l.label, 'added_by', l.added_by, 'added_at', l.added_at))
+      FROM (SELECT label, added_by, added_at FROM message_labels WHERE message_id = m.id ORDER BY label) l) AS labels`;
 
 const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
   ...row,
   auth_record: JSON.parse(row.auth_record) as AuthRecord,
   has_risky_attachment: row.has_risky_attachment === 1,
+  // json_group_array keeps the subquery's order in practice; sort to rely on nothing.
+  labels: (JSON.parse(row.labels) as LabelRecord[]).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
 });
 
 const readDeliveryCounter = Effect.gen(function* () {
@@ -1160,7 +1183,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments"> & {
+        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments" | "labels"> & {
           auth_record: string;
           text_truncated: 0 | 1;
           headers_truncated: string;
@@ -1173,6 +1196,7 @@ export class InboxDO extends DurableObject<Env> {
           FROM messages WHERE id = ${id} AND state = 'delivered'`;
         if (!row) return null;
         const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
+        const labels = yield* readLabels(id);
         const now = Date.now();
         yield* countRead(reader, now);
         yield* recordAccess(id, reader.principalId, "body", now);
@@ -1181,6 +1205,7 @@ export class InboxDO extends DurableObject<Env> {
           auth_record: JSON.parse(row.auth_record) as AuthRecord,
           text_truncated: row.text_truncated === 1,
           headers_truncated: JSON.parse(row.headers_truncated) as string[],
+          labels,
           attachments,
         };
       }));
@@ -1207,6 +1232,9 @@ export class InboxDO extends DurableObject<Env> {
         if (query.hasAttachments !== undefined) {
           const exists = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`;
           conditions.push(query.hasAttachments ? exists : sql`NOT ${exists}`);
+        }
+        if (query.label !== undefined) {
+          conditions.push(sql`m.id IN (SELECT l.message_id FROM message_labels l WHERE l.label = ${query.label})`);
         }
         const changes = query.changedSince !== undefined;
         if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
@@ -1317,6 +1345,14 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(runAct(request, setStateMutation(request.messageId, state)));
+    }));
+  }
+
+  /** Adds and removes a delivered message's agent labels: one act through the pipeline, in one transaction. */
+  editLabels(request: ActRequest, edit: LabelEdit): Promise<ActOutcome<MessageLabelsBody, PlanRefusal>> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(runAct(request, labelsMutation(request.messageId, edit, request)));
     }));
   }
 

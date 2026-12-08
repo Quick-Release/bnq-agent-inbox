@@ -89,3 +89,52 @@ export const readState = async (token: string, inboxId: string, messageId: strin
   const body = await response.json() as { agent_state: string; version: number };
   return { agent_state: body.agent_state, version: body.version };
 };
+
+export interface LabelsCall {
+  readonly token: string;
+  readonly inboxId: string;
+  readonly messageId: string;
+  readonly add?: ReadonlyArray<string>;
+  readonly remove?: ReadonlyArray<string>;
+  /** The `Idempotency-Key` header as sent. Default: a fresh UUID. */
+  readonly key?: string;
+}
+
+export const labelsRequest = (call: LabelsCall) =>
+  new Request(`https://${HOST}/v1/inboxes/${call.inboxId}/messages/${call.messageId}/labels`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${call.token}`,
+      "cf-connecting-ip": freshIp(),
+      "content-type": "application/json",
+      "idempotency-key": call.key ?? crypto.randomUUID(),
+    },
+    body: JSON.stringify({ ...(call.add === undefined ? {} : { add: call.add }), ...(call.remove === undefined ? {} : { remove: call.remove }) }),
+  });
+
+/** `POST …/labels` through the Worker's `fetch`. */
+export const labelsHttp = (call: LabelsCall) => exports.default.fetch(labelsRequest(call));
+
+/** The MCP `add_labels` or `remove_labels` call; `key` is the decoded `idempotencyKey` (default a fresh UUID). */
+export const labelsMcpRequest = (
+  tool: "add_labels" | "remove_labels",
+  call: { token: string; inboxId: string; messageId: string; labels: ReadonlyArray<string>; key?: string; lane?: Lane },
+) =>
+  callTool(tool, {
+    inboxId: call.inboxId,
+    messageId: call.messageId,
+    labels: call.labels,
+    idempotencyKey: call.key ?? crypto.randomUUID(),
+  }, { token: call.token, lane: call.lane ?? "modern" });
+
+export const labelsMcp = (tool: "add_labels" | "remove_labels", call: Parameters<typeof labelsMcpRequest>[1]) =>
+  exports.default.fetch(labelsMcpRequest(tool, call));
+
+/** The message's labels, as `get_message` reports them over HTTP. */
+export const readLabels = async (token: string, inboxId: string, messageId: string) => {
+  const response = await exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inboxId}/messages/${messageId}`, {
+    headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": freshIp() },
+  }));
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { labels: ReadonlyArray<{ name: string; added_by: string }> }).labels;
+};
