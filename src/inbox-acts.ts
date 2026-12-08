@@ -389,6 +389,12 @@ export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor)
 /** Most UTF-8 bytes in a decision's `summary`, and in its `data` object serialised as JSON. */
 export const MAX_SUMMARY_BYTES = 4096;
 export const MAX_DATA_BYTES = 16384;
+/**
+ * Most nested objects and arrays in `data`, the root object included. Far
+ * below SQLite's JSON depth limit (1,000), which also applies to the replay
+ * copy that wraps `data` in the act's answer.
+ */
+export const MAX_DATA_DEPTH = 32;
 
 /** A decision row's columns as `DecisionRow` reads them. */
 const DECISION_COLUMNS = "id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied";

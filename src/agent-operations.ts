@@ -25,6 +25,7 @@ import { BadCursor, type InvalidSupersedes, type LabelLimitExceeded, NotFound } 
 import type { AgentPrincipal } from "./authenticate.ts";
 import { GRANT_SCOPES } from "./contract/provisioning.ts";
 import { ControlLayer } from "./control.ts";
+import { cleanBodyText } from "./display.ts";
 import type { Env } from "./env.ts";
 import {
   type ActOutcome,
@@ -34,6 +35,7 @@ import {
   type LabelEdit,
   type LabelLimitRefusal,
   MAX_DATA_BYTES,
+  MAX_DATA_DEPTH,
   MAX_SUMMARY_BYTES,
   type MessageLabelsBody,
   type MessageStateBody,
@@ -777,9 +779,29 @@ export const DecisionSummary = Schema.String.check(
   Schema.makeFilter((summary) => utf8Bytes(summary) <= MAX_SUMMARY_BYTES || `at most ${MAX_SUMMARY_BYTES} UTF-8 bytes`),
 );
 
-/** A JSON object of at most 16 KiB serialised: the agent's structured outcome, opaque to the service. */
+/**
+ * True when `value` nests at most `MAX_DATA_DEPTH` objects and arrays (the
+ * root object is level 1), and no two keys of one object clean to the same
+ * spelling: readers get the cleaned keys (ADR 0009), so one value would be lost.
+ */
+const isWellShapedData = (value: unknown, depth = 1): boolean => {
+  if (value === null || typeof value !== "object") return true;
+  if (depth > MAX_DATA_DEPTH) return false;
+  if (Array.isArray(value)) return value.every((item) => isWellShapedData(item, depth + 1));
+  const keys = Object.keys(value);
+  if (new Set(keys.map((key) => cleanBodyText(key).value)).size !== keys.length) return false;
+  return Object.values(value).every((item) => isWellShapedData(item, depth + 1));
+};
+
+/**
+ * A JSON object of at most 16 KiB serialised and `MAX_DATA_DEPTH` levels,
+ * whose keys stay distinct once cleaned: the agent's structured outcome,
+ * opaque to the service.
+ */
 export const DecisionData = Schema.JsonObject.check(
   Schema.makeFilter((data) => utf8Bytes(JSON.stringify(data)) <= MAX_DATA_BYTES || `at most ${MAX_DATA_BYTES} bytes as JSON`),
+  Schema.makeFilter((data) =>
+    isWellShapedData(data) || `at most ${MAX_DATA_DEPTH} levels deep, with keys that stay distinct once cleaned`),
 );
 
 /** A decision id, as `id` shows it. */
