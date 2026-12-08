@@ -10,6 +10,7 @@ chat, a file in the repo, or a command line.
 | --- | --- | --- | --- |
 | **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The GETQUICK **token manager**: an account-owned token whose only job is to mint other tokens. Copy of the original below. |
 | BNQ Agent Inbox | `ops`, `dev` | `CLOUDFLARE_ACCOUNT_ID` | `<CLOUDFLARE_ACCOUNT_ID>` (Quick-Release account; `bnq.pt`, `banquinha.pt`, `quickcloud.dev` live here) |
+| BNQ Agent Inbox | `dev` | `MAIL_ZONE_ID` | Zone id of `quickcloud.dev` (the test mail domain), read by `alchemy.run.ts` and the token scripts |
 | GQ Platform (`<SIGILLO_PLATFORM_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The original token manager, shared by GETQUICK projects (see `<another GETQUICK repository>`) |
 
 If the token manager is rotated, update both copies.
@@ -32,7 +33,8 @@ If the token manager is rotated, update both copies.
   token scripts read it from `MAIL_ZONE_ID`, and the account from
   `CLOUDFLARE_ACCOUNT_ID` (both in Sigillo); no id is hard-coded.
 - Alchemy reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the
-  environment when run with `CI=1 … --no-input`. The skeleton token
+  environment when run with `CI=1 … --no-input --yes` (without `--yes` it
+  stops at the plan). The skeleton token
   (`scripts/mint-skeleton-token.mjs`) lists the account permissions a full
   stack deploy needs (Workers Scripts, D1, R2, Queues, Email Sending).
 - Deleting an Email Sending subdomain leaves its `_dmarc.<subdomain>` record;

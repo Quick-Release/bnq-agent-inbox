@@ -27,6 +27,11 @@ Then pick the next research step: step 6 (data protection, before any real
 mail is stored) or step 10 (audit log and observability), which together
 make the Operations unit ready to grill.
 
+**Test stack running** (2026-12-08): stage `skeleton` on `quickcloud.dev`,
+agent API on `https://agent-inbox.quickcloud.dev`, smoke-tested over HTTP and
+both MCP lanes ([feature 14](../features/14-infrastructure.md#test-deploy-skeleton-stage-quickclouddev)).
+Inbox creation there is blocked by the zone's DNS wildcard (below).
+
 Known open items, not blocking: claude.ai custom connectors in practice, the
 Messages API connector, and latency outside Europe.
 
@@ -47,9 +52,9 @@ Stages: research → **ready to grill** → grilled → spec → tickets → shi
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; not deployed) |
-| Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; not deployed) |
-| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **tickets** (implemented) | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | — (implemented on `feat/implement-spec-36`, PR #48; not deployed) |
+| Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
+| Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
+| Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **tickets** (implemented) | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | — (merged in PR #48; deployed to test 2026-12-08) |
 | Operations | 12, 13, 14 | 6, 10 | research | — | — | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -75,20 +80,20 @@ specs build on it rather than starting over.
 
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
-| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
+| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
-| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17, not deployed) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
+| 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; message state, labels, decisions, act tables implemented with the Agent API (PR #48); threads open |
-| 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
-| 06 | [Agent read API](../features/06-agent-read-api.md) | implemented (#36, PR #48, not deployed) | Endpoints under `/v1/inboxes/:inboxId`, unsigned cursors, field allowlist, FTS query builder, streamed attachments; spike 0006 for latency |
-| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | implemented (#36, PR #48, not deployed) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
-| 08 | [New-mail notifications](../features/08-notifications.md) | implemented (#36, PR #48, not deployed) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
+| 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
+| 06 | [Agent read API](../features/06-agent-read-api.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Endpoints under `/v1/inboxes/:inboxId`, unsigned cursors, field allowlist, FTS query builder, streamed attachments; spike 0006 for latency |
+| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
+| 08 | [New-mail notifications](../features/08-notifications.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
-| 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48, not deployed) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
-| 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17, not deployed) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
+| 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
+| 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
-| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; CI, remote state and production token open |
+| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; test stage `skeleton` running on `quickcloud.dev` with `agent-inbox.quickcloud.dev` (2026-12-08); CI, remote state and production token open |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
 ## Decisions (ADRs)
@@ -152,7 +157,24 @@ specs build on it rather than starting over.
       inbox DO reuses migration `1_init`); confirm the sweep finds messages
       (R2 `delimitedPrefixes` format); rate limit, cron and DO alarms on the
       real platform; measure the CPU of a full-budget release (2,000 messages
-      in one DO transaction).
+      in one DO transaction). **Test deploy, 2026-12-08** (fresh `skeleton`
+      stack on `quickcloud.dev`): `1_init` applied on a new inbox; mail
+      accepted (375–518 ms wall, 2–7 ms CPU), unknown address rejected (48 ms),
+      consumer stored each message 3.3–5.1 s after receipt; the
+      `*/15` cron ran cleanly at 11:15 UTC (empty stack, 861 ms wall) and at
+      11:30 UTC over a bucket holding the three test messages (1,134 ms
+      wall, 17 ms CPU, no `reconcile.*` or other failure events); the 11:00
+      slot, 7 minutes after the first deploy, did not fire. The unknown
+      address's sender saw `555 5.7.1 Address not accepted` (Email Sending
+      analytics). **Still open:** the sweep re-enqueuing
+      a real orphan (needs raw mail over an hour old with no message), the
+      rate limit tripping, DO alarms (only quarantine clean-up sets one; no
+      mail was quarantined) and the full-budget release CPU.
+- [ ] **DNS wildcards and the address check.** On a zone with a wildcard
+      record every inbox name is `reserved` (the ADR 0001 DoH check sees the
+      wildcard's answer). `quickcloud.dev` has one; `bnq.pt` has none today
+      (a random name is NXDOMAIN). Decide how the check treats wildcards
+      before anyone adds one to `bnq.pt`.
 
 ## Deferred (reminder issues)
 
@@ -227,3 +249,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-07 | Checked all 40 pinned Matt Pocock skills into `.agents/skills/` for Codex discovery in fresh checkouts and T3 worktrees | `fbd9817` |
 | 2026-12-08 | Updated PR #34 with `main` and reconciled the research index. Typecheck and all 393 repository tests passed. | (this commit) |
 | 2026-12-08 | Agent API unit grilled (spec #36, tickets #37–#47, ADR 0009) and implemented on `feat/implement-spec-36` (draft PR #48, not deployed); `/code-review` fixes on `feat/spec-36-review-fixes`: reuse of an expired idempotency key, fixed unknown-tool MCP error, grant before `Idempotency-Key`, ADR 0003 types, `zod` dropped, duplication removed; 38 test files, 616 tests | (this commit) |
+| 2026-12-08 | First Agent API deploy to test: stage `skeleton` on `quickcloud.dev`, agent API bound to `agent-inbox.quickcloud.dev` (Alchemy custom domain), left running. Email Routing enabled on the zone (~10:51 UTC; `MX 10 mail.quickcloud.dev` deleted, Cloudflare added `route1-3` MX, apex SPF and DKIM). The zone's `*.quickcloud.dev` wildcard made every inbox name `reserved`; the record was deleted and restored twice (11:18:57.6–11:19:30.9 UTC, inbox not created because the resolver still answered from cache; 11:20:00.8–11:20:07.0 UTC, after waiting for NXDOMAIN on a fresh canary name, `smoke-inbox@` created), restored identical in every field but its id. Real mail (one with an attachment, one to a `+tag` address in mixed case, one to an unknown address), 21/21 HTTP checks and 21/21 MCP checks on both lanes; `needsHuman` through the binding. Smoke credentials revoked, caller Worker deleted, minted tokens revoked; smoke scripts kept in `spikes/deploy-smoke-caller/` | (this commit) |
