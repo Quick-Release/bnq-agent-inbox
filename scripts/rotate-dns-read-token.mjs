@@ -11,10 +11,11 @@
 // Without --yes it only prints the plan and touches nothing.
 //
 //   node scripts/rotate-dns-read-token.mjs --stage skeleton --check-host quickcloud.dev \
-//     --sigillo-project <BNQ Agent Inbox> --sigillo-env dev [--yes]
+//     --sigillo-project <BNQ Agent Inbox> --sigillo-env dev [--manager-env ops] [--yes]
 //
 // Reads from the stage's Sigillo env: CLOUDFLARE_ACCOUNT_ID, MAIL_ZONE_ID and
-// the token's value and id; and the token manager from env `ops`.
+// the token's value and id; and the token manager from --manager-env (`ops`).
+// The reminder issue goes to this repository on GitHub.
 import { execFile } from "node:child_process";
 import { parseArgs } from "node:util";
 import { dnsReadTokenNames, reminderDueDate, rotateDnsReadToken, STORE_PROPAGATION_MS } from "./dns-read-rotation.ts";
@@ -36,6 +37,7 @@ const stage = values.stage;
 const checkHost = values["check-host"];
 const project = values["sigillo-project"];
 const env = values["sigillo-env"];
+const REPO = "Quick-Release/bnq-agent-inbox";
 const names = dnsReadTokenNames(stage);
 const today = new Date();
 
@@ -78,7 +80,7 @@ try {
         get: (name) => sigilloGet(name, env),
         set: async (name, value) => void (await run("sigillo", ["secrets", "set", name, "-p", project, "--env", env], value)),
       },
-      issues: { open: async (title, body) => (await run("gh", ["issue", "create", "--title", title, "--body-file", "-"], body)).trim() },
+      issues: { open: async (title, body) => (await run("gh", ["issue", "create", "--repo", REPO, "--title", title, "--body-file", "-"], body)).trim() },
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       log: (line) => console.log(line),
     },

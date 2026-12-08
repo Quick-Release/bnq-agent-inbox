@@ -25,7 +25,6 @@ export interface FakeToken {
   revoked: boolean;
 }
 
-const API = "https://api.cloudflare.com/client/v4";
 const GROUPS = ["DNS Read", "DNS Write", "Secrets Store Read", "Secrets Store Write", "Workers Scripts Write"].map((name, i) => ({ id: `pg-${i}`, name }));
 
 const ok = (result: unknown) => Response.json({ success: true, errors: [], messages: [], result });
@@ -37,13 +36,12 @@ export interface FakeCloudflareAccountOptions {
   readonly managerToken: string;
   readonly zoneId: string;
   readonly records: ReadonlyArray<FakeDnsRecord>;
-  readonly storeName?: string;
 }
 
-export const fakeCloudflareAccount = ({ accountId, managerToken, zoneId, records, storeName = "default_secrets_store" }: FakeCloudflareAccountOptions) => {
+export const fakeCloudflareAccount = ({ accountId, managerToken, zoneId, records }: FakeCloudflareAccountOptions) => {
   const tokens: FakeToken[] = [];
-  const store = { id: "store-1", name: storeName, secrets: new Map<string, { id: string; value: string }>() };
-  const failures: Array<{ method: string; path: RegExp }> = [];
+  const store = { id: "store-1", name: "default_secrets_store", secrets: new Map<string, { id: string; value: string }>() };
+  const failures: Array<{ method: string; path: RegExp; skip: number }> = [];
   let serial = 0;
 
   const bearer = (request: Request) => request.headers.get("authorization")?.replace(/^Bearer /, "");
@@ -54,7 +52,9 @@ export const fakeCloudflareAccount = ({ accountId, managerToken, zoneId, records
     const url = new URL(request.url);
     const path = url.pathname.replace("/client/v4", "");
     const failAt = failures.findIndex((f) => f.method === request.method && f.path.test(path));
-    if (failAt >= 0) {
+    const failing = failures[failAt];
+    if (failing && failing.skip > 0) failing.skip -= 1;
+    else if (failing) {
       failures.splice(failAt, 1);
       return failure(500, "injected failure");
     }
@@ -152,8 +152,7 @@ export const fakeCloudflareAccount = ({ accountId, managerToken, zoneId, records
     },
     storeValue: (name: string) => store.secrets.get(name)?.value,
     putStoreValue: (name: string, value: string) => store.secrets.set(name, { id: `sec-${store.secrets.size + 1}`, value }),
-    /** The next `method` call whose API path (after `/client/v4`) matches `path` fails with a 500. */
-    failNext: (method: string, path: RegExp) => failures.push({ method, path }),
-    url: API,
+    /** A `method` call whose API path (after `/client/v4`) matches `path` fails with a 500: the next one, or the one after `skip` matching calls. */
+    failNext: (method: string, path: RegExp, skip = 0) => failures.push({ method, path, skip }),
   };
 };

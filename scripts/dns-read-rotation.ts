@@ -52,7 +52,6 @@ export interface RotationRequest {
   /** The token manager's value (docs/agents/cloudflare-credentials.md), which mints and revokes. */
   readonly managerToken: string;
   readonly today: Date;
-  readonly storeName?: string;
 }
 
 /** Where a stage's token lives: Sigillo and Secrets Store share the value's name. */
@@ -73,6 +72,8 @@ export const reminderDueDate = (date: Date): string => {
 };
 
 const API = "https://api.cloudflare.com/client/v4";
+/** The account's Secrets Store, as in `alchemy.run.ts`. */
+const SECRETS_STORE = "default_secrets_store";
 
 /** Calls the Cloudflare API; a failure names the call and Cloudflare's errors, never a token. */
 const caller = (api: CloudflareApi, token: string) => async <T>(method: string, path: string, body?: unknown): Promise<T> => {
@@ -86,15 +87,15 @@ const caller = (api: CloudflareApi, token: string) => async <T>(method: string, 
   return answer.result as T;
 };
 
-/** Creates or replaces one Secrets Store secret, as `scripts/put-store-secret.mjs` does. */
-const copyToSecretsStore = async (store: ReturnType<typeof caller>, accountId: string, storeName: string, name: string, value: string) => {
+/** Creates or replaces one secret in the account's Secrets Store, as `scripts/put-store-secret.mjs` does. */
+const copyToSecretsStore = async (storeApi: ReturnType<typeof caller>, accountId: string, name: string, value: string) => {
   const base = `/accounts/${accountId}/secrets_store/stores`;
-  const found = (await store<Array<{ id: string; name: string }>>("GET", `${base}?per_page=100`)).find((s) => s.name === storeName);
-  if (!found) throw new Error(`no Secrets Store named ${storeName}`);
-  const secrets = await store<Array<{ id: string; name: string }>>("GET", `${base}/${found.id}/secrets?search=${encodeURIComponent(name)}&per_page=100`);
+  const store = (await storeApi<Array<{ id: string; name: string }>>("GET", `${base}?per_page=100`)).find((s) => s.name === SECRETS_STORE);
+  if (!store) throw new Error(`no Secrets Store named ${SECRETS_STORE}`);
+  const secrets = await storeApi<Array<{ id: string; name: string }>>("GET", `${base}/${store.id}/secrets?search=${encodeURIComponent(name)}&per_page=100`);
   const existing = secrets.find((s) => s.name === name);
-  if (existing) await store("PATCH", `${base}/${found.id}/secrets/${existing.id}`, { value });
-  else await store("POST", `${base}/${found.id}/secrets`, [{ name, value, scopes: ["workers"], comment: "bnq-agent-inbox, from Sigillo" }]);
+  if (existing) await storeApi("PATCH", `${base}/${store.id}/secrets/${existing.id}`, { value });
+  else await storeApi("POST", `${base}/${store.id}/secrets`, [{ name, value, scopes: ["workers"], comment: "bnq-agent-inbox, from Sigillo" }]);
 };
 
 /** How long the Worker's isolates take to read a replaced Secrets Store value (about 4 s in ADR 0008's probe), with a margin. */
@@ -122,38 +123,48 @@ export const rotateDnsReadToken = async (request: RotationRequest, ports: Rotati
     return { id: found.id };
   };
 
-  const minted = await manager<{ id: string; value: string }>("POST", tokens, {
-    name: `bnq-agent-inbox ${stage} dns read (${isoDate(today)})`,
-    policies: [{ effect: "allow", resources: { [`com.cloudflare.api.account.zone.${zoneId}`]: "*" }, permission_groups: [group("DNS Read")] }],
-  });
-  log(`1/6 minted the new ${stage} DNS-read token ${minted.id}, never expires`);
-
-  // Secrets Store writes use their own token, expiring in an hour and revoked once the copy (or its undoing) is done.
+  // Secrets Store writes use their own token, minted first so that a failure here leaves nothing behind.
+  // It expires in an hour and is revoked once the copy (or its undoing) is done.
+  const expiresOn = new Date(today.getTime() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
   const storeWriter = await manager<{ id: string; value: string }>("POST", tokens, {
     name: `bnq-agent-inbox ${stage} dns read rotation, secrets store (${isoDate(today)})`,
-    expires_on: new Date(today.getTime() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    expires_on: expiresOn,
     policies: [{ effect: "allow", resources: { [`com.cloudflare.api.account.${accountId}`]: "*" }, permission_groups: [group("Secrets Store Read"), group("Secrets Store Write")] }],
   });
-  const copy = (value: string) => copyToSecretsStore(caller(cloudflare, storeWriter.value), accountId, request.storeName ?? "default_secrets_store", names.value, value);
+  const copy = (value: string) => copyToSecretsStore(caller(cloudflare, storeWriter.value), accountId, names.value, value);
+
+  let minted: { id: string; value: string };
   try {
+    minted = await manager<{ id: string; value: string }>("POST", tokens, {
+      name: `bnq-agent-inbox ${stage} dns read (${isoDate(today)})`,
+      policies: [{ effect: "allow", resources: { [`com.cloudflare.api.account.zone.${zoneId}`]: "*" }, permission_groups: [group("DNS Read")] }],
+    });
+    log(`1/6 minted the new ${stage} DNS-read token ${minted.id}, never expires`);
+    const fresh = minted;
+
     try {
-      await vault.set(names.value, minted.value);
-      await copy(minted.value);
+      await vault.set(names.value, fresh.value);
+      await copy(fresh.value);
       log(`2/6 saved it in Sigillo and copied it to Secrets Store as ${names.value}`);
 
-      await checkLookup(cloudflare, zoneId, minted.value, checkHost, sleep);
+      await checkLookup(cloudflare, zoneId, fresh.value, checkHost, sleep);
       log(`3/6 the host check found ${checkHost} with the new token`);
     } catch (error) {
-      // The old token is still live: put it back everywhere and drop the new one.
+      // The old token is still live: put it back everywhere and drop the new one. Each undo runs even if another fails.
       log(`failed before revoking anything: ${message(error)}; putting the old token back`);
-      await vault.set(names.value, oldValue);
-      await copy(oldValue);
-      await revoke(minted.id);
-      log(`rolled back: the old token ${oldId} is in Sigillo and Secrets Store again, the new token ${minted.id} is revoked`);
+      const undo: Array<[string, () => Promise<unknown>]> = [
+        [`set ${names.value} in Sigillo back to the old value`, () => vault.set(names.value, oldValue)],
+        ["copy the old value back to Secrets Store", () => copy(oldValue)],
+        [`revoke the new token ${fresh.id}`, () => revoke(fresh.id)],
+      ];
+      const left: string[] = [];
+      for (const [what, run] of undo) await run().catch((undoError: unknown) => void left.push(`${what} (${message(undoError)})`));
+      if (left.length) throw new Error(`${message(error)}. Rolling back failed; still to do by hand: ${left.join("; ")}.`, { cause: error });
+      log(`rolled back: the old token ${oldId} is in Sigillo and Secrets Store again, the new token ${fresh.id} is revoked`);
       throw error;
     }
   } finally {
-    await revoke(storeWriter.id);
+    await revoke(storeWriter.id).catch((error: unknown) => log(`could not revoke the Secrets Store token ${storeWriter.id} (${message(error)}); it expires at ${expiresOn}`));
   }
 
   // From here the new token is in use; a failure leaves it in place and names what is left to do by hand.

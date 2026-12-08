@@ -139,9 +139,17 @@ node scripts/rotate-dns-read-token.mjs … --yes   # rotates
 6. Open the reminder issue, due in 11 months.
 
 If step 2 or 3 fails, the script puts the old value back in Sigillo and
-Secrets Store and revokes the new token, so nothing changes. If step 4, 5 or
-6 fails, the new token stays in use, and the error lists the steps that are
-left to do by hand. After rotating, close the previous reminder issue.
+Secrets Store and revokes the new token, so nothing changes. If any part of
+that undo fails, the error lists what is left to do by hand. If step 4, 5 or
+6 fails, the new token stays in use, and again the error lists the steps that
+are left to do by hand.
+
+After rotating:
+
+- Create one inbox on the stage. This confirms that the deployed Worker
+  reads the new token from Secrets Store; step 3 tested the token itself,
+  not the Worker's binding.
+- Close the previous reminder issue.
 
 ## Runtime secrets (ADR 0008)
 

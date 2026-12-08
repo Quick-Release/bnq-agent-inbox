@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reminderDueDate, type RotationPorts, rotateDnsReadToken } from "../scripts/dns-read-rotation.ts";
+import { reminderDueDate, type RotationPorts, rotateDnsReadToken, STORE_PROPAGATION_MS } from "../scripts/dns-read-rotation.ts";
 import { fakeCloudflareAccount } from "./fake-cloudflare-account.ts";
 
 /**
@@ -110,13 +110,13 @@ describe("DNS-read token rotation", () => {
 
   it("retries the check while the new token is not yet accepted", async () => {
     const { cloudflare, old, ports, request } = setup();
-    let waits = 0;
+    const waits: number[] = [];
     for (let i = 0; i < 4; i++) cloudflare.failNext("GET", /\/dns_records$/);
 
-    await rotateDnsReadToken(request, { ...ports, sleep: async () => void waits++ });
+    await rotateDnsReadToken(request, { ...ports, sleep: async (ms) => void waits.push(ms) });
 
     expect(old.revoked).toBe(true);
-    expect(waits).toBeGreaterThanOrEqual(2);
+    expect(waits.filter((ms) => ms < STORE_PROPAGATION_MS).length).toBeGreaterThanOrEqual(1);
   });
 
   it("keeps the new token and says what is left to do when revoking the old one fails", async () => {
@@ -131,6 +131,30 @@ describe("DNS-read token rotation", () => {
     expect(cloudflare.storeValue(NAME)).toBe(fresh?.value);
     expect(old.revoked).toBe(false);
     expect(issues).toEqual([]);
+  });
+
+  it("leaves the old token alone and no new one live when a mint fails", async () => {
+    for (const skip of [0, 1]) {
+      const { cloudflare, old, vault, ports, request } = setup();
+      cloudflare.failNext("POST", /\/tokens$/, skip);
+
+      await expect(rotateDnsReadToken(request, ports)).rejects.toThrow();
+
+      expect(cloudflare.tokens.filter((t) => !t.revoked), `mint ${skip + 1} fails`).toEqual([old]);
+      expect(vault.get(NAME)).toBe(old.value);
+      expect(cloudflare.storeValue(NAME)).toBe(old.value);
+    }
+  });
+
+  it("still revokes the new token and keeps the first failure when putting the old one back fails", async () => {
+    const { cloudflare, old, ports, request } = setup();
+    cloudflare.failNext("PATCH", /\/secrets\/[^/]+$/, 1);
+
+    const error = await rotateDnsReadToken({ ...request, checkHost: "no-record.example.test" }, ports).then(() => undefined, (e: unknown) => e as Error);
+
+    expect(error?.message).toMatch(/no-record\.example\.test/);
+    expect(error?.message).toMatch(/copy the old value back to Secrets Store/);
+    expect(cloudflare.tokens.filter((t) => !t.revoked)).toEqual([old]);
   });
 
   it("refuses before minting anything when Sigillo has no id for the current token", async () => {
