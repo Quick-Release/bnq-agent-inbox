@@ -15,7 +15,6 @@ const INBOX_ID = "0193a9b6-6f00-7000-8000-00000000aaaa";
 const SENDER = "test@send.quickcloud.dev";
 
 const request: CheckRequest = {
-  mailDomain: "quickcloud.dev",
   sender: SENDER,
   allowlistEntry: "send.quickcloud.dev",
   messages: 2,
@@ -51,6 +50,7 @@ interface FakeOptions {
 const fakeStack = (options: FakeOptions = {}) => {
   let now = Date.UTC(2026, 11, 9, 10, 0);
   const calls: string[] = [];
+  const sentTo: string[] = [];
   const state = { delivered: 0, deadLetters: 0, reconciliation: 0, deletedAt: undefined as number | undefined, purged: false, revoked: false, principalDeleted: false };
   const purgeDue = () => {
     if (state.deletedAt === undefined || state.purged || options.purgeAfterMs === undefined) return;
@@ -113,7 +113,7 @@ const fakeStack = (options: FakeOptions = {}) => {
     },
     mail: {
       send: async ({ to }) => {
-        expect(to).toBe("deletion-check-x@quickcloud.dev");
+        sentTo.push(to);
         state.delivered++;
       },
     },
@@ -122,13 +122,15 @@ const fakeStack = (options: FakeOptions = {}) => {
     sleep: async (ms) => void (now += ms),
     log: () => {},
   };
-  return { ports, state, calls };
+  return { ports, state, calls, sentTo };
 };
 
 describe("runDeletionCheck", () => {
   it("passes every check when the purge removes everything, and revokes its credential and principal", async () => {
-    const { ports, state } = fakeStack({ purgeAfterMs: 25 * MINUTE });
+    const { ports, state, sentTo } = fakeStack({ purgeAfterMs: 25 * MINUTE });
     const report = await runDeletionCheck(request, ports);
+
+    expect(sentTo).toEqual(["deletion-check-x@quickcloud.dev", "deletion-check-x@quickcloud.dev"]);
 
     expect(report.checks.map(({ name, pass }) => [name, pass])).toEqual([
       ["mail delivered before the delete", true],
@@ -139,6 +141,7 @@ describe("runDeletionCheck", () => {
       ["dead letters gone", true],
       ["reconciliation rows gone", true],
       ["Durable Object refuses as not provisioned", true],
+      ["Workers Logs hold our email lines and the email invocation logs", true],
     ]);
     expect(report.passed).toBe(true);
     expect(report.minutesToPurge).toBe(25);
@@ -156,6 +159,17 @@ describe("runDeletionCheck", () => {
     expect(failed).toEqual(["purgedAt set", "purpose cleared", "R2 prefix empty", "dead letters gone", "reconciliation rows gone", "Durable Object refuses as not provisioned"]);
     expect(report.checks.find(({ name }) => name === "Durable Object refuses as not provisioned")!.detail).toContain("inbox_deleting");
     expect(state).toMatchObject({ revoked: true, principalDeleted: true });
+  });
+
+  it("fails rather than answers the log question when Workers Logs hold none of our email lines", async () => {
+    const report = await runDeletionCheck(request, fakeStack({ purgeAfterMs: 20 * MINUTE, logEvents: [] }).ports);
+    expect(report.passed).toBe(false);
+    expect(report.checks.filter(({ pass }) => !pass)).toEqual([{
+      name: "Workers Logs hold our email lines and the email invocation logs",
+      pass: false,
+      detail: "0 events read; 0 of our email lines for the test inbox; 0 email invocation logs",
+    }]);
+    expect(report.logs.invocationLogs).toEqual({ lines: 0, envelopeSender: "no lines" });
   });
 
   it("names the store that kept data after the purge", async () => {

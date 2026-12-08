@@ -38,7 +38,6 @@ export interface CheckPorts {
 }
 
 export interface CheckRequest {
-  readonly mailDomain: string;
   /** The test sender (Email Sending), and the allowlist entry that delivers its mail. */
   readonly sender: string;
   readonly allowlistEntry: string;
@@ -75,9 +74,9 @@ const PURPOSE = "Live deletion check (#70); deleted by the check itself.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-type Ok = { readonly ok: true } & Record<string, unknown>;
+type OkResult = { readonly ok: true } & Record<string, unknown>;
 
-const isOk = (result: unknown): result is Ok =>
+const isOk = (result: unknown): result is OkResult =>
   typeof result === "object" && result !== null && (result as { readonly ok?: unknown }).ok === true;
 
 const errorCode = (result: unknown): string => {
@@ -106,7 +105,16 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
   const { caller, agent, mail, logs, now, sleep, log } = ports;
   const { pollMs, deliveryTimeoutMs, purgeTimeoutMs } = request.timing;
   const startedAt = now();
-  const rpc = async (method: string, input: Record<string, unknown>): Promise<Ok> => {
+  /** Reads until `done` or until `timeoutMs` has passed since `since`, sleeping `pollMs` between reads; the last read. */
+  const pollUntil = async <T>(read: () => Promise<T>, done: (value: T) => boolean, since: number, timeoutMs: number): Promise<T> => {
+    let value = await read();
+    while (!done(value) && now() - since < timeoutMs) {
+      await sleep(pollMs);
+      value = await read();
+    }
+    return value;
+  };
+  const rpc = async (method: string, input: Record<string, unknown>): Promise<OkResult> => {
     const result = await caller.rpc(method, input);
     if (!isOk(result)) throw new Error(`${method} failed: ${errorCode(result)}`);
     return result;
@@ -146,11 +154,7 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
     for (let n = 1; n <= request.messages; n++) {
       await mail.send({ from: request.sender, to: address, subject: `Deletion check ${n}`, body: `Test message ${n} of the live deletion check.` });
     }
-    let listed = await agent.listMessages(token, inboxId);
-    while (listed.messages < request.messages && now() - startedAt < deliveryTimeoutMs) {
-      await sleep(pollMs);
-      listed = await agent.listMessages(token, inboxId);
-    }
+    const listed = await pollUntil(() => agent.listMessages(token, inboxId), (l) => l.messages >= request.messages, startedAt, deliveryTimeoutMs);
     log(`4/8 sent ${request.messages} messages; the agent API lists ${listed.messages}`);
 
     const before = await caller.evidence(inboxId);
@@ -172,11 +176,7 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
     deleted = true;
     log("5/8 deleted the inbox; waiting for the purge (the Workflow first waits 20 minutes for in-flight mail)");
 
-    let view = (await rpc("getInbox", { inboxId })).inbox as InboxView;
-    while (view.purgedAt === undefined && now() - deletedAt < purgeTimeoutMs) {
-      await sleep(pollMs);
-      view = (await rpc("getInbox", { inboxId })).inbox as InboxView;
-    }
+    const view = await pollUntil(async () => (await rpc("getInbox", { inboxId })).inbox as InboxView, (v) => v.purgedAt !== undefined, deletedAt, purgeTimeoutMs);
     const minutesToPurge = view.purgedAt === undefined ? null : Math.round((view.purgedAt - deletedAt) / MINUTE);
     log(minutesToPurge === null ? `6/8 no purgedAt after ${Math.round(purgeTimeoutMs / MINUTE)} minutes` : `6/8 purgedAt set ${minutesToPurge} minutes after the delete`);
 
@@ -200,7 +200,14 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
     log(`7/8 checked the stores: ${checks.filter((c) => c.pass).length} of ${checks.length} checks pass`);
 
     const fields = logFieldPresence(await logs.events(startedAt, now()), inboxId);
-    log(`8/8 read Workers Logs: ${fields.ourLines.reduce((n, line) => n + line.lines, 0)} of our lines for the test inbox`);
+    const emailLines = fields.ourLines.filter((l) => l.event.startsWith("email."));
+    // Without our email lines (or the invocation logs) there is no answer to record, only a classifier or query to fix.
+    checks.push({
+      name: "Workers Logs hold our email lines and the email invocation logs",
+      pass: emailLines.length > 0 && fields.invocationLogs.lines > 0,
+      detail: `${fields.eventsRead} events read; ${emailLines.reduce((n, l) => n + l.lines, 0)} of our email lines for the test inbox; ${fields.invocationLogs.lines} email invocation logs`,
+    });
+    log(`8/8 read Workers Logs: ${fields.eventsRead} events`);
     report = { checks, passed: checks.every((c) => c.pass), minutesToPurge, logs: fields };
   } catch (error) {
     const left = await cleanup();
@@ -212,8 +219,8 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
 // ---------------------------------------------------------------------------
 // Workers Logs: field names and presence, never values.
 
-/** Whether a field is on every line of an event, on none, or on some. */
-export type Presence = "present" | "absent" | "mixed";
+/** Whether a field is on every line, on none, or on some; `no lines` when there was nothing to look at. */
+export type Presence = "present" | "absent" | "mixed" | "no lines";
 
 export interface OurLineFields {
   /** Our event name, such as `email.accepted`. */
@@ -230,9 +237,11 @@ export interface OurLineFields {
 }
 
 export interface LogFieldReport {
+  /** Every event the query returned, ours or not. */
+  readonly eventsRead: number;
   /** Our console lines that name the test inbox, by event. */
   readonly ourLines: ReadonlyArray<OurLineFields>;
-  /** The platform's own `email` invocation logs in the window. */
+  /** The platform's own `email` invocation logs in the window: lines without an event of ours that name a recipient. */
   readonly invocationLogs: { readonly lines: number; readonly envelopeSender: Presence };
   /** Paths of our own fields (not `$…`) whose value holds an `@`, on any of our lines. Should be none (ADR 0011). */
   readonly addressesInOurFields: ReadonlyArray<string>;
@@ -257,9 +266,10 @@ const ourEvent = (fields: Map<string, unknown>): string | undefined => {
   return undefined;
 };
 
-const presence = (count: number, of: number): Presence => (count === 0 ? "absent" : count === of ? "present" : "mixed");
+const presence = (count: number, of: number): Presence =>
+  of === 0 ? "no lines" : count === 0 ? "absent" : count === of ? "present" : "mixed";
 
-const has = (fields: Map<string, unknown>, prefix: string) => [...fields.keys()].some((path) => path === prefix || path.startsWith(`${prefix}.`));
+const hasField = (fields: Map<string, unknown>, prefix: string) => [...fields.keys()].some((path) => path === prefix || path.startsWith(`${prefix}.`));
 
 export const logFieldPresence = (events: ReadonlyArray<unknown>, inboxId: string): LogFieldReport => {
   const groups = new Map<string, Array<Map<string, unknown>>>();
@@ -268,15 +278,15 @@ export const logFieldPresence = (events: ReadonlyArray<unknown>, inboxId: string
   let invocationsWithSender = 0;
   for (const event of events) {
     const fields = flatten(event, "", new Map());
-    if (fields.get("$metadata.type") === "cf-worker-event") {
-      if (fields.get("$workers.eventType") === "email" || has(fields, "$workers.event.rcptTo")) {
+    const name = ourEvent(fields);
+    if (name === undefined) {
+      // Not one of our lines: the platform's own. An email invocation log carries the recipient.
+      if (hasField(fields, "$workers.event.rcptTo")) {
         invocations++;
-        if (has(fields, "$workers.event.mailFrom")) invocationsWithSender++;
+        if (hasField(fields, "$workers.event.mailFrom")) invocationsWithSender++;
       }
       continue;
     }
-    const name = ourEvent(fields);
-    if (name === undefined) continue;
     for (const [path, value] of fields) if (!isPlatformPath(path) && typeof value === "string" && value.includes("@")) addressPaths.add(path);
     const forInbox = [...fields].some(([path, value]) => !isPlatformPath(path) && value === inboxId);
     if (!forInbox) continue;
@@ -285,12 +295,13 @@ export const logFieldPresence = (events: ReadonlyArray<unknown>, inboxId: string
   const ourLines = [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([event, lines]): OurLineFields => ({
     event,
     lines: lines.length,
-    workersEvent: presence(lines.filter((f) => has(f, "$workers.event")).length, lines.length),
-    envelopeSender: presence(lines.filter((f) => has(f, "$workers.event.mailFrom")).length, lines.length),
-    envelopeRecipient: presence(lines.filter((f) => has(f, "$workers.event.rcptTo")).length, lines.length),
+    workersEvent: presence(lines.filter((f) => hasField(f, "$workers.event")).length, lines.length),
+    envelopeSender: presence(lines.filter((f) => hasField(f, "$workers.event.mailFrom")).length, lines.length),
+    envelopeRecipient: presence(lines.filter((f) => hasField(f, "$workers.event.rcptTo")).length, lines.length),
     fieldNames: [...new Set(lines.flatMap((f) => [...f.keys()]))].sort(),
   }));
   return {
+    eventsRead: events.length,
     ourLines,
     invocationLogs: { lines: invocations, envelopeSender: presence(invocationsWithSender, invocations) },
     addressesInOurFields: [...addressPaths].sort(),
@@ -334,7 +345,9 @@ export const findingsMarkdown = (report: CheckReport, ranAt: Date): string => {
 /**
  * Account permission groups of the check's own token (no zone groups):
  * deploy and delete the caller Worker, look up the control database's id,
- * send the test mail, read Workers Logs.
+ * send the test mail, read Workers Logs. R2 Storage Read is for uploading a
+ * Worker that binds the mail bucket; unproven either way, so drop it if the
+ * first run shows the upload works without it.
  */
 export const CHECK_TOKEN_PERMISSIONS = [
   "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "Workers R2 Storage Read",

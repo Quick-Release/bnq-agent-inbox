@@ -76,8 +76,8 @@ data.
 `scripts/deletion-check.ts`, tested against a fake stack in
 `test/deletion-check.test.ts`):
 
-1. mints its own token (3 h, account groups in `CHECK_TOKEN_PERMISSIONS`)
-   with the token manager;
+1. mints its own token with `scripts/mint-token.mjs` (3 h, account groups
+   in `CHECK_TOKEN_PERMISSIONS`);
 2. deploys a throwaway caller Worker, `bnq-agent-inbox-deletion-check`
    (`scripts/deletion-check-caller.ts`), behind a fresh probe key that is
    never stored. It stands in for Banquinha on the provisioning entrypoint
@@ -107,13 +107,16 @@ data.
    records, per event of ours that names the test inbox, which field names
    its lines carry and whether `$workers.event`, `$workers.event.mailFrom`
    (the envelope sender) and `$workers.event.rcptTo` are present; also any
-   of our own fields holding an `@`. Names and presence only, never values;
+   of our own fields holding an `@`. Names and presence only, never values.
+   Finding none of our email lines, or no email invocation log, is a failed
+   check, not an answer: the query or the event shape needs fixing first;
 9. revokes the credential, deletes the principal (and the inbox, if a step
    failed before the delete), deletes the caller Worker and revokes the
    token, whatever happened.
 
 It prints the findings section below and exits non-zero if a check failed.
-No token, address, inbox id or log value is printed.
+The findings hold no token, address, inbox id or log value. Ctrl-C stops
+the waits and still runs the cleanup.
 
 **Runbook.**
 
@@ -133,7 +136,7 @@ No token, address, inbox id or log value is printed.
    ADR 0010) say that deletion removes the Durable Object's data. If the
    `$workers.event` answer changes the log position, update ADR 0011 and
    the facts sheet.
-6. If the run was interrupted: delete the caller Worker
+6. If the run was killed before it could clean up: delete the caller Worker
    (`DELETE /accounts/<account>/workers/scripts/bnq-agent-inbox-deletion-check`),
    revoke the token by the id it printed, and delete any
    `deletion-check-…` inbox still active with a caller such as

@@ -15,8 +15,11 @@
 //     [--sigillo-env dev] [--manager-env ops] [--out findings.md] [--yes]
 //
 // Reads CLOUDFLARE_ACCOUNT_ID from --sigillo-env and the token manager from
-// --manager-env. Mints its own token and revokes it at the end; stores
-// nothing in Sigillo. No token, address or inbox id is printed.
+// --manager-env. Mints its own token with scripts/mint-token.mjs and revokes
+// it at the end; stores nothing in Sigillo. The findings hold no token,
+// address, inbox id or log value; the console shows the token's id (to revoke
+// it by hand if need be) and, on a failure, Cloudflare's or Wrangler's error.
+// Ctrl-C stops the waits and still cleans up; press it twice to quit at once.
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -52,7 +55,6 @@ const project = values["sigillo-project"];
 const API = "https://api.cloudflare.com/client/v4";
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const request = {
-  mailDomain: stage.mailDomain,
   sender: `test@send.${stage.mailDomain}`,
   allowlistEntry: `send.${stage.mailDomain}`,
   messages,
@@ -76,16 +78,37 @@ if (!values.yes) {
   process.exit(0);
 }
 
-/** Runs a command with `input` on stdin; resolves with its stdout. Arguments never carry a secret. */
+/** Runs a command with `input` on stdin; resolves with its stdout and stderr. Arguments never carry a secret. */
 const run = (command, args, { input, env } = {}) =>
   new Promise((resolve, reject) => {
     const child = execFile(command, args, { maxBuffer: 16 << 20, cwd: REPO_ROOT, env: env ?? process.env }, (error, stdout, stderr) => {
       if (error) reject(new Error(`${command} ${args.slice(0, 2).join(" ")} failed: ${stderr.trim().slice(-2000) || error.message}`));
-      else resolve(stdout);
+      else resolve({ stdout, stderr });
     });
     child.stdin.end(input ?? "");
   });
-const sigilloGet = (name, env) => run("sigillo", ["secrets", "get", name, "-p", project, "--env", env, "--raw"]).then((v) => v.replace(/\r?\n$/, ""));
+const sigilloGet = (name, env) =>
+  run("sigillo", ["secrets", "get", name, "-p", project, "--env", env, "--raw"]).then(({ stdout }) => stdout.replace(/\r?\n$/, ""));
+
+// The first Ctrl-C (or SIGTERM) makes every wait throw, so the cleanup in the
+// procedure and in withCheckAccess still runs; a second one quits at once.
+const stop = new AbortController();
+let signals = 0;
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    if (++signals > 1) process.exit(130);
+    console.error("Stopping: cleaning up first (press Ctrl-C again to quit at once and clean up by hand).");
+    stop.abort();
+  });
+}
+const sleep = (ms) => new Promise((resolve, reject) => {
+  if (stop.signal.aborted) return reject(new Error("interrupted"));
+  const timer = setTimeout(resolve, ms);
+  stop.signal.addEventListener("abort", () => {
+    clearTimeout(timer);
+    reject(new Error("interrupted"));
+  }, { once: true });
+});
 
 const accountId = await sigilloGet("CLOUDFLARE_ACCOUNT_ID", values["sigillo-env"]);
 const manager = await sigilloGet("CLOUDFLARE_TOKEN_MANAGER_API_TOKEN", values["manager-env"]);
@@ -106,27 +129,18 @@ const cf = async (token, method, path, body) => {
   return answer.result;
 };
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-let callerUrl;
-let probeKey;
-
 const access = {
   async mintToken() {
-    const groups = await cf(manager, "GET", `/accounts/${accountId}/tokens/permission_groups`);
-    const group = (name) => {
-      const found = groups.find((g) => g.name === name);
-      if (!found) throw new Error(`unknown permission group: ${name}`);
-      return { id: found.id };
-    };
-    const expiresOn = new Date(Date.now() + CHECK_TOKEN_HOURS * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    const minted = await cf(manager, "POST", `/accounts/${accountId}/tokens`, {
-      name: `bnq-agent-inbox ${stage.name} live deletion check (${new Date().toISOString().slice(0, 10)})`,
-      expires_on: expiresOn,
-      policies: [{ effect: "allow", resources: { [`com.cloudflare.api.account.${accountId}`]: "*" }, permission_groups: CHECK_TOKEN_PERMISSIONS.map(group) }],
-    });
+    const { stdout, stderr } = await run("node", [
+      "scripts/mint-token.mjs", "--name", `${stage.name} live deletion check`, "--hours", String(CHECK_TOKEN_HOURS),
+      ...CHECK_TOKEN_PERMISSIONS.flatMap((group) => ["--account", group]),
+    ], { input: manager, env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: accountId } });
+    const id = stderr.match(/minted token id (\S+),/)?.[1];
+    const value = stdout.trim();
+    if (!id || !value) throw new Error("mint-token.mjs printed no token id or value");
     // A new token can take a few seconds before every API accepts it.
     await sleep(10_000);
-    return { id: minted.id, value: minted.value };
+    return { id, value };
   },
   revokeToken: (id) => cf(manager, "DELETE", `/accounts/${accountId}/tokens/${id}`).then(() => undefined),
   async deployCaller(token) {
@@ -143,10 +157,10 @@ const access = {
     const dir = await mkdtemp(join(tmpdir(), "deletion-check-"));
     try {
       await writeFile(join(dir, "wrangler.json"), JSON.stringify(config, null, 2));
-      const output = await run("npx", ["wrangler", "deploy", "--config", join(dir, "wrangler.json")], {
+      const { stdout } = await run("npx", ["wrangler", "deploy", "--config", join(dir, "wrangler.json")], {
         env: { ...process.env, CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId },
       });
-      const url = output.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
+      const url = stdout.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
       if (!url) throw new Error("wrangler deploy printed no workers.dev URL");
       // workers.dev can take a little while to answer for a new Worker: wait for its 401.
       for (let attempt = 0; ; attempt++) {
@@ -155,8 +169,6 @@ const access = {
         if (attempt >= 24) throw new Error(`the caller Worker never answered (last status ${status})`);
         await sleep(5_000);
       }
-      callerUrl = url;
-      probeKey = key;
       return { url, probeKey: key };
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -171,8 +183,8 @@ const access = {
   },
 };
 
-const callCaller = async (body) => {
-  const response = await fetch(callerUrl, {
+const callCaller = async ({ url, probeKey }, body) => {
+  const response = await fetch(url, {
     method: "POST",
     headers: { authorization: `Bearer ${probeKey}`, "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -185,7 +197,7 @@ const callCaller = async (body) => {
 const ctx = () => ({
   schemaVersion: 1,
   organizationId: "deletion-check",
-  actorUserId: "deletion-check-operator",
+  actorUserId: "deletion-check",
   actorRole: "owner",
   impersonating: false,
   requestId: crypto.randomUUID(),
@@ -212,11 +224,11 @@ const telemetryEvents = async (token, from, to) => {
   return out;
 };
 
-const ports = (token) => ({
+const ports = (token, caller) => ({
   caller: {
-    rpc: async (method, input) => (await callCaller({ op: "rpc", method, ctx: ctx(), input: { schemaVersion: 1, ...input } })).result,
-    evidence: async (inboxId) => (await callCaller({ op: "evidence", inboxId })).evidence,
-    seed: async (inboxId) => void (await callCaller({ op: "seed", inboxId })),
+    rpc: async (method, input) => (await callCaller(caller, { op: "rpc", method, ctx: ctx(), input: { schemaVersion: 1, ...input } })).result,
+    evidence: async (inboxId) => (await callCaller(caller, { op: "evidence", inboxId })).evidence,
+    seed: async (inboxId) => void (await callCaller(caller, { op: "seed", inboxId })),
   },
   agent: {
     async listMessages(agentToken, inboxId) {
@@ -249,7 +261,7 @@ const ports = (token) => ({
 });
 
 try {
-  const report = await withCheckAccess(access, (line) => console.log(line), (token) => runDeletionCheck(request, ports(token)));
+  const report = await withCheckAccess(access, (line) => console.log(line), (token, caller) => runDeletionCheck(request, ports(token, caller)));
   const markdown = findingsMarkdown(report, new Date());
   if (values.out) await writeFile(values.out, markdown);
   console.log(`\n${markdown}`);
