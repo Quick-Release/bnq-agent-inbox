@@ -99,7 +99,8 @@ export interface AgentOperation<I extends Schema.Decoder<unknown>, O extends Sch
   readonly description: string;
   /**
    * `read`: MCP charges the read binding once per POST at the gate. `act`:
-   * registered on MCP only for a principal with an act grant somewhere, and
+   * listed by MCP only to a principal with an act grant somewhere (callable
+   * by any, answering `insufficient_scope` or `not_found` as HTTP does), and
    * charged to the act binding inside the operation.
    */
   readonly scope: GrantScope;
