@@ -102,6 +102,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
         delivered_before: ListMessagesInput.fields.deliveredBefore,
         has_attachments: ListMessagesInput.fields.hasAttachments,
         message_id: ListMessagesInput.fields.messageId,
+        changed_since: ListMessagesInput.fields.changedSince,
       },
       success: listMessages.output,
       error: [NotFound, BadCursor, TooManyRequests],
@@ -217,6 +218,7 @@ const InboxesLive = (env: Env) =>
             ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
             ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
             ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
+            ...(query.changed_since === undefined ? {} : { changedSince: query.changed_since }),
           }, { principal, env });
         }))
       .handle("searchMessages", ({ params, query }) =>

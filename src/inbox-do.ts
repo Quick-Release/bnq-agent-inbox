@@ -233,6 +233,9 @@ const migrations = SqliteMigrator.fromRecord({
     ) WITHOUT ROWID`;
     // Agent acts: change sequence, idempotency keys, daily budget, act audit (`inbox-acts.ts`).
     yield* createActTables;
+    // `changed_since` (#46): delivered messages an agent has changed, by version.
+    // Queries must include `state = 'delivered'` and `version > 0` literally.
+    yield* sql`CREATE INDEX messages_delivered_changed ON messages(version) WHERE state = 'delivered' AND version > 0`;
   }),
 });
 
@@ -426,6 +429,12 @@ export interface ListQuery {
   /** Epoch ms, exclusive. */
   readonly deliveredBefore?: number | undefined;
   readonly hasAttachments?: boolean | undefined;
+  /**
+   * Only messages an agent changed after this version, in version order
+   * (oldest change first) instead of newest delivery first. `beforeSequence`
+   * does not apply: page on by passing the previous page's `next` here.
+   */
+  readonly changedSince?: number | undefined;
 }
 
 /** A page of the delivery feed, oldest delivery first (spec #36). */
@@ -446,8 +455,12 @@ export interface FeedPage {
 
 export interface ListPage {
   readonly messages: ReadonlyArray<DeliveredSummary>;
-  /** Set when more matching messages follow: the sequence to continue before. */
-  readonly nextBefore: number | null;
+  /**
+   * Set when more matching messages follow: the position to continue from,
+   * the delivery sequence to continue before, or with `changedSince` the
+   * version to continue after.
+   */
+  readonly next: number | null;
 }
 
 /** How many of the best-ranked matches a relevance search pages through. */
@@ -690,16 +703,17 @@ const readDeliveryCounter = Effect.gen(function* () {
 
 /**
  * Agent summaries (`DeliveredSummary`) of the messages matching
- * `conditions`, in delivery order. The conditions must include
+ * `conditions`, in delivery (or version) order. The conditions must include
  * `m.state = 'delivered'` literally for the partial indexes to apply.
  */
 const selectSummaries = Effect.fnUntraced(function* (
   conditions: ReadonlyArray<Statement.Fragment>, order: "ASC" | "DESC", limit: number,
+  by: "delivery_sequence" | "version" = "delivery_sequence",
 ) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<SummaryRow>`
     SELECT ${summaryColumns(sql)} FROM messages m WHERE ${sql.and(conditions)}
-    ORDER BY m.delivery_sequence ${sql.literal(order)} LIMIT ${limit}`;
+    ORDER BY m.${sql.literal(by)} ${sql.literal(order)} LIMIT ${limit}`;
   return rows.map(toDeliveredSummary);
 });
 
@@ -744,6 +758,9 @@ const releaseMessages = Effect.fnUntraced(function* (
     if (addedEntries && !matchesAllowlist(message.author_mailbox, addedEntries)) continue;
     const duplicateOf = yield* findDuplicate(message.dup_key, true, { receivedAt: message.received_at, id: message.id });
     const sequence = yield* nextDeliverySequence;
+    // A release is a new delivery (feed), not an agent change: the message
+    // starts at 'new', version 0, so `changed_since` never lists it until an
+    // agent acts on it. Agents cannot act on quarantined mail, so nothing is lost.
     yield* sql`UPDATE messages SET state = 'delivered', quarantine_reason = NULL, agent_state = 'new', version = 0,
       delivery_sequence = ${sequence}, delivered_at = ${policyChange.changedAt},
       release_policy_change_id = ${policyChange.id}, duplicate_of = ${duplicateOf}
@@ -1191,12 +1208,17 @@ export class InboxDO extends DurableObject<Env> {
           const exists = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`;
           conditions.push(query.hasAttachments ? exists : sql`NOT ${exists}`);
         }
-        const rows = yield* selectSummaries(conditions, "DESC", query.limit + 1);
+        const changes = query.changedSince !== undefined;
+        if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
+        const rows = changes
+          ? yield* selectSummaries(conditions, "ASC", query.limit + 1, "version")
+          : yield* selectSummaries(conditions, "DESC", query.limit + 1);
         yield* countRead(reader, Date.now());
         const page = rows.slice(0, query.limit);
+        const last = page[page.length - 1];
         return {
           messages: page,
-          nextBefore: rows.length > query.limit ? page[page.length - 1]!.delivery_sequence : null,
+          next: rows.length > query.limit ? (changes ? last!.version : last!.delivery_sequence) : null,
         };
       }));
     }));
