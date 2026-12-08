@@ -2,7 +2,8 @@
  * Page cursors for the agent read operations (spec #36, research note
  * `agent-read-api.md` §2): base64url of a small JSON object,
  * `{"v":1,"i":<inboxId>,"k":<kind>,"s":<sequence>,"f":<filters digest>}`,
- * plus `"o":<offset>` for a relevance-ranked search page. `f` is a fixed-size
+ * plus `"o":<offset>` and `"r":<ranking id>` for a relevance-ranked search
+ * page (the inbox stores the ranking: `searchMessages`). `f` is a fixed-size
  * digest of the query's normalised filters (`filtersDigest`), so a cursor
  * stays short however long the filters are.
  *
@@ -20,7 +21,7 @@ import { canonicalJson } from "./canonical-json.ts";
 /**
  * What a cursor is for: `list` (newest first, `s` a delivery sequence),
  * `changes` (a `changed_since` list, `s` a version), `feed` (`s` a delivery
- * sequence), `search` (`s` a delivery sequence, plus `o` when ranked),
+ * sequence), `search` (`s` a delivery sequence; when ranked, `o` and `r`),
  * `decisions` (one message's history, `s` a version).
  */
 const CursorKind = Schema.Literals(["list", "changes", "feed", "search", "decisions"]);
@@ -47,6 +48,7 @@ const CursorJson = Schema.Struct({
   s: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   f: Schema.String,
   o: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  r: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))),
 });
 
 const decodeCursorJson = Schema.decodeUnknownOption(CursorJson);
@@ -73,24 +75,29 @@ export interface CursorScope {
   readonly filters: CursorFilters;
 }
 
-/** A cursor's position: a delivery sequence, and an offset for ranked pages. */
+/**
+ * A cursor's position: a sequence, or for a relevance-ranked search page the
+ * stored ranking (`snapshot`, the inbox's id for it) and the offset into it.
+ */
 export interface CursorPosition {
   readonly sequence: number;
   readonly offset?: number | undefined;
+  readonly snapshot?: string | undefined;
 }
 
 export const encodeCursor = (scope: CursorScope, position: number | CursorPosition): string => {
-  const { sequence, offset } = typeof position === "number" ? { sequence: position, offset: undefined } : position;
+  const { sequence, offset, snapshot } = typeof position === "number" ? { sequence: position, offset: undefined, snapshot: undefined } : position;
   const o = offset === undefined ? "" : `,"o":${offset}`;
+  const r = snapshot === undefined ? "" : `,"r":${JSON.stringify(snapshot)}`;
   return toBase64Url(
-    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":"${filtersDigest(scope.filters)}"${o}}`,
+    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":"${filtersDigest(scope.filters)}"${o}${r}}`,
   );
 };
 
-/** The cursor's sequence, if it is well formed, has no offset and was issued for exactly this inbox, kind and filters. */
+/** The cursor's sequence, if it is well formed, names a plain sequence (no ranking) and was issued for exactly this inbox, kind and filters. */
 export const readCursor = (cursor: string, scope: CursorScope): Option.Option<number> =>
   readCursorPosition(cursor, scope).pipe(
-    Option.filter((position) => position.offset === undefined),
+    Option.filter((position) => position.offset === undefined && position.snapshot === undefined),
     Option.map((position) => position.sequence),
   );
 
@@ -108,6 +115,6 @@ export const readCursorPosition = (cursor: string, scope: CursorScope): Option.O
     Option.filter((decoded) =>
       decoded.i === scope.inboxId && decoded.k === scope.kind && decoded.f === filtersDigest(scope.filters)
     ),
-    Option.map((decoded) => ({ sequence: decoded.s, offset: decoded.o })),
+    Option.map((decoded) => ({ sequence: decoded.s, offset: decoded.o, snapshot: decoded.r })),
   );
 };

@@ -94,5 +94,6 @@ export const searchDelivered = async (inboxId: string, query: string) => {
     { match: buildMatch(searchTerms(query), []), sort: "relevance", limit: 50 },
     { principalId: "ingestion-test", operation: "search_messages" },
   );
-  return { ok: true as const, hits: page.messages.map(({ id, subject }) => ({ id, subject })) };
+  // A first page names no stored ranking, so it is never null.
+  return { ok: true as const, hits: page!.messages.map(({ id, subject }) => ({ id, subject })) };
 };

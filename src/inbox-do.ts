@@ -228,6 +228,16 @@ const migrations = SqliteMigrator.fromRecord({
       subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
     )`;
+    // A relevance search's ranking, fixed on its first page so later pages
+    // neither repeat nor skip a match when new mail moves the scores. Only
+    // delivery sequences (no mail data); kept RELEVANCE_SNAPSHOT_SECONDS and
+    // swept in bounded batches whenever a new one is stored.
+    yield* sql`CREATE TABLE search_snapshots (
+      id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      sequences TEXT NOT NULL CHECK (json_valid(sequences))
+    )`;
+    yield* sql`CREATE INDEX search_snapshots_expiry ON search_snapshots(expires_at)`;
     // Indexed text is mail data: it goes with its delivered message (retention).
     yield* sql`CREATE TRIGGER unindex_removed_message AFTER DELETE ON messages WHEN OLD.state = 'delivered'
       BEGIN
@@ -523,6 +533,12 @@ export interface ListPage {
 /** How many of the best-ranked matches a relevance search pages through. */
 export const RELEVANCE_WINDOW = 200;
 
+/** How long a relevance search's stored ranking (and so its cursor) lasts. */
+export const RELEVANCE_SNAPSHOT_SECONDS = 3600;
+
+/** Expired rankings removed per new one, at most. */
+const SNAPSHOT_SWEEP_BATCH = 20;
+
 /** A page of search results; `match` comes from `search-query.ts`, never from the caller as is. */
 export type SearchQuery = {
   readonly match: string;
@@ -535,8 +551,8 @@ export type SearchQuery = {
   }
   | {
     readonly sort: "relevance";
-    /** The delivery high-water mark when the first page was read; absent on the first page. */
-    readonly maxSequence?: number | undefined;
+    /** The ranking stored with the first page (`search_snapshots`); absent on the first page. */
+    readonly snapshot?: string | undefined;
     /** Ranked matches already returned. */
     readonly offset?: number | undefined;
   }
@@ -545,7 +561,7 @@ export type SearchQuery = {
 export interface SearchPage {
   readonly messages: ReadonlyArray<DeliveredSummary>;
   /** Where the next page starts; null on the last page (or at the end of the relevance window). */
-  readonly next: { readonly sequence: number; readonly offset?: number } | null;
+  readonly next: { readonly sequence: number; readonly offset?: number; readonly snapshot?: string } | null;
 }
 
 export interface QuarantineCursor {
@@ -1497,17 +1513,20 @@ export class InboxDO extends DurableObject<Env> {
    * One page of delivered mail matching an FTS5 expression built by
    * `search-query.ts` (never the caller's text), and its read accounting, in
    * one transaction. `newest`: keyset on the FTS rowid (the delivery
-   * sequence), `limit + 1` probe. `relevance`: bm25 rank, offset paging
-   * inside the first `RELEVANCE_WINDOW` matches delivered up to
-   * `maxSequence`, so later mail never shifts the pages (scores may still
-   * move slightly). No totals: counting costs a row per match.
+   * sequence), `limit + 1` probe. `relevance`: the first page ranks the best
+   * `RELEVANCE_WINDOW` matches by bm25 once; when more than a page matched,
+   * it stores that order (`search_snapshots`) and later pages read it by
+   * offset, so neither new mail nor moved scores repeat or skip a match. Mail
+   * removed since leaves its place empty. Null when the stored ranking has
+   * expired (not counted). No totals: counting costs a row per match.
    */
-  searchMessages(query: SearchQuery, reader: AgentReader): Promise<SearchPage> {
+  searchMessages(query: SearchQuery, reader: AgentReader): Promise<SearchPage | null> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const join = sql`messages_fts JOIN messages m ON m.delivery_sequence = messages_fts.rowid`;
         const match = sql`messages_fts MATCH ${query.match} AND m.state = 'delivered'`;
+        const now = Date.now();
         let page: SearchPage;
         if (query.sort === "newest") {
           const before = query.beforeSequence === undefined ? sql`` : sql`AND messages_fts.rowid < ${query.beforeSequence}`;
@@ -1520,19 +1539,39 @@ export class InboxDO extends DurableObject<Env> {
             next: rows.length > query.limit ? { sequence: messages[messages.length - 1]!.delivery_sequence } : null,
           };
         } else {
-          const maxSequence = query.maxSequence ?? (yield* readDeliveryCounter).last_value;
+          let ranking: ReadonlyArray<number>;
+          let snapshot = query.snapshot;
+          if (snapshot === undefined) {
+            const ranked = yield* sql<{ sequence: number }>`
+              SELECT messages_fts.rowid AS sequence FROM ${join} WHERE ${match}
+              ORDER BY messages_fts.rank, messages_fts.rowid DESC LIMIT ${RELEVANCE_WINDOW}`;
+            ranking = ranked.map(({ sequence }) => sequence);
+            if (ranking.length > query.limit) {
+              yield* sql`DELETE FROM search_snapshots WHERE id IN (
+                SELECT id FROM search_snapshots WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${SNAPSHOT_SWEEP_BATCH})`;
+              snapshot = crypto.randomUUID();
+              yield* sql`INSERT INTO search_snapshots (id, expires_at, sequences)
+                VALUES (${snapshot}, ${now + RELEVANCE_SNAPSHOT_SECONDS * 1000}, ${JSON.stringify(ranking)})`;
+            }
+          } else {
+            const [stored] = yield* sql<{ sequences: string }>`
+              SELECT sequences FROM search_snapshots WHERE id = ${snapshot} AND expires_at > ${now}`;
+            if (stored === undefined) return null;
+            ranking = JSON.parse(stored.sequences) as number[];
+          }
           const offset = query.offset ?? 0;
-          const limit = Math.max(0, Math.min(query.limit, RELEVANCE_WINDOW - offset));
-          const rows = limit === 0 ? [] : yield* sql<SummaryRow>`
-            SELECT ${summaryColumns(sql)} FROM ${join} WHERE ${match} AND messages_fts.rowid <= ${maxSequence}
-            ORDER BY messages_fts.rank, messages_fts.rowid DESC LIMIT ${limit + 1} OFFSET ${offset}`;
-          const more = rows.length > limit && offset + limit < RELEVANCE_WINDOW;
+          const wanted = ranking.slice(offset, offset + query.limit);
+          const rows = wanted.length === 0 ? [] : yield* selectSummaries(
+            [sql`m.state = 'delivered'`, sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
+            "ASC", wanted.length);
+          const bySequence = new Map(rows.map((row) => [row.delivery_sequence, row]));
+          const end = offset + wanted.length;
           page = {
-            messages: rows.slice(0, limit).map(toDeliveredSummary),
-            next: more ? { sequence: maxSequence, offset: offset + limit } : null,
+            messages: wanted.flatMap((sequence) => bySequence.get(sequence) ?? []),
+            next: snapshot !== undefined && end < ranking.length ? { sequence: 0, offset: end, snapshot } : null,
           };
         }
-        yield* countRead(reader, Date.now());
+        yield* countRead(reader, now);
         return page;
       }));
     }));
