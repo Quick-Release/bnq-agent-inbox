@@ -153,7 +153,13 @@ A message's **change sequence** at its last effective **act**. An act may name t
 _Avoid_: Revision, etag
 
 **Idempotency key**:
-The agent's name for one intended **act**, scoped to (principal, inbox) on both HTTP and MCP. Within 24 hours a retry with it replays the stored success; another request under it is refused.
+The agent's name for one intended **act**, scoped to (principal, inbox) on both HTTP and MCP. Within 24 hours a retry with it replays the stored success; another request under it is refused. The stored success goes with its message (retention); the key still stands for its request until it expires.
 
 **Daily act budget**:
 The exact number of applied **acts** an **agent principal** may make per **inbox** per UTC day (2,000 by default). Replays, no-op acts and failures spend none. Distinct from the per-minute act rate limit.
+
+**Message summary**:
+The compact, body-free view of a delivered message that list, feed and search return. Its subject and sender come from the first 1,024 characters of each raw header, flagged `truncated` when cut; the full values are in the message read.
+
+**Relevance snapshot**:
+The order of a relevance search's best 200 matches, fixed when its first page is read and kept for an hour, so later pages neither repeat nor skip a match when new mail moves the scores. Its cursor expires with it (`bad_cursor`).

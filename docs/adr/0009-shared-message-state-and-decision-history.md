@@ -26,7 +26,9 @@ is a prompt-injection channel like inbound mail (ADR 0007).
   at most 32 per message, at most 20 added and 20 removed per request, each
   with who added it. System facts are typed fields, never labels.
 - **A decision** is a required `summary` (1–4,096 UTF-8 bytes) and optional
-  `data` (a JSON object, at most 16 KiB serialised). The server sets its id
+  `data` (a JSON object, at most 16 KiB serialised and 32 levels of objects
+  and arrays deep, whose keys at every level stay distinct once cleaned;
+  otherwise `400`). The server sets its id
   (UUIDv7), principal and credential key id (from the credential, never the
   request), time and version. It may carry a state and label edits; they
   commit with it as **one act**: one idempotency key, one daily unit, all or
@@ -56,7 +58,8 @@ is a prompt-injection channel like inbound mail (ADR 0007).
   record and the act audit. Keys are per (principal, inbox) on both HTTP and
   MCP, kept 24 hours; a replay applies nothing new.
 - **The act audit holds no free text.** It records who, which key, what
-  operation, the outcome and typed details (decision id, what it superseded,
+  operation (with the target message only when one matched; otherwise
+  null, never the caller's text), the outcome and typed details (decision id, what it superseded,
   state from and to, labels added and removed), never a summary, `data` or a
   token. It outlives the message; its retention period is set in the
   data-protection step. Banquinha sees only the count of `needs_human`
@@ -70,6 +73,9 @@ is a prompt-injection channel like inbound mail (ADR 0007).
   descriptions tell agents to send it. Claims (#3) can build on it later.
 - A decision can quote personal data from the mail, so it is mail data: it
   follows message retention, and a future message-level erasure must delete
-  it too. The audit row is the permanent trail.
+  it too. Deleting a message also erases the replay copy of every act
+  answer stored under an idempotency key for it (the key's fingerprint and
+  expiry stay, so a reused key is still detected) and its search index row.
+  The audit row is the permanent trail.
 - Every decision costs a daily unit, so a looping agent cannot fill a message
   with free decisions.
