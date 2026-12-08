@@ -242,9 +242,14 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
       yield* sql`UPDATE messages SET version = ${changeSequence} WHERE id = ${request.messageId}`;
     }
     const body = yield* plan.respond;
+    // The lookup ignored any expired row for this key, but the sweep may not
+    // have reached it yet (it is bounded): an expired key never blocks a new request.
     yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
       VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${JSON.stringify(body)},
-        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})`;
+        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
+      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, response = excluded.response,
+        created_at = excluded.created_at, expires_at = excluded.expires_at
+      WHERE idempotency_keys.expires_at <= ${now}`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
     return { ok: true, replayed: false, body } as ActOutcome<A, R>;
   });

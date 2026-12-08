@@ -462,6 +462,27 @@ describe("idempotency retention", () => {
     }
   });
 
+  it("accepts an expired key even while more than one sweep batch of older expired keys waits", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const call = { token: actor.token, inboxId: inbox.id, messageId, state: "processed", key: "reused-after-expiry" };
+    expect((await setStateHttp(call)).status).toBe(200);
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      for (let i = 0; i < 60; i++) {
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `older-${i}`);
+      }
+    });
+    vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1_000);
+    try {
+      const again = await setStateHttp({ ...call, state: "ignored" });
+      expect(again.status).toBe(200);
+      expect(await again.json()).toEqual({ id: messageId, agent_state: "ignored", version: 2, replayed: false });
+      expect((await setStateHttp({ ...call, state: "ignored" })).headers.get("idempotency-replayed")).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sweeps expired keys in bounded batches", async () => {
     const { inbox, actor, messageId } = await actableInbox();
     await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
