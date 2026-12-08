@@ -23,7 +23,8 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { listInboxes } from "./agent-operations.ts";
+import { NotFound } from "./agent-failures.ts";
+import { getMessage, GetMessageInput, InboxId, listInboxes, MessageId } from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
 
@@ -49,6 +50,14 @@ class Inboxes extends HttpApiGroup.make("inboxes")
       error: TooManyRequests,
     }),
   )
+  .add(
+    HttpApiEndpoint.get("getMessage", "/v1/inboxes/:inboxId/messages/:messageId", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      query: { text_offset: GetMessageInput.fields.textOffset, text_limit: GetMessageInput.fields.textLimit },
+      success: getMessage.output,
+      error: [NotFound, TooManyRequests],
+    }),
+  )
   .middleware(Authorization) {}
 
 export class AgentApi extends HttpApi.make("agent").add(Inboxes) {}
@@ -66,7 +75,17 @@ const InboxesLive = (env: Env) =>
         const principal = yield* CurrentPrincipal;
         yield* charge(env.AGENT_READ_LIMIT, principal);
         return yield* listInboxes.run({}, { principal, env });
-      })),
+      }))
+      .handle("getMessage", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* getMessage.run({
+            ...params,
+            ...(query.text_offset === undefined ? {} : { textOffset: query.text_offset }),
+            ...(query.text_limit === undefined ? {} : { textLimit: query.text_limit }),
+          }, { principal, env });
+        })),
   );
 
 /** The shared gate (`agent-gate.ts`), with its failures as this API's declared errors. */
