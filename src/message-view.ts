@@ -384,6 +384,11 @@ export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): A
   };
 };
 
+/** Adds the `truncated` flag to a cleaned value when its source was cut. */
+const markCut = <T extends { readonly flags: ReadonlyArray<string> }>(value: T | null | undefined, cut: boolean): T | null =>
+  value === null || value === undefined ? null : cut ? { ...value, flags: [...value.flags, "truncated"] } : value;
+
+/** The summary's subject and sender come from previews the inbox cut (`SUMMARY_PREVIEW_CHARS`); a cut is flagged `truncated`. */
 export const toAgentSummary = (message: DeliveredSummary): AgentMessageSummary => {
   const [from] = mailboxes(message.from_header);
   return {
@@ -401,6 +406,9 @@ export const toAgentSummary = (message: DeliveredSummary): AgentMessageSummary =
     unparsed: message.unparsed_code === null ? null : { code: message.unparsed_code },
     attachment_count: message.attachment_count,
     has_risky_attachment: message.has_risky_attachment,
-    untrusted: { subject: headerText(message.subject), from: from ?? null },
+    untrusted: {
+      subject: markCut(headerText(message.subject), message.subject_cut),
+      from: markCut(from, message.from_header_cut),
+    },
   };
 };

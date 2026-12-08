@@ -445,11 +445,25 @@ export interface DeliveredMessage extends MessageHeaders {
 /** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
 export type DeliveredSummary = Pick<DeliveredMessage,
   | "id" | "delivery_sequence" | "delivered_at" | "agent_state" | "version" | "duplicate_of" | "raw_size" | "unparsed_code"
-  | "author_mailbox" | "authentication_verdict" | "auth_record" | "subject" | "from_header" | "labels"
+  | "author_mailbox" | "authentication_verdict" | "auth_record" | "labels"
 > & {
+  /** The raw `Subject` and `From` header, each cut to its first `SUMMARY_PREVIEW_CHARS` characters. */
+  readonly subject: string | null;
+  readonly from_header: string | null;
+  /** True when the header was longer than the preview. */
+  readonly subject_cut: boolean;
+  readonly from_header_cut: boolean;
   readonly attachment_count: number;
   readonly has_risky_attachment: boolean;
 };
+
+/**
+ * Most characters of the raw `Subject` and `From` a summary carries. A
+ * header can be stored at hundreds of KiB, and a page holds up to 100
+ * summaries: this keeps every page far below the 32 MiB RPC limit. The full
+ * value is in the message read.
+ */
+export const SUMMARY_PREVIEW_CHARS = 1024;
 
 /** A page of the delivered-mail list, newest delivery first (spec #36). Every filter set must match. */
 export interface ListQuery {
@@ -719,7 +733,9 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
 });
 
 /** A `DeliveredSummary` row as SQLite returns it, from `summaryColumns` over `messages m`. */
-type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels"> & {
+type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels" | "subject_cut" | "from_header_cut"> & {
+  readonly subject_cut: 0 | 1;
+  readonly from_header_cut: 0 | 1;
   readonly auth_record: string;
   /** JSON array of `LabelRecord`, by name. */
   readonly labels: string;
@@ -729,7 +745,10 @@ type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" 
 /** The columns of a `DeliveredSummary`, selected from `messages m`; shared by list and search. */
 const summaryColumns = (sql: SqlClient.SqlClient) =>
   sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
-    m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
+    m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record,
+    substr(m.subject, 1, ${SUMMARY_PREVIEW_CHARS}) AS subject, length(m.subject) > ${SUMMARY_PREVIEW_CHARS} AS subject_cut,
+    substr(m.from_header, 1, ${SUMMARY_PREVIEW_CHARS}) AS from_header,
+    length(m.from_header) > ${SUMMARY_PREVIEW_CHARS} AS from_header_cut,
     (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
     EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment,
     (SELECT json_group_array(json_object('name', l.label, 'added_by', l.added_by, 'added_at', l.added_at))
@@ -739,6 +758,8 @@ const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
   ...row,
   auth_record: JSON.parse(row.auth_record) as AuthRecord,
   has_risky_attachment: row.has_risky_attachment === 1,
+  subject_cut: row.subject_cut === 1,
+  from_header_cut: row.from_header_cut === 1,
   // json_group_array keeps the subquery's order in practice; sort to rely on nothing.
   labels: (JSON.parse(row.labels) as LabelRecord[]).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
 });

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
 import { filtersDigest } from "../src/agent-cursor.ts";
-import { inboxStub } from "../src/inbox-do.ts";
+import { inboxStub, SUMMARY_PREVIEW_CHARS } from "../src/inbox-do.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, mailWithAttachments, NOT_FOUND, outward, plainMail, readableInbox, SENDER } from "./agent-mail-helpers.ts";
 import { callTool, LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
@@ -67,6 +67,25 @@ describe("listing delivered messages over HTTP", () => {
       },
     });
     expect(Date.parse(body.messages[0]!["delivered_at"] as string)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("bounds the subject and sender previews of a huge header, and flags the cut", async () => {
+    const { inbox, reader } = await readableInbox(["read"], ["outside.test"]);
+    const subject = Array.from({ length: 460 }, () => "a".repeat(900)).join("\r\n ");
+    const sender = `"${"n".repeat(5000)}" <${SENDER}>`;
+    const raw = plainMail(inbox.address, subject, "x").replace(`From: <${SENDER}>`, `From: ${sender}`);
+    await deliverRaw(inbox.address, raw);
+
+    const page = await (await listMessages(reader.token, inbox.id)).json() as {
+      messages: Array<{ untrusted: { subject: { value: string; flags: string[] }; from: { name: string; flags: string[] } } }>;
+    };
+
+    const { untrusted } = page.messages[0]!;
+    expect(untrusted.subject.value).toMatch(/^a{900} a+$/);
+    expect(untrusted.subject.value.length).toBeLessThanOrEqual(SUMMARY_PREVIEW_CHARS);
+    expect(untrusted.subject.flags).toEqual(["truncated"]);
+    expect(untrusted.from.name.length).toBeLessThanOrEqual(SUMMARY_PREVIEW_CHARS);
+    expect(untrusted.from.flags).toContain("truncated");
   });
 
   it("pages by delivery sequence with an opaque cursor; new mail does not shift later pages", async () => {
