@@ -19,9 +19,14 @@ Either a research step or a spec unit that is ready to grill. Now:
 **Research step 6: data protection** (feature 12), before any real mail is
 stored. It must also settle what spec #36 left open: the act audit's
 retention period, how long mail and attachments are kept, deletion and
-export, and the residency of Workers Logs and Analytics Engine. Then step 10
-(audit log and observability, feature 13); together they make the
-Operations unit ready to grill.
+export, and the residency of Workers Logs and Analytics Engine.
+
+**Step 10** (audit log and observability, feature 13) has its reading done
+([note](audit-and-observability.md)). [Spike 0007](../spikes/0007-observability-on-the-platform.md)
+is planned and needs a go-ahead.
+
+The **Operations unit** (12, 13, 14) becomes ready to grill once both steps 6
+and 10 are done.
 
 The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
 [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) and tickets
@@ -78,7 +83,7 @@ specs build on it rather than starting over.
 | 7 | Agent read API | 06, 08 | **done** 2026-12-04 | [Research note](agent-read-api.md); [spike 0006](../spikes/0006-agent-api-on-the-platform.md); ADRs 0002, 0007 updated |
 | 8 | Agent actions and decisions | 07 | **done** 2026-12-04 | [Research note](agent-actions-and-decisions.md); spike 0006; ADR 0006 updated |
 | 9 | MCP interface | 10 | **done** 2026-12-04 | [Research note](mcp-interface.md); spike 0006; ADRs 0003, 0006 updated |
-| 10 | Audit log and observability | 13 | not started | — |
+| 10 | Audit log and observability | 13 | **in progress**: reading done 2026-12-08; spike 0007 planned (needs a go-ahead) | [Research note](audit-and-observability.md); [spike 0007](../spikes/0007-observability-on-the-platform.md) |
 
 ## Features
 
@@ -96,7 +101,7 @@ specs build on it rather than starting over.
 | 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | not started (step 6) | Secrets Store ready if an encryption key is chosen (ADR 0008) |
-| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | not started | Audit split decided (ADR 0002) |
+| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | researched (step 10 reading; spike 0007 planned) | Audit tables exist with no reader; Issues plus Monitors for alerts; Banquinha reads through new provisioning RPCs; log levels and fields to fix |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; test stage `skeleton` running on `quickcloud.dev` with `agent-inbox.quickcloud.dev` (2026-12-08); CI, remote state and production token open |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
@@ -123,6 +128,7 @@ specs build on it rather than starting over.
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
 | [Spike 0004](../spikes/0004-mail-authentication-and-abuse.md) | Forged headers, DMARC outcomes, rate limiting in `email()`, size cap; local parser and content checks | done, torn down |
 | [Spike 0006](../spikes/0006-agent-api-on-the-platform.md) | Read latency (D1 + EU DO + R2), attachment streaming, FTS cost, act cost, `delta`; local `HttpApi` shapes, FTS builder, feed, shared gate; MCP clients (claude.ai skipped) | done, torn down |
+| [Spike 0007](../spikes/0007-observability-on-the-platform.md) | Invocation log contents (header and URL redaction), SQL API datasets for Monitors, a Monitor end to end, event sizes, a killed `email()`'s outcome, Issues from Alchemy | planned, needs a go-ahead |
 | [Spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) | D1 auth latency, Rate Limiting bindings, RPC errors, deletion Workflow, `deleteAll()`; local RPC exposure, shared auth for `HttpApi` and MCP, token format, resume | done, torn down |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [identity-and-provisioning-contract.md](identity-and-provisioning-contract.md) | Caller identity over the binding (`ctx.props` vs context argument), token format and lifetime, rate limits, shared auth for `HttpApi` and MCP, inbox lifecycle and deletion, addresses and reserved names, RPC surface, control-plane audit | done (spike 0005 answered the open items) |
@@ -130,6 +136,7 @@ specs build on it rather than starting over.
 | [agent-read-api.md](agent-read-api.md) | Step 7: endpoints under `/v1/inboxes/:inboxId`, feed cursor on the delivery sequence (never skips, never expires), unsigned opaque cursors, exposed fields, FTS5 query builder, `1_init` changes, attachment streaming, latency of D1 + DO | done |
 | [agent-actions-and-decisions.md](agent-actions-and-decisions.md) | Step 8: message state, agent labels, append-only decisions, idempotency keys, `version` and `expected_version`, activity audit, daily act budget in the inbox DO | done |
 | [mcp-interface.md](mcp-interface.md) | Step 9: claude.ai custom connectors accept a static bearer (ChatGPT does not), stateless MCP 2026-07-28 plus the 2025 lane, our own auth gate before `createMcpHandler`, host and CORS options, Effect Schema adapters, tool surface and errors | done |
+| [audit-and-observability.md](audit-and-observability.md) | Step 10: what is recorded today and who can read it (nobody reads the audits), act audit access through provisioning RPCs, Workers Issues and Monitors for alerts, what logs may carry, metrics and their cost, go-live list | done (spike 0007 open) |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -150,7 +157,9 @@ specs build on it rather than starting over.
 - [ ] Null sender (`MAIL FROM:<>`): what `message.from` holds, from a real
       outside DSN (spike 0003, question 9).
 - [x] Choose the global size cap: 15 MiB, a config value (Ingestion grilling). Still to do: alert on `email` outcome rates
-      (`exceededCpu`, `exceededMemory`, `canceled`) (spike 0003).
+      (`exceededCpu`, `exceededMemory`, `canceled`) (spike 0003): an SLO
+      Monitor, with the rest of the go-live list in
+      [audit-and-observability.md](audit-and-observability.md) §6.
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision (step 6) before any real mail is stored.
 - [ ] Production state store and deploy token (14).
@@ -255,3 +264,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | Agent API unit grilled (spec #36, tickets #37–#47, ADR 0009) and implemented on `feat/implement-spec-36` (draft PR #48, not deployed); `/code-review` fixes on `feat/spec-36-review-fixes`: reuse of an expired idempotency key, fixed unknown-tool MCP error, grant before `Idempotency-Key`, ADR 0003 types, `zod` dropped, duplication removed; 38 test files, 616 tests | (this commit) |
 | 2026-12-08 | First Agent API deploy to test: stage `skeleton` on `quickcloud.dev`, agent API bound to `agent-inbox.quickcloud.dev` (Alchemy custom domain), left running. Email Routing enabled on the zone (~10:51 UTC; `MX 10 mail.quickcloud.dev` deleted, Cloudflare added `route1-3` MX, apex SPF and DKIM). The zone's `*.quickcloud.dev` wildcard made every inbox name `reserved`; the record was deleted and restored twice (11:18:57.6–11:19:30.9 UTC, inbox not created because the resolver still answered from cache; 11:20:00.8–11:20:07.0 UTC, after waiting for NXDOMAIN on a fresh canary name, `smoke-inbox@` created), restored identical in every field but its id. Real mail (one with an attachment, one to a `+tag` address in mixed case, one to an unknown address), 21/21 HTTP checks and 21/21 MCP checks on both lanes; `needsHuman` through the binding. Smoke credentials revoked, caller Worker deleted, minted tokens revoked; smoke scripts kept in `spikes/deploy-smoke-caller/` | (this commit) |
 | 2026-12-08 | PRs #48 and #50 merged; #36 and #37–#47 closed; Agent API unit set to **shipped**; #49 filed (DNS wildcards); next up research step 6 | (this commit) |
+| 2026-12-08 | Step 10 reading: audit and observability note (audit tables have no reader; Issues and Monitors for alerts, declarable in Alchemy; log levels and fields; Banquinha reads through provisioning RPCs); spike 0007 planned; feature 13 updated | (this commit) |
