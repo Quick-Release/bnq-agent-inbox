@@ -5,7 +5,7 @@
  * usually finds nothing: the audit and dead-letter steps read only the oldest
  * `rowsPerRun` rows by autoincrement id (which rises with time), and the
  * identity and orphan steps read partial indexes holding only rows still
- * waiting for them (migration 0008).
+ * waiting for them (migration 0009).
  */
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -119,7 +119,6 @@ export const enforceControlPlaneRetention = async (now: number, env: Env): Promi
     const deadLetters = yield* pruneDeadLetters(before(periods.deadLetters), rowsPerRun);
     const principals = yield* anonymiseDeletedPrincipals(before(periods.endedPrincipalsAndCredentials), rowsPerRun);
     const credentials = yield* anonymiseEndedCredentials(before(periods.endedPrincipalsAndCredentials), rowsPerRun);
-    // #68: the erasure ledger's 60-day pruning joins these steps here, with its count.
     const orphans = yield* orphanedRawKeys(before(periods.orphanedRawMail), orphansPerRun);
     return { controlAudit, deadLetters, principals, credentials, orphans };
   }));

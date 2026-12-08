@@ -21,6 +21,7 @@ export const retentionLimits = {
   },
   rowsPerRun: 1000,
   orphansPerRun: 20,
+  erasureLedgerDays: 60,
 } satisfies RetentionLimits;
 
 const DAY_SECONDS = 24 * 60 * 60;

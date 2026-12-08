@@ -304,6 +304,33 @@ export interface ListControlAuditInputV1 {
   readonly targetId?: string;
 }
 
+/** A found message's place in a `findMessages` listing, oldest first: its arrival, then its id. */
+export interface FoundMessageCursorV1 {
+  readonly receivedAt: number;
+  readonly messageId: string;
+}
+
+/**
+ * `sender` is one address, matched without regard to case against each
+ * message's envelope sender and its `From:` author address; 1 to 320 characters.
+ */
+export interface FindMessagesInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly sender: string;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: FoundMessageCursorV1;
+}
+
+/**
+ * Exactly one of `messageIds` (1 to 500 ids) or `sender` (as in
+ * `findMessages`; at most 500 of its messages per call, oldest first).
+ */
+export type EraseMessagesInputV1 =
+  | { readonly schemaVersion: 1; readonly inboxId: string; readonly messageIds: ReadonlyArray<string> }
+  | { readonly schemaVersion: 1; readonly inboxId: string; readonly sender: string };
+
 // Outputs
 
 export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
@@ -569,6 +596,50 @@ export interface ControlAuditPageV1 {
   readonly nextCursor: AuditCursorV1 | null;
 }
 
+export const FOUND_MESSAGE_KINDS = ["delivered", "quarantined", "stub"] as const;
+/** `quarantined` holds its content; a `stub` is a quarantined message whose content was dropped. */
+export type FoundMessageKindV1 = (typeof FOUND_MESSAGE_KINDS)[number];
+
+/** One message of an inbox as `findMessages` shows it: metadata only, never a subject, body or address. */
+export interface FoundMessageV1 {
+  readonly messageId: string;
+  readonly receivedAt: number;
+  /** When it was delivered or released; `null` while quarantined. */
+  readonly deliveredAt: number | null;
+  readonly kind: FoundMessageKindV1;
+  readonly rawSize: number;
+  /** Attachments still stored: 0 for a stub. */
+  readonly attachments: number;
+  /** The shared agent state of a delivered message; `null` otherwise. */
+  readonly state: AgentStateV1 | null;
+}
+
+export interface FoundMessagesPageV1 {
+  readonly messages: ReadonlyArray<FoundMessageV1>;
+  readonly nextCursor: FoundMessageCursorV1 | null;
+}
+
+/** One agent principal's first and last read of an erased message's body or attachments. */
+export interface MessageReaderV1 {
+  readonly messageId: string;
+  readonly principalId: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/**
+ * What one `eraseMessages` call removed. `skipped` counts given ids that
+ * named no message (already erased, expired or never there). `more` is true
+ * when a by-sender call left messages from that sender for another call.
+ */
+export interface ErasedMessagesV1 {
+  readonly erased: number;
+  readonly skipped: number;
+  /** For telling each recipient about the erasure (GDPR Art. 19). */
+  readonly readers: ReadonlyArray<MessageReaderV1>;
+  readonly more: boolean;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -656,11 +727,29 @@ export interface ProvisioningMethodsV1 {
   getInboxUsage(ctx: ProvisioningContextV1, input: GetInboxUsageInputV1): Promise<ProvisioningResult<InboxUsageV1>>;
   /** The organization's own control-audit rows, newest first. */
   listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
+  /**
+   * The inbox's messages from one sender, delivered, quarantined and stubs,
+   * oldest first: metadata only, for an access request. Owner or admin, never
+   * impersonating. `invalid_state` for a deleted inbox.
+   */
+  findMessages(ctx: ProvisioningContextV1, input: FindMessagesInputV1): Promise<ProvisioningResult<FoundMessagesPageV1>>;
+  /**
+   * Erases messages at once from live storage, with everything derived from
+   * them; their act-audit rows stay, with label names cleared. Owner or
+   * admin, never impersonating. Repeatable: an erased id is skipped. An
+   * `unavailable` answer may follow an applied erasure; repeat the call.
+   * `invalid_state` for a deleted inbox.
+   */
+  eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
 
-/** Reads are open to every role, impersonating or not; writes need owner or admin, never impersonating. */
+/**
+ * Reads are open to every role, impersonating or not; writes need owner or
+ * admin, never impersonating. Restricted reads change nothing but are limited
+ * as writes are, because they serve data-subject requests.
+ */
 export const PROVISIONING_METHODS = {
   createInbox: "write",
   getInbox: "read",
@@ -689,4 +778,6 @@ export const PROVISIONING_METHODS = {
   listInboxActivity: "read",
   getInboxUsage: "read",
   listControlAudit: "read",
-} as const satisfies Record<ProvisioningMethodName, "read" | "write">;
+  findMessages: "restricted_read",
+  eraseMessages: "write",
+} as const satisfies Record<ProvisioningMethodName, "read" | "restricted_read" | "write">;

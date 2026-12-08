@@ -3,6 +3,7 @@ import {
   abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxIds, type AuditRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
+import { pruneExpiredErasures } from "./erasure-ledger.ts";
 import { startInboxDeletion } from "./inbox-deletion.ts";
 import { inboxStub, type MaintenanceResult } from "./inbox-do.ts";
 import { log, loggedError, type InboxPruningCounts } from "./log.ts";
@@ -129,7 +130,7 @@ const abandonAudit = (organizationId: string, inboxId: string, at: number): Audi
 /** A job's count, or `null` after logging its failure, so one failed job never stops the others. */
 const counted = <A>(job: Promise<A>, failed: "quota.refresh-failed" | "reconcile.failed" | "maintenance.failed"
   | "retention.control-plane-failed"
-  | "inbox.abandon-run-failed" | "inbox.deletion-resume-run-failed") =>
+  | "inbox.abandon-run-failed" | "inbox.deletion-resume-run-failed" | "erasure-ledger.prune-failed") =>
   job.catch((error: unknown) => {
     log("error", failed, { error: loggedError(error) });
     return null;
@@ -146,6 +147,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
   const reconcile = await counted(reconcileRawMail(now, env), "reconcile.failed");
   const maintenance = await counted(maintainInboxes(now, env), "maintenance.failed");
   const controlPlaneRetention = await counted(enforceControlPlaneRetention(now, env), "retention.control-plane-failed");
+  const erasureLedger = await counted(pruneExpiredErasures(now, env), "erasure-ledger.prune-failed");
   const abandonCreates = await counted(abandonHalfCreatedInboxes(now, env), "inbox.abandon-run-failed");
   const deletionResume = await counted(resumeDeletions(env), "inbox.deletion-resume-run-failed");
   log("info", "scheduled.completed", {
@@ -158,6 +160,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
       controlPlaneRetention,
       abandonCreates,
       deletionResume,
+      erasureLedger,
     },
     durationMs: Date.now() - started,
   });

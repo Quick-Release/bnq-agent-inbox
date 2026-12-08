@@ -201,6 +201,32 @@ export const ListControlAuditInputV1 = Schema.Struct({
   targetId: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(257))),
 });
 
+/** A message id as the inbox stores it; bounded like the quarantine cursor's. */
+const MessageId = Schema.NonEmptyString.check(Schema.isMaxLength(128));
+
+/** One address, matched by the methods; bounded so the audit and the match stay cheap. */
+const Sender = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(320));
+
+export const FindMessagesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  sender: Sender,
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ receivedAt: Timestamp, messageId: MessageId })),
+});
+
+/** At most this many messages per `eraseMessages` call (ADR 0010). */
+export const ERASE_BATCH = 500;
+
+export const EraseMessagesInputV1 = Schema.Union([
+  Schema.Struct({
+    schemaVersion: Schema.Literal(1),
+    inboxId: SafeId,
+    messageIds: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH)),
+  }),
+  Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, sender: Sender }),
+]);
+
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */
 export const decodeStrict = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {
   const decode = Schema.decodeUnknownOption(schema as never, { onExcessProperty: "error" }) as (u: unknown) => Option.Option<S["Type"]>;

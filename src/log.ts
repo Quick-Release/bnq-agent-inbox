@@ -88,6 +88,8 @@ export interface ScheduledJobCounts {
   readonly abandonCreates: number | null;
   /** Deletion Workflows started or restarted. */
   readonly deletionResume: number | null;
+  /** Erasure-ledger entries pruned past their period. */
+  readonly erasureLedger: number | null;
 }
 
 /** Which agent budget refused a request: a burst Rate Limiting binding, or the exact daily act budget. */
@@ -148,6 +150,7 @@ export interface LogEvents {
   "retention.orphan-inbox-failed": Caught<InboxField>;
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
+  "erasure-ledger.prune-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
   // The agent front doors (ADR 0006).
