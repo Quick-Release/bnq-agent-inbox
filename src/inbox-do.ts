@@ -107,6 +107,14 @@ const migrations = SqliteMigrator.fromRecord({
       WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason = 'not_allowlisted'`;
     yield* sql`CREATE INDEX messages_quarantine_evictable ON messages(received_at, id)
       WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted'`;
+    // The agent list filters (spec #36): sender by authenticated author
+    // (mailbox or domain) and exact Message-ID, each inside the delivery
+    // sequence keyset. `author_mailbox` holds one `@` (sender-policy.ts).
+    yield* sql`ALTER TABLE messages ADD COLUMN author_domain TEXT
+      GENERATED ALWAYS AS (substr(author_mailbox, instr(author_mailbox, '@') + 1)) VIRTUAL`;
+    yield* sql`CREATE INDEX messages_delivered_author ON messages(author_mailbox, delivery_sequence) WHERE state = 'delivered'`;
+    yield* sql`CREATE INDEX messages_delivered_author_domain ON messages(author_domain, delivery_sequence) WHERE state = 'delivered'`;
+    yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id, delivery_sequence) WHERE state = 'delivered'`;
     yield* sql`CREATE TABLE attachments (
       message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
       attachment_index INTEGER NOT NULL,
@@ -360,6 +368,40 @@ export interface DeliveredMessage extends MessageHeaders {
   readonly agent_state: AgentState;
   readonly version: number;
   readonly attachments: ReadonlyArray<Omit<AttachmentRecord, "r2_key">>;
+}
+
+/** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
+export type DeliveredSummary = Pick<DeliveredMessage,
+  | "id" | "delivery_sequence" | "delivered_at" | "agent_state" | "version" | "duplicate_of" | "raw_size" | "unparsed_code"
+  | "author_mailbox" | "authentication_verdict" | "auth_record" | "subject" | "from_header"
+> & {
+  readonly attachment_count: number;
+  readonly has_risky_attachment: boolean;
+};
+
+/** A page of the delivered-mail list, newest delivery first (spec #36). Every filter set must match. */
+export interface ListQuery {
+  readonly limit: number;
+  /** Only deliveries with a lower sequence: the previous page's last one. */
+  readonly beforeSequence?: number | undefined;
+  readonly agentState?: AgentState | undefined;
+  /** Normalised authenticated author mailbox (`local@domain`). */
+  readonly authorMailbox?: string | undefined;
+  /** Normalised authenticated author domain. */
+  readonly authorDomain?: string | undefined;
+  /** The stored `Message-ID` value, exactly. */
+  readonly messageId?: string | undefined;
+  /** Epoch ms, exclusive. */
+  readonly deliveredAfter?: number | undefined;
+  /** Epoch ms, exclusive. */
+  readonly deliveredBefore?: number | undefined;
+  readonly hasAttachments?: boolean | undefined;
+}
+
+export interface ListPage {
+  readonly messages: ReadonlyArray<DeliveredSummary>;
+  /** Set when more matching messages follow: the sequence to continue before. */
+  readonly nextBefore: number | null;
 }
 
 export interface QuarantineCursor {
@@ -998,6 +1040,51 @@ export class InboxDO extends DurableObject<Env> {
           text_truncated: row.text_truncated === 1,
           headers_truncated: JSON.parse(row.headers_truncated) as string[],
           attachments,
+        };
+      }));
+    }));
+  }
+
+  /**
+   * One page of delivered mail matching `query`, newest delivery first, and
+   * its read accounting, in one transaction. Keyset on the delivery
+   * sequence, with the `limit + 1` probe: new mail never shifts later pages.
+   */
+  listMessages(query: ListQuery, reader: AgentReader): Promise<ListPage> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const conditions = [sql`m.state = 'delivered'`];
+        if (query.beforeSequence !== undefined) conditions.push(sql`m.delivery_sequence < ${query.beforeSequence}`);
+        if (query.agentState !== undefined) conditions.push(sql`m.agent_state = ${query.agentState}`);
+        if (query.authorMailbox !== undefined) conditions.push(sql`m.author_mailbox = ${query.authorMailbox}`);
+        if (query.authorDomain !== undefined) conditions.push(sql`m.author_domain = ${query.authorDomain}`);
+        if (query.messageId !== undefined) conditions.push(sql`m.message_id = ${query.messageId}`);
+        if (query.deliveredAfter !== undefined) conditions.push(sql`m.delivered_at > ${query.deliveredAfter}`);
+        if (query.deliveredBefore !== undefined) conditions.push(sql`m.delivered_at < ${query.deliveredBefore}`);
+        if (query.hasAttachments !== undefined) {
+          const exists = sql`EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)`;
+          conditions.push(query.hasAttachments ? exists : sql`NOT ${exists}`);
+        }
+        const rows = yield* sql<Omit<DeliveredSummary, "auth_record" | "has_risky_attachment"> & {
+          auth_record: string;
+          has_risky_attachment: 0 | 1;
+        }>`
+          SELECT m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
+                 m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
+                 (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
+                 EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment
+          FROM messages m WHERE ${sql.and(conditions)}
+          ORDER BY m.delivery_sequence DESC LIMIT ${query.limit + 1}`;
+        yield* countRead(reader, Date.now());
+        const page = rows.slice(0, query.limit);
+        return {
+          messages: page.map((row) => ({
+            ...row,
+            auth_record: JSON.parse(row.auth_record) as AuthRecord,
+            has_risky_attachment: row.has_risky_attachment === 1,
+          })),
+          nextBefore: rows.length > query.limit ? page[page.length - 1]!.delivery_sequence : null,
         };
       }));
     }));
