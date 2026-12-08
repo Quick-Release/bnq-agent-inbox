@@ -1,6 +1,8 @@
 /**
- * Infrastructure (ADR 0003). Spike 0002 deploys only the `skeleton` stage, on
- * the test zone quickcloud.dev. Zone-wide Email Routing (MX/SPF) is switched on
+ * Infrastructure (ADR 0003, ADR 0012). The stages are the table in
+ * `stages.ts`: `skeleton` on the test zone quickcloud.dev, `production` on
+ * bnq.pt, which deploys only from a clean `main` whose CI passed
+ * (`production-guard.ts`). Zone-wide Email Routing (MX/SPF) is switched on
  * and off outside this stack: destroying Alchemy's `Email.Routing` resource
  * disables routing for the whole zone.
  */
@@ -10,19 +12,10 @@ import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
+import { guardRelease } from "./production-guard.ts";
+import { gitReleaseChecks } from "./production-guard-git.ts";
+import { resolveStage } from "./stages.ts";
 
-const ALLOWED_STAGES = ["skeleton"] as const;
-const MAIL_DOMAIN = "quickcloud.dev";
-/** The mail domain's zone id, from the environment (docs/agents/cloudflare-credentials.md). */
-const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
-const PREFIX = "bnq-agent-inbox-skeleton";
-/**
- * The agent API's hostname (`/v1` and `/mcp`), bound to the Worker as a
- * Cloudflare custom domain (Cloudflare creates its DNS record and
- * certificate). The name `agent-inbox` is reserved in the address rules.
- * Production is `agent-inbox.bnq.pt`.
- */
-const AGENT_HOSTNAME = `agent-inbox.${MAIL_DOMAIN}`;
 /**
  * The account's Secrets Store (ADR 0008), found by name so no id is committed.
  * Cloudflare allows one store per account.
@@ -69,10 +62,16 @@ export default Stack(
   { providers: Cloudflare.providers(), state: localState() },
   Effect.gen(function* () {
     const stage = yield* Stage;
-    if (!(ALLOWED_STAGES as ReadonlyArray<string>).includes(stage)) {
-      return yield* Effect.die(`Refusing to deploy stage '${stage}'; allowed: ${ALLOWED_STAGES.join(", ")}`);
-    }
-    if (ZONE_ID === "") return yield* Effect.die(`Set MAIL_ZONE_ID to the zone id of ${MAIL_DOMAIN}`);
+    // Refuses an unknown stage, or a missing zone id or alert address (from the stage's Sigillo env).
+    const config = yield* Effect.sync(() => resolveStage(stage, process.env));
+    if (config.releaseGuard) yield* Effect.sync(() => guardRelease(gitReleaseChecks));
+    /**
+     * AGENT_HOSTNAME is the agent API's hostname (`/v1` and `/mcp`), bound to
+     * the Worker as a Cloudflare custom domain (Cloudflare creates its DNS
+     * record and certificate). The name `agent-inbox` is reserved in the
+     * address rules.
+     */
+    const { mailDomain: MAIL_DOMAIN, zoneId: ZONE_ID, prefix: PREFIX, agentHostname: AGENT_HOSTNAME } = config;
 
     const control = yield* Cloudflare.D1.Database("Control", {
       name: `${PREFIX}-control`,
@@ -151,20 +150,19 @@ export default Stack(
     // the catch-all to its state before it managed it.
     yield* Cloudflare.Email.CatchAll("CatchAll", {
       zone: ZONE_ID,
-      name: "bnq-agent-inbox skeleton",
+      name: `bnq-agent-inbox ${stage}`,
       actions: [{ type: "worker", value: [worker.workerName] }],
     });
 
-    // Sending domain for self-sent test mail; records live under send.quickcloud.dev only.
-    const sending = yield* Cloudflare.Email.SendingSubdomain("Sending", {
-      zoneId: ZONE_ID,
-      name: `send.${MAIL_DOMAIN}`,
-    });
+    // Sending domain for self-sent test mail; records live under send.<mail domain> only. Never on production.
+    const sending = config.testSendingSubdomain
+      ? yield* Cloudflare.Email.SendingSubdomain("Sending", { zoneId: ZONE_ID, name: `send.${MAIL_DOMAIN}` })
+      : undefined;
 
     return {
       workerName: worker.workerName,
       d1: control.databaseId,
-      sendingSubdomain: sending.name,
+      sendingSubdomain: sending?.name,
       agentUrl: worker.url,
     };
   }),

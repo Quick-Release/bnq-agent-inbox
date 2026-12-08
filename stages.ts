@@ -1,0 +1,112 @@
+/**
+ * The stack's stages (ADR 0012). Adding a stage is a row here. The repository
+ * is public, so a row holds no ids: each stage's zone id (`MAIL_ZONE_ID`) and
+ * alert address (`ALERT_EMAIL`) come from the environment, from the stage's
+ * Sigillo env (docs/agents/cloudflare-credentials.md).
+ *
+ * Plain TypeScript with no imports: `alchemy.run.ts`, the tests and the
+ * per-stage token scripts (run by Node, which strips the types) all read it.
+ */
+
+interface StageRow {
+  /** The domain inboxes live on (`<name>@<mailDomain>`); its zone takes the catch-all. */
+  readonly mailDomain: string;
+  /** The agent API's custom domain (`/v1`, `/mcp`). */
+  readonly agentHostname: string;
+  /** Every resource name of the stage starts with it. */
+  readonly prefix: string;
+  /** Whether the stack onboards `send.<mailDomain>` for self-sent test mail. */
+  readonly testSendingSubdomain: boolean;
+  /** Deploy only from a clean `main` at a commit whose CI passed (`production-guard.ts`). */
+  readonly releaseGuard: boolean;
+}
+
+const STAGES = {
+  skeleton: {
+    mailDomain: "quickcloud.dev",
+    agentHostname: "agent-inbox.quickcloud.dev",
+    prefix: "bnq-agent-inbox-skeleton",
+    testSendingSubdomain: true,
+    releaseGuard: false,
+  },
+  production: {
+    mailDomain: "bnq.pt",
+    agentHostname: "agent-inbox.bnq.pt",
+    prefix: "bnq-agent-inbox-production",
+    testSendingSubdomain: false,
+    releaseGuard: true,
+  },
+} as const satisfies Record<string, StageRow>;
+
+export type StageName = keyof typeof STAGES;
+
+export const STAGE_NAMES = Object.keys(STAGES) as ReadonlyArray<StageName>;
+
+/** A stage's row plus the values the environment supplies. */
+export interface StageConfig extends StageRow {
+  readonly name: StageName;
+  readonly zoneId: string;
+  readonly alertEmail: string;
+}
+
+/**
+ * Permission groups of a stage's deploy token, minted per deploy for hours
+ * (ADR 0012) by `scripts/mint-<stage>-token.mjs`: account groups on the
+ * account, zone groups on the stage's mail zone only.
+ */
+export interface DeployTokenPermissions {
+  readonly account: ReadonlyArray<string>;
+  readonly zone: ReadonlyArray<string>;
+}
+
+const DEPLOY_TOKENS = {
+  // What the 2026-12-08 agent API deploy used (docs/features/14-infrastructure.md).
+  // DNS Write and Email Sending are for `send.quickcloud.dev`; Secrets Store
+  // Write copies the DNS-read token before a first deploy.
+  skeleton: {
+    account: [
+      "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write",
+      "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
+      "Secrets Store Read", "Secrets Store Write", "Email Sending Read", "Email Sending Write",
+      "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read", "Account Analytics Read",
+    ],
+    zone: [
+      "Zone Read", "DNS Read", "DNS Write", "Email Routing Rules Read", "Email Routing Rules Write",
+      "Zone Settings Read", "Zone Settings Write", "Workers Routes Read", "Workers Routes Write",
+    ],
+  },
+  // `bnq.pt` also holds client-site DNS: never DNS Write (ADR 0012). No
+  // sending subdomain, so no Email Sending; Email Routing itself is switched
+  // on outside the stack (ADR 0003), so no Zone Settings Write; the stack only
+  // looks the DNS-read token up, so Secrets Store Read. Cloudflare's API lists
+  // Workers Scripts Write as enough to attach the custom domain; if the first
+  // deploy shows otherwise, attach `agent-inbox.bnq.pt` once outside the stack
+  // (docs/features/14-infrastructure.md) rather than widening this list.
+  production: {
+    account: [
+      "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write",
+      "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
+      "Secrets Store Read", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read",
+      "Account Analytics Read",
+    ],
+    zone: [
+      "Zone Read", "DNS Read", "Email Routing Rules Read", "Email Routing Rules Write",
+      "Zone Settings Read", "Workers Routes Read", "Workers Routes Write",
+    ],
+  },
+} as const satisfies Record<StageName, DeployTokenPermissions>;
+
+export const deployTokenPermissions = (stage: StageName): DeployTokenPermissions => DEPLOY_TOKENS[stage];
+
+const isStageName =(stage: string): stage is StageName => (STAGE_NAMES as ReadonlyArray<string>).includes(stage);
+
+/** The stage's configuration; throws for a stage not in the table or an environment value that is missing. */
+export const resolveStage = (stage: string, env: Readonly<Record<string, string | undefined>>): StageConfig => {
+  if (!isStageName(stage)) throw new Error(`Refusing to deploy stage '${stage}'; allowed: ${STAGE_NAMES.join(", ")}`);
+  const row: StageRow = STAGES[stage];
+  const zoneId = env.MAIL_ZONE_ID ?? "";
+  if (zoneId === "") throw new Error(`Set MAIL_ZONE_ID to the zone id of ${row.mailDomain}`);
+  const alertEmail = env.ALERT_EMAIL ?? "";
+  if (alertEmail === "") throw new Error(`Set ALERT_EMAIL to the ${stage} stage's alert address`);
+  return { name: stage, ...row, zoneId, alertEmail };
+};
