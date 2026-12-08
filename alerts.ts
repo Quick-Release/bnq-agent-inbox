@@ -89,7 +89,11 @@ export const MONITORS: ReadonlyArray<Monitor> = [
   {
     key: "email-slo",
     description: "email() invocations that succeed, held to 99 % over 15 m and 6 h (mail turned away at the edge)",
-    // A window with no mail reads 100, not a division by zero.
+    // A window with no mail reads 100, not a division by zero. UNCONFIRMED:
+    // whether an SLO trigger divides this percentage per minute as a
+    // threshold does a COUNT (spike 0007 proved that for thresholds only). If
+    // it does, 99 can never be met and this fires at once: check on `skeleton`
+    // first (feature 13).
     trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
     query: (targets) =>
       "SELECT if(count() = 0, 100, 100 * countIf(status = 'success') / count()) AS value " +
@@ -127,6 +131,9 @@ export const MONITORS: ReadonlyArray<Monitor> = [
       zScore: 3,
       window: "15m",
       baselineWindow: "2h",
+      // 50 failures in 15 minutes, written per minute on the UNCONFIRMED
+      // assumption that an anomaly trigger reads a per-minute value too
+      // (feature 13); if it reads the window's count, this minimum is 3.
       minimumThreshold: perMinute(50, 15),
     },
     query: (targets) => logEvent(targets, "agent_auth_failed"),

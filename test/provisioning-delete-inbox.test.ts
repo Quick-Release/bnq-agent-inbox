@@ -184,7 +184,7 @@ describe("deleteInbox", () => {
     expect(row).toMatchObject({ status: "deleted", purged_at: expect.any(Number) });
     expect(row.purged_at!).toBeGreaterThanOrEqual(row.deleted_at!);
     // Banquinha's confirmation: the purge time, and only the tombstoned address left.
-    expect(ok(await org.getInbox(inboxId)).inbox).toMatchObject({ status: "deleted", purpose: null, deletedAt: row.deleted_at, purgedAt: row.purged_at });
+    expect(ok(await org.getInbox(inboxId)).inbox).toMatchObject({ status: "deleted", purpose: "", deletedAt: row.deleted_at, purgedAt: row.purged_at });
     // The text itself is gone from D1, not only hidden.
     expect(await env.CONTROL.prepare("SELECT purpose FROM inboxes WHERE id = ?").bind(inboxId).first()).toEqual({ purpose: "" });
     expect(ok(await org.getInbox(neighbour)).inbox.purpose).toBe(TEST_PURPOSE);

@@ -155,7 +155,9 @@ gitignored) to Alchemy's Cloudflare State Store, encrypted, in our account.
 - **Switch.** Local state is the default until the move.
   `BNQ_AGENT_INBOX_STATE=cloudflare` selects the store, and any other value is
   refused. Do not deploy with the switch on before the move. A missing store
-  is created empty, and Alchemy then plans the whole stack as new.
+  is created empty, and Alchemy then plans the whole stack as new. Only
+  `skeleton` may deploy from local state: any other stage (`production`)
+  refuses to run without the switch (`checkStateBackend` in `state-store.ts`).
 - **Permissions.** The first use creates the Worker and the two secrets, so
   it needs Workers Scripts Write and Secrets Store Write. The `skeleton`
   deploy token has both. Later deploys only read the secrets: production's

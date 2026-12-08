@@ -15,8 +15,8 @@ import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError, type ControlPlaneRetentionCounts } from "./log.ts";
 import { messagePrefix, parseRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
+import { DAY_MS } from "./time.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Control audit rows past their period, among the oldest `limit`. */
 const pruneControlAudit = (before: number, limit: number) =>

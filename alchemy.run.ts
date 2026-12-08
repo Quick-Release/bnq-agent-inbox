@@ -18,13 +18,8 @@ import { mailBackstopRule, retentionLimits } from "./retention-limits.ts";
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
 import { resolveStage } from "./stages.ts";
-import { STATE_STORE_WORKER, stateBackend } from "./state-store.ts";
+import { checkStateBackend, SECRETS_STORE, STATE_STORE_WORKER, stateBackend } from "./state-store.ts";
 
-/**
- * The account's Secrets Store (ADR 0008), found by name so no id is committed.
- * Cloudflare allows one store per account.
- */
-const SECRETS_STORE = "default_secrets_store";
 /**
  * The Secrets Store name of a stage's host-check API token (ADR 0001, amended
  * 2026-12-08): non-expiring, account-owned, DNS Read on the stage's mail zone
@@ -65,6 +60,7 @@ const rateLimit = (name: keyof typeof agentRateLimits) => {
  * ADR 0012: encrypted state in our account, under its own Worker
  * (`state-store.ts`). Local until the `skeleton` state is moved there;
  * `BNQ_AGENT_INBOX_STATE=cloudflare` switches (docs/features/14-infrastructure.md).
+ * Any other stage refuses local state (`checkStateBackend`).
  * Pinned to `CLOUDFLARE_ACCOUNT_ID` when set, so another login can't reach another account's store.
  */
 const state = () =>
@@ -82,6 +78,8 @@ export default Stack(
     const stage = yield* Stage;
     // Refuses an unknown stage, or a missing zone id or alert address (from the stage's Sigillo env).
     const config = yield* Effect.sync(() => resolveStage(stage, process.env));
+    // Only `skeleton` may still run on local state (ADR 0012).
+    yield* Effect.sync(() => checkStateBackend(config.name, stateBackend(process.env)));
     if (config.releaseGuard) yield* Effect.sync(() => guardRelease(gitReleaseChecks));
     /**
      * AGENT_HOSTNAME is the agent API's hostname (`/v1` and `/mcp`), bound to

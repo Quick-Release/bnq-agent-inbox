@@ -9,6 +9,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { EraseMessagesInputV1, FindMessagesInputV1, ProvisioningContextV1 } from "../src/contract/provisioning.ts";
 import type { Env } from "../src/env.ts";
+import { pruneExpiredErasures } from "../src/erasure-ledger.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import worker from "../src/index.ts";
 import { messageIdFromRawKey, messagePrefix } from "../src/mail-keys.ts";
@@ -348,5 +349,21 @@ describe("erasure ledger pruning", () => {
     await worker.scheduled(createScheduledController({ scheduledTime: runAt }), env);
 
     expect((await ledgerOf(inboxId)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([["young"]]);
+  });
+
+  it("prunes at most rowsPerRun entries per run, oldest first", async () => {
+    const inboxId = crypto.randomUUID();
+    const now = Date.now();
+    const old = now - env.RETENTION_LIMITS.erasureLedgerDays * DAY_MS - 60_000;
+    for (const [offset, id] of [[2, "c"], [0, "a"], [1, "b"]] as const) {
+      await env.CONTROL.prepare("INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids) VALUES (?, 'org-p', ?, 'message', ?)")
+        .bind(old - 3_000 + offset, inboxId, JSON.stringify([id])).run();
+    }
+    const twoPerRun: Env = { ...env, RETENTION_LIMITS: { ...env.RETENTION_LIMITS, rowsPerRun: 2 } };
+
+    expect(await pruneExpiredErasures(now, twoPerRun)).toBe(2);
+    expect((await ledgerOf(inboxId)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([["c"]]);
+    expect(await pruneExpiredErasures(now, twoPerRun)).toBe(1);
+    expect(await ledgerOf(inboxId)).toEqual([]);
   });
 });

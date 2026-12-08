@@ -9,6 +9,7 @@ import { inboxStub, type MaintenanceResult } from "./inbox-do.ts";
 import { log, loggedError, type InboxPruningCounts } from "./log.ts";
 import { reconcileRawMail } from "./reconcile.ts";
 import { enforceControlPlaneRetention } from "./service-retention.ts";
+import { DAY_MS, HOUR_MS } from "./time.ts";
 
 /** Clears or keeps each over-quota state against the configured quota (ADR 0005, #11). */
 const refreshInboxQuotas = async (env: Env): Promise<number> => {
@@ -64,13 +65,12 @@ const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceR
 const addCounts = <C extends Readonly<Record<string, number>>>(a: C, b: C): C =>
   Object.fromEntries(Object.entries(a).map(([name, count]) => [name, count + (b[name] ?? 0)])) as C;
 
-const HOUR_MS = 60 * 60 * 1000;
 
 /**
  * A create left half-done this long is abandoned: a createInbox retry with
  * the same request id comes within minutes, if at all.
  */
-export const ABANDONED_CREATE_AFTER_MS = 24 * 60 * 60 * 1000;
+export const ABANDONED_CREATE_AFTER_MS = DAY_MS;
 
 /**
  * Deletes half-created inboxes nobody finished (ADR 0005), as `deleteInbox`

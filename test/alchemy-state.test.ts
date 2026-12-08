@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type AccountListing, moveStage, type StateStorePort, stateStoreCollisions } from "../scripts/alchemy-state-move.ts";
-import { STATE_STORE_WORKER, stateBackend, stateStoreSecretNames } from "../state-store.ts";
+import { checkStateBackend, STATE_STORE_WORKER, stateBackend, stateStoreSecretNames } from "../state-store.ts";
 
 describe("which Alchemy state the stack uses (ADR 0012)", () => {
   it("stays on local state until the operator switches", () => {
@@ -14,6 +14,15 @@ describe("which Alchemy state the stack uses (ADR 0012)", () => {
   it("refuses an unknown value rather than guessing", () => {
     expect(() => stateBackend({ BNQ_AGENT_INBOX_STATE: "remote" })).toThrow(
       "BNQ_AGENT_INBOX_STATE must be 'local' or 'cloudflare', not 'remote'",
+    );
+  });
+
+  it("lets only skeleton deploy from local state, until its state is moved", () => {
+    expect(() => checkStateBackend("skeleton", "local")).not.toThrow();
+    expect(() => checkStateBackend("skeleton", "cloudflare")).not.toThrow();
+    expect(() => checkStateBackend("production", "cloudflare")).not.toThrow();
+    expect(() => checkStateBackend("production", "local")).toThrow(
+      "Refusing to deploy production on local Alchemy state: set BNQ_AGENT_INBOX_STATE=cloudflare (ADR 0012)",
     );
   });
 });

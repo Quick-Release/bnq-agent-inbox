@@ -62,14 +62,14 @@ export interface CheckReport {
   readonly cleanup: ReadonlyArray<string>;
 }
 
+const MINUTE = 60_000;
+
 /**
  * The defaults: the purge waits 20 minutes for in-flight mail
  * (`IN_FLIGHT_GRACE` in `src/inbox-deletion.ts`), so 90 minutes leaves room
  * for a slow Workflow without waiting forever.
  */
-export const DEFAULT_TIMING = { pollMs: 60_000, deliveryTimeoutMs: 10 * 60_000, purgeTimeoutMs: 90 * 60_000 } as const;
-
-const MINUTE = 60_000;
+export const DEFAULT_TIMING = { pollMs: MINUTE, deliveryTimeoutMs: 10 * MINUTE, purgeTimeoutMs: 90 * MINUTE } as const;
 const PURPOSE = "Live deletion check (#70); deleted by the check itself.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -87,7 +87,7 @@ const errorCode = (result: unknown): string => {
 interface InboxView {
   readonly inboxId: string;
   readonly address: string;
-  readonly purpose: string | null;
+  readonly purpose: string;
   readonly deletedAt?: number;
   readonly purgedAt?: number;
 }
@@ -187,7 +187,7 @@ export const runDeletionCheck = async (request: CheckRequest, ports: CheckPorts)
         pass: minutesToPurge !== null,
         detail: minutesToPurge === null ? `not set ${Math.round((now() - deletedAt) / MINUTE)} minutes after the delete` : `${minutesToPurge} minutes after the delete`,
       },
-      { name: "purpose cleared", pass: view.purpose === null, detail: view.purpose === null ? "null" : "still set" },
+      { name: "purpose cleared", pass: view.purpose === "", detail: view.purpose === "" ? "empty" : "still set" },
       { name: "R2 prefix empty", pass: after.r2Objects === 0, detail: `${after.r2Objects} objects under the prefix` },
       { name: "dead letters gone", pass: after.deadLetters === 0, detail: `${after.deadLetters} rows` },
       { name: "reconciliation rows gone", pass: after.reconciliationRows === 0, detail: `${after.reconciliationRows} rows` },

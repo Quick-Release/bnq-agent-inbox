@@ -11,6 +11,13 @@
  * state move script (run by Node, which strips the types) all read it.
  */
 
+/**
+ * The account's Secrets Store (ADR 0008), found by name so no id is committed.
+ * Cloudflare allows one store per account; the runtime secrets and the state
+ * store's two secrets both live in it.
+ */
+export const SECRETS_STORE = "default_secrets_store";
+
 /** The state store's Worker; no other project's store shares it or its secrets. */
 export const STATE_STORE_WORKER = "bnq-agent-inbox-alchemy-state";
 
@@ -38,4 +45,17 @@ export const stateBackend = (env: Readonly<Record<string, string | undefined>>):
   const value = env.BNQ_AGENT_INBOX_STATE ?? "local";
   if (value === "local" || value === "cloudflare") return value;
   throw new Error(`BNQ_AGENT_INBOX_STATE must be 'local' or 'cloudflare', not '${value}'`);
+};
+
+/**
+ * Stages that may still deploy from local state: `skeleton`, until its state
+ * is moved. Every other stage starts on the Cloudflare store (ADR 0012).
+ */
+const LOCAL_STATE_STAGES: ReadonlyArray<string> = ["skeleton"];
+
+/** Throws when `stage` would deploy from local state it is not allowed. */
+export const checkStateBackend = (stage: string, backend: StateBackend): void => {
+  if (backend === "local" && !LOCAL_STATE_STAGES.includes(stage)) {
+    throw new Error(`Refusing to deploy ${stage} on local Alchemy state: set BNQ_AGENT_INBOX_STATE=cloudflare (ADR 0012)`);
+  }
 };

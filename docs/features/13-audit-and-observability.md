@@ -41,6 +41,16 @@ never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
 run in 45 minutes (`0.0222…`, however many digits Cloudflare reports) does
 not fire it.
 
+**Unconfirmed: whether the SLO and anomaly Monitors read per-minute
+values.** Spike 0007 proved that a Monitor divides its reading per minute
+only for a `threshold` trigger over a `COUNT`. Nobody has checked the `slo`
+trigger (`email-slo`) or the `anomaly` trigger (`auth-failures`). Both are
+written as if they did, `auth-failures` with its minimum of 50 failures in 15
+minutes as `perMinute(50, 15)` = `3`. If the SLO percentage is divided per
+minute, `email-slo` fires at once; if the anomaly reads the window's count,
+its minimum is 3 failures, not 50. Check both on `skeleton` before trusting
+either alert.
+
 **Columns not yet confirmed by SQL API introspection.** The queries follow
 spike 0007's recorded findings; these parts were not recorded there and are
 to be checked before the `skeleton` deploy:
