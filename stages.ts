@@ -77,6 +77,8 @@ const DEPLOY_TOKENS = {
       "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
       "Secrets Store Read", "Secrets Store Write", "Email Sending Read", "Email Sending Write",
       "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read", "Account Analytics Read",
+      // The alerts (ADR 0011): Monitors, the Issues policy and its automation (spike 0007).
+      "Notifications Write",
     ],
     zone: [
       "Zone Read", "DNS Read", "DNS Write", "Email Routing Rules Read", "Email Routing Rules Write",
@@ -95,7 +97,7 @@ const DEPLOY_TOKENS = {
       "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write",
       "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
       "Secrets Store Read", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read",
-      "Account Analytics Read",
+      "Account Analytics Read", "Notifications Write",
     ],
     zone: [
       "Zone Read", "DNS Read", "Email Routing Rules Read", "Email Routing Rules Write",

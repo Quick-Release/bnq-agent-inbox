@@ -8,8 +8,10 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
+import * as Output from "alchemy/Output";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
+import { MONITORS } from "./alerts.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { guardRelease } from "./production-guard.ts";
@@ -132,6 +134,8 @@ export default Stack(
       crons: ["*/15 * * * *"],
       observability: {
         logs: { enabled: true, invocationLogs: true },
+        // Workers Issues: error-level events and failed invocations (ADR 0011).
+        issues: { enabled: true },
         redactQueryString: config.redactQueryString,
       },
       env: workerEnv,
@@ -161,6 +165,37 @@ export default Stack(
     const sending = config.testSendingSubdomain
       ? yield* Cloudflare.Email.SendingSubdomain("Sending", { zoneId: ZONE_ID, name: `send.${MAIL_DOMAIN}` })
       : undefined;
+
+    // Alerts as code (ADR 0011), the same on every stage, all e-mailed to the
+    // stage's alert address (from Sigillo, never committed).
+    const alertMail = { email: [{ id: config.alertEmail }] };
+    const issuePolicy = yield* Cloudflare.Alerting.NotificationPolicy("IssuePolicy", {
+      name: `${PREFIX} issues`,
+      alertType: "workers_observability_real_time_issue",
+      mechanisms: alertMail,
+    });
+    yield* Cloudflare.Workers.IssueAutomation("IssueAutomation", {
+      name: `${PREFIX} new issue`,
+      policyId: issuePolicy.policyId,
+      service: worker.workerName,
+      afterOccurrences: 1,
+    });
+    // The queries name ids Cloudflare assigns, so they are built once those exist.
+    const monitorTargets = Output.all(worker.accountId, worker.workerName, ingest.queueId, deadLetter.queueId);
+    for (const monitor of MONITORS) {
+      yield* Cloudflare.Alerting.CustomAlert(`Monitor-${monitor.key}`, {
+        name: `${PREFIX} ${monitor.key}`,
+        description: monitor.description,
+        query: monitorTargets.pipe(
+          Output.map(([accountTag, scriptName, ingestQueueId, deadLetterQueueId]) =>
+            monitor.query({ accountTag, scriptName, ingestQueueId, deadLetterQueueId }),
+          ),
+        ),
+        trigger: monitor.trigger,
+        every: "1m",
+        mechanisms: alertMail,
+      });
+    }
 
     return {
       workerName: worker.workerName,
