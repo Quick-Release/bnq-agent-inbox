@@ -18,5 +18,5 @@ caller for a test, delete it afterwards through the API.
 
 Every script runs under `sigillo run -p <project> --env dev` with
 `SMOKE_CALLER_URL` (the caller's `workers.dev` URL) and `INBOX_ID` set.
-On a zone with a DNS wildcard, `createInbox` refuses every name (the ADR 0001
-host check); see the research index.
+A DNS wildcard on the zone no longer blocks `createInbox` (#49); site names
+with their own records are still `reserved`.

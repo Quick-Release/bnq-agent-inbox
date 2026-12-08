@@ -2,7 +2,7 @@
 
 **Status:** researched (step 6, 2026-12-08):
 [data-protection.md](../research/data-protection.md);
-[spike 0007](../spikes/0007-data-protection-checks.md) planned (needs a
+[spike 0008](../spikes/0008-data-protection-checks.md) planned (needs a
 go-ahead). Decisions go to the Operations grilling, **before any real mail
 is stored**.
 
@@ -50,9 +50,9 @@ marked (lawyer/DPO) there need that confirmation.
   the invocation logs record request URLs (search text, sender filters).
   Analytics Engine is not used. Workflows run and store in the EU (settings
   outside), state kept 7 days by default, ids only. Decision 12;
-  [spike 0007](../spikes/0007-data-protection-checks.md) checks what the
+  [spike 0008](../spikes/0008-data-protection-checks.md) checks what the
   logs really hold.
-- **Still open:** spike 0007; the lawyer/DPO review of roles, transfer
+- **Still open:** spike 0008; the lawyer/DPO review of roles, transfer
   wording and audit periods; an organization-level offboarding purge.
 
 ## Start from

@@ -32,7 +32,11 @@ The kept record of a deleted **inbox**'s **address**, so the address is never gi
 _Avoid_: Reserved name (that is a name no inbox ever gets)
 
 **Reserved name**:
-A name no **address** may take or look like: mail-standard roles, names that prove domain control to certificate authorities, system names, Banquinha brand names, and names already used by hosts on `bnq.pt`.
+A name no **address** may take or look like: mail-standard roles, names that prove domain control to certificate authorities, system names, Banquinha brand names, and the names of **hosts**.
+
+**Host**:
+A name on the mail domain that has its own DNS record, such as a client site or an admin panel. A name that resolves only through a wildcard record is not a host.
+_Avoid_: Subdomain (any name under the domain, claimed or not)
 
 **Envelope recipient**:
 The address the sending server delivered to (SMTP `RCPT TO`), as opposed to the `To:` header, which the sender writes freely. Routing uses only the envelope recipient.

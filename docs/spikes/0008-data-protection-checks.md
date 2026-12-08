@@ -1,7 +1,15 @@
-# Spike 0007 — Data-protection checks on the platform
+# Spike 0008 — Data-protection checks on the platform
 
 **Status:** planned (2026-12-08); **needs a go-ahead** before anything
 touches Cloudflare. Research order step 6 (feature 12).
+
+**Overlap with [spike 0007](0007-observability-on-the-platform.md)** (step
+10, run 2026-12-08): it already answered most of questions 1 and 2 below.
+Invocation logs redact `Authorization`, ID-like path segments, the feed
+cursor and `Idempotency-Key`, but keep the query string (`q` in clear), the
+client IP (`cf-connecting-ip`), user agent and location; `email` invocation
+logs carry the envelope sender as well as the recipient. A Worker setting,
+`redactQueryString`, drops the query string. Rerun only what is still open.
 
 Built on the reading-only note
 [data-protection.md](../research/data-protection.md). Its "Open for a spike"

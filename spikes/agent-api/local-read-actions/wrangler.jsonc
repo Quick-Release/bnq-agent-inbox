@@ -27,8 +27,10 @@
   "services": [
     { "binding": "PROVISIONING", "service": "bnq-agent-inbox-local-test", "entrypoint": "ProvisioningEntrypoint", "props": { "caller": "banquinha-dashboard" } }
   ],
+  "secrets_store_secrets": [{ "binding": "DNS_READ_TOKEN", "store_id": "local-test-store", "secret_name": "BNQ_AGENT_INBOX_DNS_READ_TOKEN" }],
   "vars": {
     "MAIL_DOMAIN": "example.test",
+    "MAIL_ZONE_ID": "test-zone-id",
     "DEAD_LETTER_QUEUE": "ingest-dlq",
     "LOCAL_TEST": "1"
   }

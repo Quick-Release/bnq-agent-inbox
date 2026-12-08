@@ -63,7 +63,7 @@ confirms the platform behaviour they rely on.
   `updateInbox` (the purpose only; the audit keeps lengths, never the text),
   `isAddressAvailable` (invalid, reserved or taken; the same checks as
   `createInbox`: 3–40 characters, reserved names compared on a skeleton, and
-  a DNS-over-HTTPS host check that fails closed), `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
+  a host check against the zone's DNS records that fails closed), `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
   `removeAllowlistEntries` and `listQuarantine` (quarantine metadata newest
   first, `limit` 1–100, default 50, with a `nextCursor`). Adding allowlist
   entries or switching to `any_authenticated` releases matching mail

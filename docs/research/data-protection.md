@@ -233,7 +233,7 @@ the Worker has Workers Logs **and invocation logs** on
 | `consume.*`, `reconcile.*`, `quarantine.*`, `inbox.*`, `quota.*` | Ids, sizes, timings; `error: String(error)` can carry whatever an error message holds |
 | `agent_auth_failed` (`src/agent-gate.ts:98`), `mcp_error` (`src/agent-mcp.ts:174`) | Reason or error name only |
 | `control_audit_failed`, `provisioning_failed` (`src/provisioning.ts:210`, `:240`) | Method and error text |
-| **Invocation logs** (platform) | "the request method and the request URL" for fetch handlers ([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)). Our URLs carry inbox and message ids and the list filters `from=` (a sender address) and `message_id=`, and search text `q=` (`src/agent-api.ts:120-140`). Whether headers or client IPs are recorded is not documented (spike 0007) |
+| **Invocation logs** (platform) | "the request method and the request URL" for fetch handlers ([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)). Our URLs carry inbox and message ids and the list filters `from=` (a sender address) and `message_id=`, and search text `q=` (`src/agent-api.ts:120-140`). Whether headers or client IPs are recorded is not documented (spike 0008) |
 
 **Analytics Engine is not used:** no binding in `alchemy.run.ts`, no
 `writeDataPoint` in `src/`. If it is added, data is kept three months
@@ -430,7 +430,7 @@ missed. The audit and counters age out the same way, in the same call.
   point in time in the past 30 days"; `deleteAll()` "removes the entire
   contents" and is atomic ([SQLite storage API](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/)).
   Whether a bookmark from before `deleteAll()` can still be restored is not
-  stated (spike 0007).
+  stated (spike 0008).
 - **R2:** versioning operations are unimplemented and no soft-delete or
   recovery is described ([S3 API](https://developers.cloudflare.com/r2/api/s3/api/)),
   so a delete is final as far as the docs go.
@@ -608,7 +608,7 @@ deleted by the consumer (`src/ingest.ts:114-118`). Concrete gaps:
    erase by message or sender), the erasure ledger, and a runbook for
    access copies.
 6. **Logs minimised** and the invocation-log decision taken.
-7. **Spike 0007** answered (what the logs actually record; whether PITR
+7. **Spike 0008** answered (what the logs actually record; whether PITR
    undoes `deleteAll`; queue retention as deployed).
 
 **Can wait:**
@@ -625,7 +625,7 @@ deleted by the consumer (`src/ingest.ts:114-118`). Concrete gaps:
 
 ## Open for a spike (needs Cloudflare)
 
-Planned in [spike 0007](../spikes/0007-data-protection-checks.md) (needs a
+Planned in [spike 0008](../spikes/0008-data-protection-checks.md) (needs a
 go-ahead): what invocation logs record for an agent request and an `email()`
 event (headers, client IP, `Authorization` redaction, query string); what
 our custom events look like in Workers Logs; Email Routing analytics fields
