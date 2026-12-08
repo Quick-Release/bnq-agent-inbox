@@ -76,8 +76,9 @@ export const createActTables = Effect.gen(function* () {
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX act_budget_day ON act_budget(day)`;
   // One row per act that reached the inbox. No foreign key to messages: the
-  // audit outlives message retention (its own period is not set yet); it is
-  // deleted only with the inbox. Never a token, request body or free text.
+  // audit outlives message retention, kept a year after each act (ADR 0010:
+  // the maintenance call prunes it) or until the inbox goes. Never a token,
+  // request body or free text.
   yield* sql`CREATE TABLE act_audit (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,

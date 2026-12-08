@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { AuditCursorV1, AuditValueV1 } from "./contract/provisioning.ts";
 import type { QuotaState } from "./inbox-do.ts";
+import { firstMessageIdAt } from "./mail-keys.ts";
 
 export class AddressTaken extends Data.TaggedError("AddressTaken")<{ readonly localPart: string }> {}
 
@@ -435,11 +436,52 @@ export const markReconciliationInvalidReported = (r2Key: string, now: number) =>
     return rows.length > 0;
   });
 
-/** Drops attempt records older than the sweep window: their mail is no longer swept. */
+/**
+ * Drops attempt records older than the sweep window: their mail is no longer
+ * swept. A record at the re-enqueue cap stays: it marks orphaned raw mail for
+ * the control-plane retention job, which deletes both (ADR 0010).
+ */
 export const pruneReconciliationAttempts = (before: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before}`;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before} AND limit_reported = 0`;
+  });
+
+/**
+ * Raw keys the sweep gave up on at its re-enqueue cap whose mail arrived
+ * before `before`, oldest attempt first, for the orphaned raw mail step
+ * (ADR 0010). A message id is a UUIDv7 of its arrival, so the age comes from
+ * the key (`<inboxId>/<messageId>/raw.eml`, mail-keys.ts). Deleted inboxes
+ * are left out: their purge removes their mail and these records.
+ */
+export const orphanedRawKeys = (before: number, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ r2_key: string }>`SELECT a.r2_key FROM reconciliation_attempts a
+      JOIN inboxes i ON i.id = substr(a.r2_key, 1, instr(a.r2_key, '/') - 1)
+      WHERE a.limit_reported = 1 AND i.status <> 'deleted'
+        AND substr(a.r2_key, instr(a.r2_key, '/') + 1, 36) < ${firstMessageIdAt(before)}
+      ORDER BY a.last_attempt_at LIMIT ${limit}`;
+    return rows.map(({ r2_key }) => r2_key);
+  });
+
+/** Drops the sweep's records of these raw keys. */
+export const forgetReconciliationAttempts = (r2Keys: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE r2_key IN (SELECT value FROM json_each(${JSON.stringify(r2Keys)}))`;
+  });
+
+/**
+ * Moves capped records to the back of the orphaned raw mail step's queue, so
+ * an inbox that keeps failing cannot hold up the others. Their attempts are
+ * used up, so the sweep's spacing no longer reads this time.
+ */
+export const deferCappedReconciliationAttempts = (r2Keys: ReadonlyArray<string>, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE reconciliation_attempts SET last_attempt_at = ${now}
+      WHERE limit_reported = 1 AND r2_key IN (SELECT value FROM json_each(${JSON.stringify(r2Keys)}))`;
   });
 
 export const markReconciliationLimitReported = (r2Key: string, limit: number) =>

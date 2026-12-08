@@ -158,7 +158,10 @@ provisioned again, so a new owner never receives a previous owner's mail.
   idempotent. D1 reserves up to three re-enqueues per raw key, at least an
   hour apart, so a backed-up queue cannot use them all up at once, and records
   when the cap (or unusable metadata) was logged; records older than the
-  window are pruned. Failed sends release their reservation when D1 is
+  window are pruned, except those at the cap (amended 2026-12-08, #67): they
+  mark orphaned raw mail, which the control-plane retention job deletes with
+  its record 14 days after arrival unless the inbox stored the message after
+  all (ADR 0010). Failed sends release their reservation when D1 is
   available. A kill between reservation and send can consume an attempt. The
   cron runs every 15 minutes (mail is only swept after an hour).
 - **Scheduled run** (amended 2026-12-02, #14). One cron run does three jobs,
