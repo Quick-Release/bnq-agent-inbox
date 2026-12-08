@@ -1,7 +1,7 @@
 # Spike 0007 — Observability on the platform
 
-**Status:** planned (2026-12-08). **Needs a go-ahead before anything touches
-Cloudflare.** Research order step 10 (feature 13).
+**Status:** approved (2026-12-08), not yet run. Research order step 10
+(feature 13).
 
 Built on the reading-only note
 [audit-and-observability.md](../research/audit-and-observability.md). Its

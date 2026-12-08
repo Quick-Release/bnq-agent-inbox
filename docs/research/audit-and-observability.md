@@ -349,6 +349,11 @@ Planned in [spike 0007](../spikes/0007-observability-on-the-platform.md) (needs 
 
 ## Decisions for the user
 
+**Decided 2026-12-08:** the user accepted every recommendation below (1a with
+the RPCs; 2 with the Operations unit; 3 none before go-live; 4 email to a
+shared address; 5 accept `q` in invocation logs and let step 6 cover it; 6 log
+`keyId` now; 7 no). They feed the Operations unit grilling.
+
 1. **Who reads the act audit and read accounting:**
    - (a) Banquinha through new provisioning RPCs `listInboxActivity` and `getInboxUsage` (recommended);
    - (b) operators only, through the deferred operator path;
