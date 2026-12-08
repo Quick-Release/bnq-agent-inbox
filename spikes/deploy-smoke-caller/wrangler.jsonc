@@ -1,0 +1,21 @@
+// Throwaway stand-in for Banquinha, for the smoke test of the first Agent API
+// deploy (docs/features/14-infrastructure.md, "Test deploy"). Deployed with
+// Wrangler, never part of the Alchemy stack; deleted after the smoke test.
+// The probe key's SHA-256 is passed at deploy (`--var PROBE_KEY_SHA256:<hex>`);
+// the key itself lives only in Sigillo.
+{
+  "name": "bnq-agent-inbox-smoke-caller",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-25",
+  "workers_dev": true,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "PROVISIONING",
+      "service": "bnq-agent-inbox-skeleton",
+      "entrypoint": "ProvisioningEntrypoint",
+      "props": { "caller": "banquinha-dashboard" }
+    }
+  ],
+  "observability": { "enabled": true }
+}
