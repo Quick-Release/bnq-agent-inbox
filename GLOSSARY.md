@@ -141,6 +141,10 @@ _Avoid_: Status, seen, read
 **Act**:
 One agent request that changes a message (its **message state**, labels or a decision), under an **idempotency key**; needs the `act` **scope**.
 
+**Decision**:
+An agent's attributed conclusion about one delivered message: a short summary and optional structured data, with who recorded it. Append-only; a correction is a new decision that supersedes an earlier one on the same message. It may carry a **message state** and label edits, applied with it as one **act** (ADR 0009).
+_Avoid_: Note, comment, verdict
+
 **Change sequence**:
 The inbox-wide counter an effective **act** advances; a message's **version** is the change sequence of its last effective act, 0 until then. Distinct from the **delivery sequence**.
 

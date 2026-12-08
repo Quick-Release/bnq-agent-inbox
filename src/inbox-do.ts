@@ -19,13 +19,19 @@ import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
 import {
   createActTables,
+  decisionMutation,
   labelsMutation,
+  readDecisions,
   readLabels,
   runAct,
   setStateMutation,
   type ActOutcome,
   type ActRequest,
+  type DecisionBody,
+  type DecisionInput,
+  type DecisionRecord,
   type LabelEdit,
+  type LabelLimitRefusal,
   type LabelRecord,
   type MessageLabelsBody,
   type MessageStateBody,
@@ -377,6 +383,18 @@ export type AgentState = "new" | "processed" | "ignored" | "needs_human";
 export interface AgentReader {
   readonly principalId: string;
   readonly operation: string;
+}
+
+/** A page of a message's decision history: after this version (0 for the first page), at most `limit`. */
+export interface DecisionPageQuery {
+  readonly afterVersion: number;
+  readonly limit: number;
+}
+
+export interface DecisionPage {
+  readonly decisions: ReadonlyArray<DecisionRecord>;
+  /** The last version on the page when more follow; null on the last page. */
+  readonly next: number | null;
 }
 
 /**
@@ -1349,10 +1367,40 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /** Adds and removes a delivered message's agent labels: one act through the pipeline, in one transaction. */
-  editLabels(request: ActRequest, edit: LabelEdit): Promise<ActOutcome<MessageLabelsBody, PlanRefusal>> {
+  editLabels(request: ActRequest, edit: LabelEdit): Promise<ActOutcome<MessageLabelsBody, LabelLimitRefusal>> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(runAct(request, labelsMutation(request.messageId, edit, request)));
+    }));
+  }
+
+  /**
+   * Appends a decision to a delivered message, with its state and label
+   * edits: one act through the pipeline, in one transaction.
+   */
+  recordDecision(request: ActRequest, input: DecisionInput): Promise<ActOutcome<DecisionBody, PlanRefusal>> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(runAct(request, decisionMutation(request.messageId, input, request)));
+    }));
+  }
+
+  /**
+   * One page of a delivered message's decisions after `afterVersion`, oldest
+   * first, and its read accounting, in one transaction. Null for an unknown
+   * or quarantined message, without accounting.
+   */
+  listDecisions(messageId: string, page: DecisionPageQuery, reader: AgentReader): Promise<DecisionPage | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+        if (visible === undefined) return null;
+        const rows = yield* readDecisions(messageId, page.afterVersion, page.limit + 1);
+        yield* countRead(reader, Date.now());
+        const decisions = rows.slice(0, page.limit);
+        return { decisions, next: rows.length > page.limit ? decisions[decisions.length - 1]!.version : null };
+      }));
     }));
   }
 

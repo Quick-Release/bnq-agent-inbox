@@ -112,3 +112,12 @@ export class LabelLimitExceeded extends Schema.Error<LabelLimitExceeded>("bnq/ag
   code: Schema.tag("label_limit_exceeded"),
   limit: Schema.Int,
 }, { description: "Conflict", httpApiStatus: 409 }) {}
+
+/**
+ * `400 invalid_supersedes`: a decision's `supersedes` names no decision on
+ * the same message. Nothing was recorded.
+ */
+export class InvalidSupersedes extends Schema.Error<InvalidSupersedes>("bnq/agent/InvalidSupersedes")({
+  _tag: Schema.tag("InvalidSupersedes"),
+  code: Schema.tag("invalid_supersedes"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}

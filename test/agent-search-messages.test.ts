@@ -369,7 +369,10 @@ describe("published schemas", () => {
     const { reader } = await readableInbox();
     const { result } = await readRpc(await mcpFetch(rpc("tools/list", {}, { lane, token: reader.token })));
     expect(result.tools.map((tool: { name: string }) => tool.name))
-      .toEqual(["list_inboxes", "get_inbox", "list_messages", "messages_since", "get_message", "get_attachment_info", "search_messages"]);
+      .toEqual([
+        "list_inboxes", "get_inbox", "list_messages", "messages_since", "get_message", "get_attachment_info", "search_messages",
+        "list_decisions",
+      ]);
     const tool = result.tools.find((candidate: { name: string }) => candidate.name === "search_messages");
     expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(tool.inputSchema).toMatchObject({

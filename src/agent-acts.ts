@@ -9,6 +9,7 @@ import {
   DailyBudgetExhausted,
   IdempotencyKeyReused,
   InsufficientScope,
+  InvalidSupersedes,
   LabelLimitExceeded,
   NotFound,
   RateLimited,
@@ -94,7 +95,9 @@ export type ActFailures = NotFound | InsufficientScope | RateLimited | VersionMi
 export const ACT_FAILURES = [NotFound, InsufficientScope, RateLimited, VersionMismatch, IdempotencyKeyReused, DailyBudgetExhausted] as const;
 
 /** The failure a mutation's refusal (`PlanRefusal`) becomes. */
-export type RefusalFailure<R extends PlanRefusal> = R extends { failure: "label_limit_exceeded" } ? LabelLimitExceeded : never;
+export type RefusalFailure<R extends PlanRefusal> = R extends { failure: "label_limit_exceeded" } ? LabelLimitExceeded
+  : R extends { failure: "invalid_supersedes" } ? InvalidSupersedes
+  : never;
 
 /** The inbox's outcome as the operation's success (`replayed` added) or failure. */
 export const settleAct = <A extends object, R extends PlanRefusal = never>(
@@ -104,6 +107,8 @@ export const settleAct = <A extends object, R extends PlanRefusal = never>(
   switch (outcome.failure) {
     case "label_limit_exceeded":
       return Effect.fail(new LabelLimitExceeded({ limit: outcome.limit }) as RefusalFailure<R>);
+    case "invalid_supersedes":
+      return Effect.fail(new InvalidSupersedes() as RefusalFailure<R>);
     case "not_found":
       return Effect.fail(new NotFound());
     case "idempotency_key_reused":

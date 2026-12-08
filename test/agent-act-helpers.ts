@@ -138,3 +138,50 @@ export const readLabels = async (token: string, inboxId: string, messageId: stri
   expect(response.status).toBe(200);
   return ((await response.json()) as { labels: ReadonlyArray<{ name: string; added_by: string }> }).labels;
 };
+
+export interface DecisionCall {
+  readonly token: string;
+  readonly inboxId: string;
+  readonly messageId: string;
+  /** The decision fields as sent, snake_case (`summary`, `data`, `supersedes`, `state`, `labels`, `expected_version`). */
+  readonly body: Record<string, unknown>;
+  /** The `Idempotency-Key` header as sent. Default: a fresh UUID. */
+  readonly key?: string;
+}
+
+export const decisionRequest = (call: DecisionCall) =>
+  new Request(`https://${HOST}/v1/inboxes/${call.inboxId}/messages/${call.messageId}/decisions`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${call.token}`,
+      "cf-connecting-ip": freshIp(),
+      "content-type": "application/json",
+      "idempotency-key": call.key ?? crypto.randomUUID(),
+    },
+    body: JSON.stringify(call.body),
+  });
+
+/** `POST …/decisions` through the Worker's `fetch`. */
+export const decisionHttp = (call: DecisionCall) => exports.default.fetch(decisionRequest(call));
+
+/** The MCP `record_decision` call; `args` are the tool's own fields beyond ids and key (camelCase). */
+export const decisionMcpRequest = (
+  call: { token: string; inboxId: string; messageId: string; args: Record<string, unknown>; key?: string; lane?: Lane },
+) =>
+  callTool("record_decision", {
+    inboxId: call.inboxId,
+    messageId: call.messageId,
+    ...call.args,
+    idempotencyKey: call.key ?? crypto.randomUUID(),
+  }, { token: call.token, lane: call.lane ?? "modern" });
+
+export const decisionMcp = (call: Parameters<typeof decisionMcpRequest>[0]) => exports.default.fetch(decisionMcpRequest(call));
+
+/** `GET …/decisions` through the Worker's `fetch`. */
+export const historyHttp = (token: string, inboxId: string, messageId: string, query: Record<string, string> = {}) => {
+  const search = new URLSearchParams(query).toString();
+  return exports.default.fetch(new Request(
+    `https://${HOST}/v1/inboxes/${inboxId}/messages/${messageId}/decisions${search === "" ? "" : `?${search}`}`,
+    { headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": freshIp() } },
+  ));
+};
