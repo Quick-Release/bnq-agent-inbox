@@ -137,7 +137,7 @@ const takeHandler = (server: McpServer, method: "tools/call" | "tools/list") => 
 const wrapToolHandlers = (server: McpServer, known: ReadonlySet<string>, listed: ReadonlySet<string>) => {
   const callTool = takeHandler(server, "tools/call");
   server.server.setRequestHandler("tools/call", (request, ctx) => {
-    if (!known.has(request.params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
+    if (typeof request.params?.name !== "string" || !known.has(request.params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
     return callTool(request, ctx) as Promise<CallToolResult>;
   });
   const listTools = takeHandler(server, "tools/list");

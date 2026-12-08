@@ -208,6 +208,10 @@ describe("cleanFilename", () => {
     expect(cleanFilename("x\udc00.txt").value).toBe("x�.txt");
   });
 
+  it("flags a lone-surrogate repair, which changes the name without changing its length", () => {
+    expect(cleanFilename("a\ud800b.pdf").flags).toContain("controls_stripped");
+  });
+
   it("cannot be turned into a separator by a stripped control (a/\\u0000/b)", () => {
     expect(cleanFilename("a/\u0000./b").value).toBe("b");
   });

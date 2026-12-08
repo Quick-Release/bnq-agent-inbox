@@ -84,7 +84,7 @@ export const cleanFilename = (raw: string): CleanedText => {
   // (spike 0006 question 4); workerd's NFC happens to repair them as well.
   const tabless = raw.replace(LONE_SURROGATE, "\ufffd").replace(/\t/g, "");
   const cleaned = clean(tabless, flags);
-  if (tabless.length !== raw.length && !flags.includes("controls_stripped")) flags.unshift("controls_stripped");
+  if (tabless !== raw && !flags.includes("controls_stripped")) flags.unshift("controls_stripped");
   const segment = cleaned.slice(Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\")) + 1);
   let value = segment.trim().replace(/^[.\s]+/u, "");
   if (value !== cleaned.trim()) flags.push("path_stripped");
