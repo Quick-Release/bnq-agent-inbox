@@ -8,6 +8,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
+import { filtersDigest } from "../src/agent-cursor.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, NOT_FOUND, outward, plainMail, readableInbox } from "./agent-mail-helpers.ts";
@@ -250,14 +251,14 @@ describe("cursor rejection", () => {
       `q=stork&cursor=${inSubject}`,
       `q=stork&in=subject&cursor=${ranked}`,
       // A newest-first position with an offset, a ranked one without.
-      `q=stork&sort=newest&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "newest" }, o: 1 })}`,
-      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "relevance" } })}`,
-      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "relevance" }, o: -1 })}`,
+      `q=stork&sort=newest&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "newest" }), o: 1 })}`,
+      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "relevance" }) })}`,
+      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "relevance" }), o: -1 })}`,
     ];
     for (const query of refused) expect({ query, ...await outward(await search(reader.token, inbox.id, query)) })
       .toEqual({ query, ...BAD_CURSOR });
     // A list cursor carrying an offset is refused too.
-    const offsetList = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: {}, o: 0 });
+    const offsetList = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: filtersDigest({}), o: 0 });
     const listResponse = await exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inbox.id}/messages?cursor=${offsetList}`, {
       headers: { authorization: `Bearer ${reader.token}`, "cf-connecting-ip": freshIp() },
     }));

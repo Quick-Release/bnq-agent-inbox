@@ -463,6 +463,8 @@ export interface ListQuery {
   readonly authorDomain?: string | undefined;
   /** The `Message-ID` exactly as a message read shows it (`untrusted.message_id.value`). */
   readonly messageId?: string | undefined;
+  /** The filters can match no message (a `from` that names no author): an empty page, still counted. */
+  readonly matchesNothing?: boolean | undefined;
   /** Epoch ms, exclusive. */
   readonly deliveredAfter?: number | undefined;
   /** Epoch ms, exclusive. */
@@ -1263,7 +1265,9 @@ export class InboxDO extends DurableObject<Env> {
         }
         const changes = query.changedSince !== undefined;
         if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
-        const rows = changes
+        const rows = query.matchesNothing === true
+          ? []
+          : changes
           ? yield* selectSummaries(conditions, "ASC", query.limit + 1, "version")
           : yield* selectSummaries(conditions, "DESC", query.limit + 1);
         yield* countRead(reader, Date.now());

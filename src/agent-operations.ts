@@ -317,17 +317,18 @@ type ListFilters = Omit<ListQuery, "limit" | "beforeSequence" | "changedSince">;
 /**
  * The DO filters and the cursor's copy of them, from the input. Dates become
  * epoch milliseconds and `from` its normalised form, so equivalent spellings
- * share a cursor. `undefined` when `from` names no possible author: such a
- * query matches nothing.
+ * share a cursor. A `from` that names no possible author sets `matchesNothing`.
  */
-const listFilters = (input: typeof ListMessagesInput.Type): { filters: ListFilters; cursor: CursorFilters } | undefined => {
+const listFilters = (input: typeof ListMessagesInput.Type): { filters: ListFilters; cursor: CursorFilters } => {
   const filters: { -readonly [K in keyof ListFilters]: ListFilters[K] } = {};
   const cursor: Record<string, string | number | boolean> = {};
   if (input.state !== undefined) cursor["state"] = filters.agentState = input.state;
   if (input.from !== undefined) {
     const author = normaliseAllowlistEntry(input.from);
-    if (author === undefined) return undefined;
-    if (author.includes("@")) cursor["from"] = filters.authorMailbox = author;
+    if (author === undefined) {
+      filters.matchesNothing = true;
+      cursor["from"] = input.from;
+    } else if (author.includes("@")) cursor["from"] = filters.authorMailbox = author;
     else cursor["from"] = `@${(filters.authorDomain = author)}`;
   }
   if (input.deliveredAfter !== undefined) cursor["delivered_after"] = filters.deliveredAfter = Date.parse(input.deliveredAfter);
@@ -356,8 +357,6 @@ export const listMessages: AgentOperation<typeof ListMessagesInput, typeof ListM
     Effect.gen(function* () {
       yield* requireGrant(principal, input.inboxId, "read");
       const query = listFilters(input);
-      // No cursor is ever issued for such a query, so there is no page to continue.
-      if (query === undefined) return { messages: [], next_cursor: null };
       // A `changed_since` list pages by version, so its cursors are a kind of their own.
       const changes = input.changedSince !== undefined;
       const scope: CursorScope = { inboxId: input.inboxId, kind: changes ? "changes" : "list", filters: query.cursor };

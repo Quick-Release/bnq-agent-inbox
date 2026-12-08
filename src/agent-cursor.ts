@@ -1,9 +1,10 @@
 /**
  * Page cursors for the agent read operations (spec #36, research note
  * `agent-read-api.md` §2): base64url of a small JSON object,
- * `{"v":1,"i":<inboxId>,"k":<kind>,"s":<sequence>,"f":{…filters}}`, plus
- * `"o":<offset>` for a relevance-ranked search page (`s` is then the
- * delivery high-water mark the ranking is limited to).
+ * `{"v":1,"i":<inboxId>,"k":<kind>,"s":<sequence>,"f":<filters digest>}`,
+ * plus `"o":<offset>` for a relevance-ranked search page. `f` is a fixed-size
+ * digest of the query's normalised filters (`filtersDigest`), so a cursor
+ * stays short however long the filters are.
  *
  * Opaque to agents but not secret, and unsigned: every request is
  * grant-checked on the inbox in its path, and a cursor carries only a
@@ -12,6 +13,7 @@
  * the inbox, kind and filters it was issued for; anything else is
  * `400 bad_cursor`.
  */
+import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 import { canonicalJson } from "./canonical-json.ts";
 
@@ -27,15 +29,23 @@ export type CursorKind = typeof CursorKind.Type;
 /** A query's filters, by their public (snake_case) names; absent filters are left out. */
 export type CursorFilters = Readonly<Record<string, string | number | boolean>>;
 
-/** Long enough for any cursor we issue; bounds the text decoded from a request. */
+/** Far more than any cursor we issue (a 64-character inbox id at most); bounds the text decoded from a request. */
 export const MAX_CURSOR_LENGTH = 2048;
+
+/**
+ * The cursor's binding to its query: base64url of the first 128 bits of
+ * SHA-256 over the canonical filters. Not a secret or a signature (a cursor
+ * authorizes nothing); it only tells page 2 of another query apart.
+ */
+export const filtersDigest = (filters: CursorFilters): string =>
+  createHash("sha256").update(canonicalJson(filters)).digest("base64url").slice(0, 22);
 
 const CursorJson = Schema.Struct({
   v: Schema.Literal(1),
   i: Schema.String,
   k: CursorKind,
   s: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  f: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  f: Schema.String,
   o: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 
@@ -73,7 +83,7 @@ export const encodeCursor = (scope: CursorScope, position: number | CursorPositi
   const { sequence, offset } = typeof position === "number" ? { sequence: position, offset: undefined } : position;
   const o = offset === undefined ? "" : `,"o":${offset}`;
   return toBase64Url(
-    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":${canonicalJson(scope.filters)}${o}}`,
+    `{"v":1,"i":${JSON.stringify(scope.inboxId)},"k":"${scope.kind}","s":${sequence},"f":"${filtersDigest(scope.filters)}"${o}}`,
   );
 };
 
@@ -96,7 +106,7 @@ export const readCursorPosition = (cursor: string, scope: CursorScope): Option.O
   }
   return decodeCursorJson(json).pipe(
     Option.filter((decoded) =>
-      decoded.i === scope.inboxId && decoded.k === scope.kind && canonicalJson(decoded.f) === canonicalJson(scope.filters)
+      decoded.i === scope.inboxId && decoded.k === scope.kind && decoded.f === filtersDigest(scope.filters)
     ),
     Option.map((decoded) => ({ sequence: decoded.s, offset: decoded.o })),
   );
