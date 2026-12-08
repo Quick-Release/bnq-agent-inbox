@@ -455,6 +455,18 @@ describe("replays under current authorization and visibility", () => {
     expect((await setStateHttp(call)).status).toBe(404);
   });
 
+  it("answers 404, not 422, to a changed request under the key once the message is gone", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const call = { token: actor.token, inboxId: inbox.id, messageId, key: "prior-state-change" };
+    expect((await setStateHttp({ ...call, state: "processed" })).status).toBe(200);
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM messages WHERE id = ?", messageId);
+    });
+
+    expect((await setStateHttp({ ...call, state: "processed" })).status).toBe(404);
+    expect((await setStateHttp({ ...call, state: "ignored" })).status).toBe(404);
+  });
+
   it("refuses acts on a deleting inbox", async () => {
     const { inbox, actor, messageId } = await actableInbox();
     await inboxStub(env, inbox.id).markDeleting();
@@ -548,7 +560,8 @@ describe("the act audit", () => {
       { outcome: "idempotency_key_reused", change_sequence: null, message_id: messageId },
       { outcome: "no_op", change_sequence: null, message_id: messageId },
       { outcome: "version_mismatch", change_sequence: null, message_id: messageId },
-      { outcome: "not_found", change_sequence: null, message_id: "unknown-message" },
+      // No message matched: the caller's id text stays out of the audit.
+      { outcome: "not_found", change_sequence: null, message_id: null },
       { outcome: "applied", change_sequence: 2, message_id: messageId },
       { outcome: "daily_budget_exhausted", change_sequence: null, message_id: messageId },
     ].map((row) => ({ ...row, operation: "set_state", principal_id: actor.principalId, key_id: actor.keyId })));

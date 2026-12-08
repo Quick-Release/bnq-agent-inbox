@@ -6,11 +6,11 @@
  * (spike 0006, question 5):
  *
  * 1. sweep at most `SWEEP_BATCH` expired idempotency keys and old budget rows;
- * 2. idempotency lookup by (principal, key): a different fingerprint is
- *    `idempotency_key_reused`; the same one replays the stored success if the
- *    message is still delivered (else `not_found`);
- * 3. the message must be delivered (`not_found`), and match `expectedVersion`
- *    when given (`version_mismatch`, with the current state and version);
+ * 2. the message must be delivered (`not_found`, whatever the key stood for);
+ * 3. idempotency lookup by (principal, key): a different fingerprint is
+ *    `idempotency_key_reused`; the same one replays the stored success. Then
+ *    the message must match `expectedVersion` when given (`version_mismatch`,
+ *    with the current state and version);
  * 4. the operation's `ActMutation` plans the change. No change (a no-op)
  *    succeeds at the current version and spends no daily unit;
  * 5. an effective change checks the exact daily budget per (principal, inbox,
@@ -75,7 +75,8 @@ export const createActTables = Effect.gen(function* () {
     principal_id TEXT NOT NULL,
     key_id TEXT NOT NULL,
     operation TEXT NOT NULL,
-    message_id TEXT NOT NULL,
+    -- NULL when no delivered message matched: the caller's text never lands here.
+    message_id TEXT,
     outcome TEXT NOT NULL CHECK (outcome IN
       ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted',
        'label_limit_exceeded', 'invalid_supersedes')),
@@ -205,26 +206,27 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = Date.now();
+    yield* sweep(now);
+    const [message] = yield* sql<CurrentMessage>`
+      SELECT agent_state, version FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
+    // The audit names only a message that exists: never the caller's text for one that does not.
+    const target = message === undefined ? null : request.messageId;
     const audit = (outcome: string, changeSequence: number | null = null, details: AuditDetails | null = null) =>
       sql`INSERT INTO act_audit (at, principal_id, key_id, operation, message_id, outcome, change_sequence, details)
-        VALUES (${now}, ${request.principalId}, ${request.keyId}, ${mutation.operation}, ${request.messageId}, ${outcome},
+        VALUES (${now}, ${request.principalId}, ${request.keyId}, ${mutation.operation}, ${target}, ${outcome},
           ${changeSequence}, ${details === null ? null : JSON.stringify(details)})`;
     const fail = <F extends ActFailure | R>(failure: F) => audit(failure.failure).pipe(Effect.as(failure));
 
-    yield* sweep(now);
+    // Visibility first: a gone message is `not_found` whatever its key stood for.
+    if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
     const [stored] = yield* sql<{ fingerprint: string; response: string }>`
       SELECT fingerprint, response FROM idempotency_keys
       WHERE principal_id = ${request.principalId} AND idem_key = ${request.idempotencyKey} AND expires_at > ${now}`;
-    const [message] = yield* sql<CurrentMessage>`
-      SELECT agent_state, version FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
-
     if (stored !== undefined) {
       if (stored.fingerprint !== request.fingerprint) return yield* fail({ ok: false, failure: "idempotency_key_reused" } as const);
-      if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
       yield* audit("replayed");
       return { ok: true, replayed: true, body: JSON.parse(stored.response) as A } as ActOutcome<A, R>;
     }
-    if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
     if (request.expectedVersion !== undefined && request.expectedVersion !== message.version) {
       return yield* fail({ ok: false, failure: "version_mismatch", current: { agent_state: message.agent_state, version: message.version } } as const);
     }
