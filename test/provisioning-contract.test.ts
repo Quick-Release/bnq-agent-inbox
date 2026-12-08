@@ -3,13 +3,15 @@ import { describe, expect, it } from "vitest";
 import contractSource from "../src/contract/provisioning.ts?raw";
 import type * as Contract from "../src/contract/provisioning.ts";
 import * as Schemas from "../src/provisioning-schema.ts";
+import type { ActFailure, PlanRefusal } from "../src/inbox-acts.ts";
+import type { AgentState } from "../src/message-view.ts";
 
 /**
  * The contract file is copied into Banquinha and both sides check its hash
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "54a3c7f868ba0685ce49244ef82520252d948c86ad6b32ac31d3e8ba6502ba65";
+const CONTRACT_SHA256 = "7c9e7d5e0925d5cd4019abaa9372a9a264e1d9efcb0d0d5c973172b553e18d71";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -42,10 +44,14 @@ const typeChecks: {
   listInboxActivity: Same<typeof Schemas.ListInboxActivityInputV1.Type, Contract.ListInboxActivityInputV1>;
   getInboxUsage: Same<typeof Schemas.GetInboxUsageInputV1.Type, Contract.GetInboxUsageInputV1>;
   listControlAudit: Same<typeof Schemas.ListControlAuditInputV1.Type, Contract.ListControlAuditInputV1>;
+  // The contract repeats these lists (it imports nothing); they must match the act pipeline's own.
+  actOutcomes: Same<Contract.ActOutcomeV1, "applied" | "no_op" | "replayed" | ActFailure["failure"] | PlanRefusal["failure"]>;
+  agentStates: Same<Contract.AgentStateV1, AgentState>;
 } = {
   context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
+  actOutcomes: true, agentStates: true,
 };
 
 const context: Contract.ProvisioningContextV1 = {

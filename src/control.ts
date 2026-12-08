@@ -5,7 +5,7 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { Data, Effect, Layer } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import type { AuditValueV1 } from "./contract/provisioning.ts";
+import type { AuditCursorV1, AuditValueV1 } from "./contract/provisioning.ts";
 import type { QuotaState } from "./inbox-do.ts";
 
 export class AddressTaken extends Data.TaggedError("AddressTaken")<{ readonly localPart: string }> {}
@@ -111,7 +111,7 @@ export const listControlAudit = (
   organizationId: string,
   page: {
     readonly limit: number;
-    readonly before?: { readonly at: number; readonly id: number } | undefined;
+    readonly cursor?: AuditCursorV1 | undefined;
     readonly method?: string | undefined;
     readonly targetId?: string | undefined;
   },
@@ -120,7 +120,7 @@ export const listControlAudit = (
     const sql = yield* SqlClient.SqlClient;
     const conditions = [
       sql`organization_id = ${organizationId}`,
-      page.before ? sql`(at, id) < (${page.before.at}, ${page.before.id})` : sql`1 = 1`,
+      page.cursor ? sql`(at, id) < (${page.cursor.at}, ${page.cursor.id})` : sql`1 = 1`,
       page.method === undefined ? sql`1 = 1` : sql`method = ${page.method}`,
       page.targetId === undefined ? sql`1 = 1` : sql`target_id = ${page.targetId}`,
     ];

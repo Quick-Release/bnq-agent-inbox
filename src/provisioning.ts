@@ -524,7 +524,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const limit = input.limit ?? DEFAULT_PAGE;
       note.details = { limit };
       const rows = await this.#control(listControlAudit(ctx.organizationId, {
-        limit, before: input.cursor, method: input.method, targetId: input.targetId,
+        limit, cursor: input.cursor, method: input.method, targetId: input.targetId,
       }));
       const page = rows.slice(0, limit);
       const last = page.at(-1);
@@ -963,7 +963,7 @@ const controlAuditView = (row: ControlAuditRow): ControlAuditEntryV1 => ({
   method: row.method,
   targetType: row.target_type,
   targetId: row.target_id,
-  outcome: row.outcome,
+  outcome: row.outcome as ControlAuditEntryV1["outcome"],
   details: row.details === null ? null : JSON.parse(row.details) as ControlAuditEntryV1["details"],
 });
 

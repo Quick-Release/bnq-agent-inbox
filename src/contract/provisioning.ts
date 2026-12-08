@@ -543,8 +543,7 @@ export interface ControlAuditEntryV1 {
   readonly method: string;
   readonly targetType: string | null;
   readonly targetId: string | null;
-  /** `ok` or an `ErrorCode`. */
-  readonly outcome: string;
+  readonly outcome: "ok" | ErrorCode;
   readonly details: { readonly [key: string]: AuditValueV1 } | null;
 }
 
