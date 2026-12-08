@@ -4,6 +4,9 @@ import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limi
 import { agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { fakeDoh } from "./test/fake-doh.ts";
 
+/** `InboxRefusalCode` in `src/inbox-do.ts`, which this Node-side config cannot import (it needs `cloudflare:workers`). */
+const INBOX_REFUSALS: ReadonlySet<string> = new Set(["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"]);
+
 export default defineConfig(async () => {
   const migrations = await readD1Migrations("./migrations/control");
   return {
@@ -36,7 +39,7 @@ export default defineConfig(async () => {
       // The inbox Durable Object runs in the test's isolate, so workerd also
       // reports each refusal it throws across RPC as an uncaught exception.
       // The tests assert those refusals at the caller; ignore only them.
-      onUnhandledError: (error) => !isInboxRefusal(error),
+      onUnhandledError: (error) => !INBOX_REFUSALS.has((error as { readonly code?: unknown }).code as string),
     },
   };
 });
