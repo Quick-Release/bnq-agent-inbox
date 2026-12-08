@@ -33,6 +33,26 @@ const plainMail = (to: string, subject: string, body: string, from = SENDER) =>
   [AUTH, `From: <${from}>`, `To: <${to}>`, `Subject: ${subject}`, `Message-ID: <${crypto.randomUUID()}@outside.test>`,
     "Content-Type: text/plain; charset=utf-8", "", body, ""].join("\r\n");
 
+const base64 = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary).replace(/.{76}/g, "$&\r\n");
+};
+
+const encodedWord = (text: string) => `=?utf-8?b?${base64(text).replace(/\r\n/g, "")}?=`;
+
+/** A multipart message: a base64 text/plain body (exact bytes) and the given extra parts. */
+const multipartMail = (to: string, headers: ReadonlyArray<string>, body: string, parts: ReadonlyArray<string> = []) =>
+  [AUTH, ...headers, `To: <${to}>`, `Message-ID: <${crypto.randomUUID()}@outside.test>`,
+    'Content-Type: multipart/mixed; boundary="b"', "",
+    "--b", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", base64(body),
+    ...parts, "--b--", ""].join("\r\n");
+
+const attachmentPart = (filename: string, type: string, content: string) =>
+  ["--b", `Content-Type: ${type}`, `Content-Disposition: attachment; filename="${encodedWord(filename)}"`,
+    "Content-Transfer-Encoding: base64", "", base64(content)].join("\r\n");
+
 /** Status, content type and exact body bytes: what an agent can compare. */
 const outward = async (response: Response) => ({
   status: response.status,
@@ -209,5 +229,130 @@ describe("get_message over MCP", () => {
     expect(results[0]).toEqual(results[1]);
     expect(results[0].result).toMatchObject({ isError: true, content: [{ type: "text", text: '{"error":"not_found"}' }] });
     expect(results[0].result.structuredContent).toBeUndefined();
+  });
+});
+
+describe("clean-up on read", () => {
+  it("keeps line breaks and joiners in the body, strips controls, bidi and invisible characters, and flags each", async () => {
+    const { inbox, reader } = await readableInbox();
+    const family = "👨\u200d👩\u200d👧";
+    const persian = "می\u200cخواهم";
+    const body = `one\rtwo\vthree\fpage\r\nfour \u202Egnp.exe ig\u200Bnore\u{e0041} ${family} ${persian} Cafe\u0301\tend\u0000\u001b[0m`;
+    const id = await deliverRaw(inbox.address, multipartMail(inbox.address, [
+      `From: "ceo@bank.example" <${SENDER}>`,
+      `Subject: ${encodedWord("Pay \u202Eexe.pdf\u200B now")}`,
+    ], body, [attachmentPart("../../invoice\u202Etxt.exe", "application/octet-stream", "MZ")]));
+
+    const message = await (await getMessage(reader.token, inbox.id, id)).json() as {
+      untrusted: Record<string, unknown> & { text: Record<string, unknown> };
+      attachments: unknown[];
+    };
+    expect(message.untrusted.text).toMatchObject({
+      value: `one\ntwo\nthree\npage\nfour gnp.exe ignore ${family} ${persian} Caf\u00e9\tend[0m`,
+      source: "text/plain",
+      flags: ["line_breaks_normalised", "controls_stripped", "bidi_stripped", "invisible_stripped"],
+    });
+    expect(message.untrusted["subject"]).toEqual({ value: "Pay exe.pdf now", flags: ["bidi_stripped", "invisible_stripped"] });
+    expect(message.untrusted["from"]).toEqual({ name: "ceo@bank.example", address: SENDER, flags: ["at_sign"] });
+    expect(message.attachments).toEqual([{
+      index: 0,
+      size: 2,
+      sha256: "9b8db510ef42b8ed54a3712636fda55a4f8cfcd5493e20b74ab00cd4f3979f2d",
+      risky: true,
+      scan_state: "not_scanned",
+      nested_message_hidden: false,
+      untrusted: {
+        filename: { value: "invoicetxt.exe", flags: ["bidi_stripped", "path_stripped"] },
+        declared_type: { value: "application/octet-stream", flags: [] },
+      },
+    }]);
+  });
+});
+
+describe("the body window", () => {
+  it("cuts at UTF-8 boundaries, reports offsets and pages through the rest", async () => {
+    const { inbox, reader } = await readableInbox();
+    // 1 + 2 × 50 000 bytes: the 64 KiB default ends inside an "é", so the window stops one byte short.
+    const text = "a" + "é".repeat(50_000);
+    const id = await deliverRaw(inbox.address, multipartMail(inbox.address, [`From: <${SENDER}>`], text));
+    const window = async (query = "") =>
+      ((await (await getMessage(reader.token, inbox.id, id, query)).json()) as { untrusted: { text: Record<string, unknown> } }).untrusted.text;
+
+    const first = await window();
+    expect(first).toMatchObject({ offset: 0, returned_bytes: 65_535, total_bytes: 100_001, truncated: true, stored_truncated: false });
+    expect(first["value"]).toBe(text.slice(0, 1 + 32_767));
+    const rest = await window("?text_offset=65535");
+    expect(rest).toMatchObject({ offset: 65_535, returned_bytes: 34_466, total_bytes: 100_001, truncated: false });
+    expect(`${first["value"]}${rest["value"]}`).toBe(text);
+
+    // An offset inside a code point moves to the next one; one past the end gives an empty window.
+    expect(await window("?text_offset=2&text_limit=4")).toMatchObject({ value: "éé", offset: 3, returned_bytes: 4, truncated: true });
+    expect(await window("?text_offset=200000")).toMatchObject({ value: "", offset: 100_001, returned_bytes: 0, truncated: false });
+  });
+
+  it("refuses an out-of-range window with 400 before reading", async () => {
+    const { inbox, reader } = await readableInbox();
+    const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Window", "Body."));
+    for (const query of ["?text_limit=0", "?text_limit=3", `?text_limit=${1024 * 1024 + 1}`, "?text_offset=-1", "?text_offset=1.5", "?text_limit=lots"]) {
+      expect((await getMessage(reader.token, inbox.id, id, query)).status, query).toBe(400);
+    }
+    expect((await getMessage(reader.token, inbox.id, id, `?text_limit=${1024 * 1024}`)).status).toBe(200);
+  });
+
+  it("flags text that ingestion stored cut at 1 MiB, and text derived from HTML", async () => {
+    const { inbox, reader } = await readableInbox();
+    const long = await deliverRaw(inbox.address, multipartMail(inbox.address, [`From: <${SENDER}>`], "x".repeat(1024 * 1024 + 10)));
+    const html = await deliverRaw(inbox.address, plainMail(inbox.address, "HTML", "<p>Ol&aacute;</p>").replace("text/plain", "text/html"));
+
+    expect(((await (await getMessage(reader.token, inbox.id, long, `?text_limit=${1024 * 1024}`)).json()) as { untrusted: { text: unknown } }).untrusted.text)
+      .toMatchObject({ returned_bytes: 1024 * 1024, total_bytes: 1024 * 1024, truncated: false, stored_truncated: true });
+    expect(((await (await getMessage(reader.token, inbox.id, html)).json()) as { untrusted: { text: unknown } }).untrusted.text)
+      .toMatchObject({ value: "\nOlá\n", source: "html_derived" });
+  });
+});
+
+describe("unparsed mail and attachments", () => {
+  it("shows an unparsed message's metadata and authentication with no text or attachments", async () => {
+    const { inbox, reader } = await readableInbox();
+    const parts = "--b\r\nContent-Type: text/plain\r\n\r\nrawbodysentinel\r\n".repeat(501) + "--b--";
+    const raw = plainMail(inbox.address, "Too many parts", parts).replace("Content-Type: text/plain; charset=utf-8", 'Content-Type: multipart/mixed; boundary="b"');
+    const id = await deliverRaw(inbox.address, raw);
+
+    const message = await (await getMessage(reader.token, inbox.id, id)).json();
+    expect(message).toMatchObject({
+      id,
+      unparsed: { code: "EMAXPARTCOUNT" },
+      auth: { verdict: "dmarc_pass", author_address: SENDER },
+      untrusted: { subject: { value: "Too many parts" }, text: null },
+      attachments: [],
+      hidden_nested_message: false,
+    });
+    expect(JSON.stringify(message)).not.toContain("rawbodysentinel");
+  });
+
+  it("carries the nested-message limit flag and lists attachment metadata with risk labels", async () => {
+    const { inbox, reader } = await readableInbox();
+    let nested = "Subject: innermost\r\nContent-Type: text/plain\r\n\r\nnestedsentinel\r\n";
+    for (let i = 0; i < 5; i++) nested = `Subject: level ${i}\r\nContent-Type: message/rfc822\r\n\r\n${nested}`;
+    const id = await deliverRaw(inbox.address, multipartMail(inbox.address, [`From: <${SENDER}>`], "See attached.", [
+      attachmentPart("report.pdf", "application/pdf", "%PDF"),
+      ["--b", "Content-Type: message/rfc822", "", nested].join("\r\n"),
+    ]));
+
+    const message = await (await getMessage(reader.token, inbox.id, id)).json() as {
+      hidden_nested_message: boolean;
+      attachments: Array<Record<string, unknown>>;
+      untrusted: { text: { value: string } };
+    };
+    expect(message.hidden_nested_message).toBe(true);
+    expect(message.untrusted.text.value).not.toContain("nestedsentinel");
+    expect(message.attachments[0]).toMatchObject({
+      index: 0, size: 4, risky: false, nested_message_hidden: false,
+      untrusted: { filename: { value: "report.pdf", flags: [] }, declared_type: { value: "application/pdf", flags: [] } },
+    });
+    expect(message.attachments.some((attachment) => attachment["nested_message_hidden"] === true)).toBe(true);
+    for (const attachment of message.attachments) expect(Object.keys(attachment).sort()).toEqual(
+      ["index", "nested_message_hidden", "risky", "scan_state", "sha256", "size", "untrusted"],
+    );
   });
 });
