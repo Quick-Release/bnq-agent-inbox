@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { addressParser, decodeWords } from "postal-mime";
 import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
+import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits } from "./env.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
@@ -333,6 +334,16 @@ export type AgentState = "new" | "processed" | "ignored" | "needs_human";
 export interface AgentReader {
   readonly principalId: string;
   readonly operation: string;
+}
+
+/**
+ * An attachment opened for download, with the bytes to serve: `null` all of
+ * them; `"unsatisfiable"` none (the range is outside it, or there was more
+ * than one).
+ */
+export interface OpenedAttachment {
+  readonly attachment: AttachmentRecord;
+  readonly range: { readonly offset: number; readonly length: number } | "unsatisfiable" | null;
 }
 
 /**
@@ -999,6 +1010,29 @@ export class InboxDO extends DurableObject<Env> {
           headers_truncated: JSON.parse(row.headers_truncated) as string[],
           attachments,
         };
+      }));
+    }));
+  }
+
+  /**
+   * One attachment of a delivered message, with its storage key, for an
+   * agent's download, and the bytes `range` selects of it. Null when the
+   * message is unknown or quarantined or has no attachment at `index`.
+   */
+  openAttachment(messageId: string, index: number, range: RangeRequest): Promise<OpenedAttachment | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+        if (!visible) return null;
+        const attachment = (yield* readAttachments(messageId)).find((candidate) => candidate.attachment_index === index);
+        if (attachment === undefined) return null;
+        const served: OpenedAttachment["range"] = range.kind === "full"
+          ? null
+          : range.kind === "single"
+          ? resolveRange(range.range, attachment.size) ?? "unsatisfiable"
+          : "unsatisfiable";
+        return { attachment, range: served };
       }));
     }));
   }

@@ -199,6 +199,15 @@ describe("cleanFilename", () => {
     expect(cleanFilename(`invoice${RLO}fdp.exe`)).toMatchObject({ value: "invoicefdp.exe", flags: ["bidi_stripped"] });
   });
 
+  it("strips tabs, which display clean-up keeps but a saved name must not contain", () => {
+    expect(cleanFilename("a\tb.pdf")).toEqual({ raw: "a\tb.pdf", value: "ab.pdf", flags: ["controls_stripped"] });
+  });
+
+  it("repairs malformed UTF-16 (lone surrogates) so the name encodes and round-trips", () => {
+    expect(cleanFilename("a\ud800b.pdf").value).toBe("a�b.pdf");
+    expect(cleanFilename("x\udc00.txt").value).toBe("x�.txt");
+  });
+
   it("cannot be turned into a separator by a stripped control (a/\\u0000/b)", () => {
     expect(cleanFilename("a/\u0000./b").value).toBe("b");
   });

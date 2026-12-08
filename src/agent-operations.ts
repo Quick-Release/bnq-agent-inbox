@@ -141,6 +141,8 @@ export const listInboxes: AgentOperation<typeof ListInboxesInput, typeof ListInb
 /** Ids are UUIDs; the bound keeps arbitrary caller text out of the DO call and logs. */
 export const InboxId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
 export const MessageId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64));
+/** An attachment's position in its message, from 0. */
+export const AttachmentIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 /**
  * The principal's grant on the inbox with `scope`, checked before any inbox
