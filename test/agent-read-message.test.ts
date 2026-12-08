@@ -356,3 +356,64 @@ describe("unparsed mail and attachments", () => {
     );
   });
 });
+
+describe("read accounting", () => {
+  interface Counter { readonly day: string; readonly principal_id: string; readonly operation: string; readonly reads: number }
+  interface Access { readonly message_id: string; readonly principal_id: string; readonly kind: string; readonly first_at: number; readonly last_at: number }
+
+  /** A narrow persistence check: there is no public reader of the accounting yet. */
+  const accounting = (inboxId: string) =>
+    runInDurableObject(env.INBOX.getByName(inboxId), (_instance, state) => ({
+      counters: state.storage.sql.exec<Counter>("SELECT day, principal_id, operation, reads FROM read_counters ORDER BY principal_id").toArray(),
+      access: state.storage.sql.exec<Access>(
+        "SELECT message_id, principal_id, kind, first_at, last_at FROM message_access ORDER BY message_id, principal_id",
+      ).toArray(),
+    }));
+
+  it("counts successful reads per day, principal and operation on both doors, and records first and last body access", async () => {
+    const { org, inbox, reader } = await readableInbox();
+    const other = await agent(org);
+    ok(await org.setGrant(other.principalId, inbox.id, ["read"]));
+    const first = await deliverRaw(inbox.address, plainMail(inbox.address, "One", "First body."));
+    const second = await deliverRaw(inbox.address, plainMail(inbox.address, "Two", "Second body."));
+    const today = new Date().toISOString().slice(0, 10);
+
+    const before = Date.now();
+    expect((await getMessage(reader.token, inbox.id, first)).status).toBe(200);
+    const afterFirst = await accounting(inbox.id);
+    expect((await getMessage(reader.token, inbox.id, first, "?text_offset=3")).status).toBe(200);
+    await toolResult(await mcpFetch(callTool("get_message", { inboxId: inbox.id, messageId: second }, { token: reader.token })));
+    expect((await getMessage(other.token, inbox.id, first)).status).toBe(200);
+    // Failed reads are not counted.
+    expect((await getMessage(reader.token, inbox.id, crypto.randomUUID())).status).toBe(404);
+
+    const { counters, access } = await accounting(inbox.id);
+    expect(counters).toEqual([
+      { day: today, principal_id: reader.principalId, operation: "get_message", reads: 3 },
+      { day: today, principal_id: other.principalId, operation: "get_message", reads: 1 },
+    ].sort((a, b) => a.principal_id.localeCompare(b.principal_id)));
+    const firstAccess = afterFirst.access.find((row) => row.message_id === first && row.principal_id === reader.principalId)!;
+    expect(firstAccess.first_at).toBeGreaterThanOrEqual(before);
+    expect(access.map(({ message_id, principal_id, kind }) => ({ message_id, principal_id, kind })).sort((a, b) =>
+      `${a.message_id}${a.principal_id}`.localeCompare(`${b.message_id}${b.principal_id}`))).toEqual([
+      { message_id: first, principal_id: reader.principalId, kind: "body" },
+      { message_id: first, principal_id: other.principalId, kind: "body" },
+      { message_id: second, principal_id: reader.principalId, kind: "body" },
+    ].sort((a, b) => `${a.message_id}${a.principal_id}`.localeCompare(`${b.message_id}${b.principal_id}`)));
+    const repeated = access.find((row) => row.message_id === first && row.principal_id === reader.principalId)!;
+    expect(repeated.first_at).toBe(firstAccess.first_at);
+    expect(repeated.last_at).toBeGreaterThanOrEqual(firstAccess.last_at);
+  });
+
+  it("drops a message's access records with the message, keeping the daily counters", async () => {
+    const { inbox, reader } = await readableInbox();
+    const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Retained", "Body."));
+    expect((await getMessage(reader.token, inbox.id, id)).status).toBe(200);
+    expect((await accounting(inbox.id)).access).toHaveLength(1);
+
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM messages WHERE id = ?", id);
+    });
+    expect(await accounting(inbox.id)).toMatchObject({ access: [], counters: [{ principal_id: reader.principalId, reads: 1 }] });
+  });
+});
