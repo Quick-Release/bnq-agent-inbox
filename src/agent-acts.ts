@@ -16,6 +16,7 @@ import {
   VersionMismatch,
 } from "./agent-failures.ts";
 import { chargePrincipal } from "./agent-gate.ts";
+import { canonicalJson } from "./canonical-json.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
 import type { ActOutcome, PlanRefusal } from "./inbox-acts.ts";
@@ -57,13 +58,6 @@ export const parseIdempotencyKeyHeader = (header: string): string | undefined =>
   }
   return KEY_PATTERN.test(key) ? key : undefined;
 };
-
-/** JSON with object keys sorted at every depth; arrays keep their order (normalise sets before). */
-export const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, v: unknown) =>
-    v !== null && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : v);
 
 /**
  * Hex SHA-256 of the operation, the target message and the normalised input

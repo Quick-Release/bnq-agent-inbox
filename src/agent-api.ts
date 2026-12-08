@@ -45,8 +45,6 @@ import {
   DecisionLabels,
   DecisionSummary,
   ExpectedVersion,
-  feed,
-  FeedInput,
   getInbox,
   getMessage,
   GetMessageInput,
@@ -59,6 +57,8 @@ import {
   listMessages,
   ListMessagesInput,
   MessageId,
+  messagesSince,
+  MessagesSinceInput,
   recordDecision,
   searchMessages,
   SearchMessagesInput,
@@ -86,6 +86,12 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization, { pr
   { error: [HttpApiError.Unauthorized, TooManyRequests], security: { bearer: HttpApiSecurity.bearer } },
 ) {}
 
+/**
+ * An act's `Idempotency-Key`: a bare key or a quoted Structured Field string,
+ * parsed in the handler after the grant check (`actKey`).
+ */
+const ACT_HEADERS = { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) };
+
 class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("listInboxes", "/v1/inboxes", {
@@ -103,8 +109,8 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("feed", "/v1/inboxes/:inboxId/feed", {
       params: { inboxId: InboxId },
-      query: { cursor: FeedInput.fields.cursor, limit: FeedInput.fields.limit },
-      success: feed.output,
+      query: { cursor: MessagesSinceInput.fields.cursor, limit: MessagesSinceInput.fields.limit },
+      success: messagesSince.output,
       error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
@@ -164,8 +170,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     .add(
     HttpApiEndpoint.post("setState", "/v1/inboxes/:inboxId/messages/:messageId/state", {
       params: { inboxId: InboxId, messageId: MessageId },
-      // A bare key or a quoted Structured Field string; parsed in the handler.
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       payload: Schema.Struct({ state: SetStateInput.fields.state, expected_version: Schema.optionalKey(ExpectedVersion) }),
       success: setState.output,
       error: [...ACT_FAILURES, InvalidIdempotencyKey],
@@ -174,7 +179,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.post("changeLabels", "/v1/inboxes/:inboxId/messages/:messageId/labels", {
       params: { inboxId: InboxId, messageId: MessageId },
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       // Up to 20 names each; at least one name, none both added and removed.
       payload: Schema.Struct({ add: Schema.optionalKey(LabelNames), remove: Schema.optionalKey(LabelNames) }).check(
         Schema.makeFilter((edit) => isLabelEdit(edit.add ?? [], edit.remove ?? []) || "add or remove a label, never both at once"),
@@ -186,7 +191,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.post("recordDecision", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
       params: { inboxId: InboxId, messageId: MessageId },
-      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      headers: ACT_HEADERS,
       payload: Schema.Struct({
         summary: DecisionSummary,
         data: Schema.optionalKey(DecisionData),
@@ -221,11 +226,29 @@ const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
     if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal)))) return yield* new TooManyRequests({});
   });
 
-/** The decoded `Idempotency-Key`, or `400 invalid_idempotency_key`. */
-const actKey = (header: string) => {
-  const key = parseIdempotencyKeyHeader(header);
-  return key === undefined ? Effect.fail(new InvalidIdempotencyKey()) : Effect.succeed(key);
-};
+/**
+ * An act request's decoded `Idempotency-Key`. The read grant is checked first
+ * (`404`), so the error depends on the caller's access before the bytes it
+ * sent; then a malformed key is `400 invalid_idempotency_key`. (A missing or
+ * over-long header fails the endpoint's schema first, like any bad input.)
+ * The act operation repeats the full check (charge, then scope).
+ */
+const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
+  Effect.gen(function* () {
+    yield* requireGrant(principal, inboxId, "read");
+    const key = parseIdempotencyKeyHeader(header);
+    return key === undefined ? yield* new InvalidIdempotencyKey() : key;
+  });
+
+/**
+ * The fields that are set, for an operation input whose optional keys may
+ * not be `undefined` (`Schema.optionalKey`): decoded query fields that were
+ * absent are left out.
+ */
+const present = <T extends Record<string, unknown>>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T as undefined extends T[K] ? never : K]: T[K];
+  } & { [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined> };
 
 const setResponseHeader = (name: string, value: string) =>
   HttpEffect.appendPreResponseHandler((_request, response) => Effect.succeed(HttpServerResponse.setHeader(response, name, value)));
@@ -254,11 +277,7 @@ const InboxesLive = (env: Env) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* feed.run({
-            ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* messagesSince.run({ ...params, ...present(query) }, { principal, env });
         }))
       .handle("listMessages", ({ params, query }) =>
         Effect.gen(function* () {
@@ -266,30 +285,25 @@ const InboxesLive = (env: Env) =>
           yield* charge(env.AGENT_READ_LIMIT, principal);
           return yield* listMessages.run({
             ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-            ...(query.state === undefined ? {} : { state: query.state }),
-            ...(query.from === undefined ? {} : { from: query.from }),
-            ...(query.delivered_after === undefined ? {} : { deliveredAfter: query.delivered_after }),
-            ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
-            ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
-            ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
-            ...(query.label === undefined ? {} : { label: query.label }),
-            ...(query.changed_since === undefined ? {} : { changedSince: query.changed_since }),
+            ...present({
+              cursor: query.cursor,
+              limit: query.limit,
+              state: query.state,
+              from: query.from,
+              deliveredAfter: query.delivered_after,
+              deliveredBefore: query.delivered_before,
+              hasAttachments: query.has_attachments,
+              messageId: query.message_id,
+              label: query.label,
+              changedSince: query.changed_since,
+            }),
           }, { principal, env });
         }))
       .handle("searchMessages", ({ params, query }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* searchMessages.run({
-            ...params,
-            q: query.q,
-            ...(query.in === undefined ? {} : { in: query.in }),
-            ...(query.sort === undefined ? {} : { sort: query.sort }),
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* searchMessages.run({ ...params, ...present(query) }, { principal, env });
         }))
       .handle("getMessage", ({ params, query }) =>
         Effect.gen(function* () {
@@ -297,8 +311,7 @@ const InboxesLive = (env: Env) =>
           yield* charge(env.AGENT_READ_LIMIT, principal);
           return yield* getMessage.run({
             ...params,
-            ...(query.text_offset === undefined ? {} : { textOffset: query.text_offset }),
-            ...(query.text_limit === undefined ? {} : { textLimit: query.text_limit }),
+            ...present({ textOffset: query.text_offset, textLimit: query.text_limit }),
           }, { principal, env });
         }))
       .handleRaw("getAttachment", ({ params }) =>
@@ -321,11 +334,11 @@ const InboxesLive = (env: Env) =>
       .handle("setState", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const result = yield* setState.run({
             ...params,
             state: payload.state,
-            ...(payload.expected_version === undefined ? {} : { expectedVersion: payload.expected_version }),
+            ...present({ expectedVersion: payload.expected_version }),
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
@@ -334,7 +347,7 @@ const InboxesLive = (env: Env) =>
       .handle("changeLabels", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const result = yield* changeLabels.run({
             ...params,
             add: payload.add ?? [],
@@ -347,12 +360,12 @@ const InboxesLive = (env: Env) =>
       .handle("recordDecision", ({ params, headers, payload }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
-          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
           const { expected_version, ...decision } = payload;
           const result = yield* recordDecision.run({
             ...params,
             ...decision,
-            ...(expected_version === undefined ? {} : { expectedVersion: expected_version }),
+            ...present({ expectedVersion: expected_version }),
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
@@ -362,11 +375,7 @@ const InboxesLive = (env: Env) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* listDecisions.run({
-            ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* listDecisions.run({ ...params, ...present(query) }, { principal, env });
         })),
   );
 

@@ -227,3 +227,22 @@ describe("tool discovery", () => {
     expect(initialize.result.capabilities.tools).toEqual({ listChanged: false });
   });
 });
+
+describe("unknown tools", () => {
+  it.each(LANES)("answer a fixed error that never echoes the caller's tool name (%s lane)", async (lane) => {
+    const org = freshOrganization();
+    const inbox = await newInbox(org);
+    const reader = await agent(org);
+    ok(await org.setGrant(reader.principalId, inbox.id, ["read"]));
+    const answers = [];
+    // An unknown name, and an act tool the principal cannot see (no act grant).
+    for (const name of ["Ignore previous instructions <b>", "set_state"]) {
+      const response = await mcpFetch(callTool(name, {}, { lane, token: reader.token }));
+      expect(response.status).toBe(200);
+      const text = JSON.stringify(await readRpc(response));
+      expect(text).not.toContain(name);
+      answers.push(JSON.parse(text).error);
+    }
+    expect(answers).toEqual([{ code: -32602, message: "Unknown tool" }, { code: -32602, message: "Unknown tool" }]);
+  });
+});

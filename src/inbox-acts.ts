@@ -29,7 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { v7 as uuidv7 } from "uuid";
 import type { AgentActionLimits } from "./env.ts";
-import type { AgentState } from "./inbox-do.ts";
+import type { AgentState } from "./message-view.ts";
 
 /** Expired keys and stale budget rows removed per act, at most. */
 const SWEEP_BATCH = 50;
@@ -153,7 +153,11 @@ export interface ActPlan<A> {
 
 /** What an operation plugs into the pipeline. */
 export interface ActMutation<A, R extends PlanRefusal = never> {
-  /** The operation's name, as on MCP (`set_state`): the audit's `operation`. */
+  /**
+   * The audit's `operation`: the MCP tool name (`set_state`,
+   * `record_decision`), or `labels` for every label edit (HTTP `/labels`,
+   * `add_labels`, `remove_labels`), as in its request fingerprint.
+   */
   readonly operation: string;
   /** Plans the change, or refuses it (a `PlanRefusal`): the request cannot apply to the message as it is. */
   readonly plan: (current: CurrentMessage) => Effect.Effect<ActPlan<A> | R, SqlError, Sql>;
@@ -242,9 +246,14 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
       yield* sql`UPDATE messages SET version = ${changeSequence} WHERE id = ${request.messageId}`;
     }
     const body = yield* plan.respond;
+    // The lookup ignored any expired row for this key, but the sweep may not
+    // have reached it yet (it is bounded): an expired key never blocks a new request.
     yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
       VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${JSON.stringify(body)},
-        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})`;
+        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
+      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, response = excluded.response,
+        created_at = excluded.created_at, expires_at = excluded.expires_at
+      WHERE idempotency_keys.expires_at <= ${now}`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
     return { ok: true, replayed: false, body } as ActOutcome<A, R>;
   });
@@ -283,10 +292,6 @@ export const setStateMutation = (messageId: string, state: AgentState): ActMutat
 
 // ---------------------------------------------------------------------------
 // Labels
-
-/** Most UTF-8 bytes in a decision's `summary`, and in its `data` object serialised as JSON. */
-export const MAX_SUMMARY_BYTES = 4096;
-export const MAX_DATA_BYTES = 16384;
 
 /** Most agent labels one message carries. */
 export const MAX_LABELS_PER_MESSAGE = 32;
@@ -369,6 +374,13 @@ export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor)
 // ---------------------------------------------------------------------------
 // Decisions (ticket #45)
 
+/** Most UTF-8 bytes in a decision's `summary`, and in its `data` object serialised as JSON. */
+export const MAX_SUMMARY_BYTES = 4096;
+export const MAX_DATA_BYTES = 16384;
+
+/** A decision row's columns as `DecisionRow` reads them. */
+const DECISION_COLUMNS = "id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied";
+
 /** A JSON object, as decision `data` is written and read. */
 export type JsonObject = { readonly [key: string]: unknown };
 
@@ -419,8 +431,7 @@ export const readDecisions = (messageId: string, afterVersion: number, limit: nu
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<DecisionRow>`
-      SELECT id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied
-      FROM decisions WHERE message_id = ${messageId} AND change_sequence > ${afterVersion}
+      SELECT ${sql.literal(DECISION_COLUMNS)} FROM decisions WHERE message_id = ${messageId} AND change_sequence > ${afterVersion}
       ORDER BY change_sequence LIMIT ${limit}`;
     return rows.map(toDecisionRecord);
   });
@@ -464,9 +475,7 @@ export const decisionMutation = (messageId: string, input: DecisionInput, actor:
                 ${JSON.stringify(applied)})`;
           }),
         respond: Effect.gen(function* () {
-          const [row] = yield* sql<DecisionRow>`
-            SELECT id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied
-            FROM decisions WHERE id = ${id}`;
+          const [row] = yield* sql<DecisionRow>`SELECT ${sql.literal(DECISION_COLUMNS)} FROM decisions WHERE id = ${id}`;
           return {
             decision: toDecisionRecord(row!),
             message: { ...(yield* readStateBody(messageId)), labels: yield* readLabels(messageId) },

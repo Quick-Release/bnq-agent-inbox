@@ -5,13 +5,14 @@
  * the exact daily act budget and the act audit.
  */
 import { env, runInDurableObject } from "cloudflare:test";
+import { exports } from "cloudflare:workers";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { describe, expect, it, vi } from "vitest";
 import {
   actableInbox, deliver, readState, SENDER, sendWith, setStateHttp, setStateMcp, setStateMcpRequest, type StateCall,
-  stateRequest, toolErrorOf,
+  decisionRequest, labelsRequest, stateRequest, toolErrorOf,
 } from "./agent-act-helpers.ts";
 import { LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
 import { agent, newInbox, ok } from "./agent-test-helpers.ts";
@@ -178,6 +179,25 @@ describe("idempotency keys", () => {
       expect(await response.text()).toBe('{"_tag":"InvalidIdempotencyKey","code":"invalid_idempotency_key"}');
     }
     expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "new", version: 0 });
+  });
+});
+
+describe("the order of an act's checks", () => {
+  it("answers 404 to a principal without a grant whatever Idempotency-Key it sends, on every act endpoint", async () => {
+    const { inbox, messageId, org } = await actableInbox();
+    const stranger = await agent(org);
+    const call = { token: stranger.token, inboxId: inbox.id, messageId };
+    for (const key of ["has space", '"unterminated', "fine-key"]) {
+      for (const request of [
+        stateRequest({ ...call, state: "processed", key }),
+        labelsRequest({ ...call, add: ["x"], key }),
+        decisionRequest({ ...call, body: { summary: "s" }, key }),
+      ]) {
+        const response = await exports.default.fetch(request);
+        expect({ key, url: request.url, status: response.status, body: await response.text() })
+          .toEqual({ key, url: request.url, status: 404, body: '{"_tag":"NotFound","code":"not_found"}' });
+      }
+    }
   });
 });
 
@@ -457,6 +477,27 @@ describe("idempotency retention", () => {
       expect(await again.json()).toEqual({ id: messageId, agent_state: "processed", version: 3, replayed: false });
       // A different request under the expired key is no longer a reuse.
       expect((await setStateHttp({ ...call, key: "other", state: "new" })).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts an expired key even while more than one sweep batch of older expired keys waits", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const call = { token: actor.token, inboxId: inbox.id, messageId, state: "processed", key: "reused-after-expiry" };
+    expect((await setStateHttp(call)).status).toBe(200);
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      for (let i = 0; i < 60; i++) {
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `older-${i}`);
+      }
+    });
+    vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1_000);
+    try {
+      const again = await setStateHttp({ ...call, state: "ignored" });
+      expect(again.status).toBe(200);
+      expect(await again.json()).toEqual({ id: messageId, agent_state: "ignored", version: 2, replayed: false });
+      expect((await setStateHttp({ ...call, state: "ignored" })).headers.get("idempotency-replayed")).toBe("true");
     } finally {
       vi.useRealTimers();
     }

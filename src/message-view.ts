@@ -60,8 +60,13 @@ export const AgentAttachment = Schema.Struct({
 
 const Verdict = Schema.Literals(["dmarc_pass", "aligned_no_dmarc"]);
 
-/** The shared agent state of a delivered message (spec #36). */
+/**
+ * The shared agent state of a delivered message, **Message state** in the
+ * glossary (spec #36, ADR 0009); every delivery and release starts at `new`.
+ * The single source of the type (ADR 0003); `1_init`'s CHECK repeats the list.
+ */
 export const AgentState = Schema.Literals(["new", "processed", "ignored", "needs_human"]);
+export type AgentState = typeof AgentState.Type;
 
 /**
  * An agent label with its provenance: written by an agent, never by the
