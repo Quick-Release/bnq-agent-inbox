@@ -57,6 +57,7 @@ for (const version of [MODERN, LEGACY]) {
   r = await L.request(R, "tools/call", { name: "search_messages", arguments: { inboxId: I, q: "pelican" } });
   const hit = tool(r)?.messages?.[0];
   check(`[${tag}] search_messages`, r.status === 200 && tool(r)?.messages?.length === 1, `${r.status} ${r.ms}ms ${tool(r)?.messages?.length} hit(s)`);
+  if (hit === undefined) continue; // the rest of this lane needs a message
   r = await L.request(R, "tools/call", { name: "get_message", arguments: { inboxId: I, messageId: hit.id } });
   check(`[${tag}] get_message`, r.status === 200 && !r.json?.result?.isError && tool(r)?.id === hit.id, `${r.status} ${r.ms}ms subject ${JSON.stringify(tool(r)?.untrusted?.subject?.value)}`);
   r = await L.request(R, "tools/call", { name: "messages_since", arguments: { inboxId: I } });

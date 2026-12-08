@@ -30,6 +30,10 @@ check("feed (two pages)", r.status === 200 && r.data.has_more === true && page2.
   `${r.status} ${r.ms}ms page 1 ${r.data.messages?.length} (has_more ${r.data.has_more}), page 2 ${page2.data.messages?.length} (has_more ${page2.data.has_more}) seq ${JSON.stringify([...r.data.messages, ...page2.data.messages].map((m) => m.delivery_sequence))}`);
 const withAttachment = messages.find((m) => m.attachment_count > 0);
 const plain = messages.find((m) => /pelican/.test(m.untrusted.subject.value));
+if (withAttachment === undefined || plain === undefined) {
+  check("expected test mail present", false, `attachment message ${withAttachment !== undefined}, pelican message ${plain !== undefined}`);
+  process.exit(1);
+}
 r = await call(R, "GET", `/v1/inboxes/${I}/messages/${withAttachment.id}`);
 const att = r.data.attachments?.[0];
 check("read message", r.status === 200 && att !== undefined, `${r.status} ${r.ms}ms text ${JSON.stringify(r.data.untrusted?.text?.value ?? r.data.text ?? "").slice(0, 80)}… attachment ${JSON.stringify(att)}`);

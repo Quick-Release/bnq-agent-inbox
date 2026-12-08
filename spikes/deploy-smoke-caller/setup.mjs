@@ -7,6 +7,7 @@ import { rpc } from "./rpc.mjs";
 
 const localPart = process.argv[2] ?? "smoke-agent-api";
 const project = process.env.SIGILLO_PROJECT;
+if (!project) { console.error("Set SIGILLO_PROJECT to the Sigillo project id"); process.exit(1); }
 const must = (step, res) => {
   if (!res.result?.ok) { console.error(step, JSON.stringify(res)); process.exit(1); }
   return res.result;

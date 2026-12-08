@@ -34,11 +34,19 @@ export default {
       return new Response("unauthorized", { status: 401 });
     }
     if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
-    const { method, ctx, input } = (await request.json()) as { method: string; ctx: unknown; input: unknown };
-    if (!METHODS.has(method)) return Response.json({ error: "unknown method" }, { status: 400 });
+    let body: { method?: unknown; ctx?: unknown; input?: unknown };
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return Response.json({ error: "invalid JSON" }, { status: 400 });
+    }
+    const { method, ctx, input } = body;
+    if (typeof method !== "string" || !METHODS.has(method)) return Response.json({ error: "unknown method" }, { status: 400 });
+    const target = env.PROVISIONING[method];
+    if (typeof target !== "function") return Response.json({ error: "method not bound" }, { status: 400 });
     const started = Date.now();
     try {
-      const result = await env.PROVISIONING[method]!(ctx, input);
+      const result = await target(ctx, input);
       return Response.json({ ms: Date.now() - started, result });
     } catch (error) {
       return Response.json({ ms: Date.now() - started, thrown: String(error) }, { status: 500 });
