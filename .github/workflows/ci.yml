@@ -1,7 +1,8 @@
 # Checks every push and pull request; never deploys (ADR 0012). No secret and
 # no Cloudflare credential: tests run locally in workerd (wrangler.test.jsonc).
-# The production deploy guard (#63) will check, through `gh`, that the `check`
-# job of workflow `ci` passed for the commit it deploys: keep both names
+# The production deploy guard (#63) checks, through `gh`, that every check run
+# named `check` passed for the commit it deploys (it matches the job name
+# only): keep the job name, and name no job in another workflow `check`
 # (test/ci-workflow.test.ts).
 name: ci
 

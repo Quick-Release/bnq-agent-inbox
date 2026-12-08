@@ -39,18 +39,23 @@ export const recordErasure = (entry: ErasureEntry) =>
     yield* erasureInsert(sql, entry);
   });
 
-/** Deletes entries older than `cutoff`; returns how many. */
-export const pruneErasureLedger = (cutoff: number) =>
+/** Deletes the oldest entries before `cutoff`, at most `limit`; returns how many. */
+export const pruneErasureLedger = (cutoff: number, limit: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const pruned = yield* sql<{ id: number }>`DELETE FROM erasure_ledger WHERE at < ${cutoff} RETURNING id`;
+    const pruned = yield* sql<{ id: number }>`DELETE FROM erasure_ledger WHERE id IN (
+        SELECT id FROM erasure_ledger WHERE at < ${cutoff} ORDER BY at LIMIT ${limit})
+      RETURNING id`;
     return pruned.length;
   });
 
 /**
- * The scheduled run's ledger job: entries older than `erasureLedgerDays`
- * before `now` go. Self-contained, so the control-plane prune job can call it
- * as one of its steps.
+ * The scheduled run's ledger job, run on its own: entries older than
+ * `erasureLedgerDays` before `now` go, at most `rowsPerRun` per run like the
+ * other retention steps.
  */
 export const pruneExpiredErasures = (now: number, env: Env): Promise<number> =>
-  Effect.runPromise(pruneErasureLedger(now - env.RETENTION_LIMITS.erasureLedgerDays * DAY_MS).pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  Effect.runPromise(
+    pruneErasureLedger(now - env.RETENTION_LIMITS.erasureLedgerDays * DAY_MS, env.RETENTION_LIMITS.rowsPerRun)
+      .pipe(Effect.provide(ControlLayer(env.CONTROL))),
+  );

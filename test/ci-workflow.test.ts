@@ -3,9 +3,10 @@ import workflow from "../.github/workflows/ci.yml?raw";
 
 /**
  * CI checks every push and pull request and never deploys (ADR 0012). The
- * production deploy guard (#63) will ask `gh` whether the `check` run of the
- * `ci` workflow passed for the commit it deploys, so those two names are a
- * contract. The rest is pinned only as far as the ticket asks.
+ * production deploy guard (#63) asks `gh` whether every check run named
+ * `check` passed for the commit it deploys (`CI_CHECK_NAME`), so the job name
+ * is a contract; the workflow name is pinned with it so the two stay found
+ * together. The rest is pinned only as far as the ticket asks.
  */
 const withoutComments = workflow.replace(/\s*#.*$/gm, "");
 

@@ -39,3 +39,16 @@ export const stateBackend = (env: Readonly<Record<string, string | undefined>>):
   if (value === "local" || value === "cloudflare") return value;
   throw new Error(`BNQ_AGENT_INBOX_STATE must be 'local' or 'cloudflare', not '${value}'`);
 };
+
+/**
+ * Stages that may still deploy from local state: `skeleton`, until its state
+ * is moved. Every other stage starts on the Cloudflare store (ADR 0012).
+ */
+const LOCAL_STATE_STAGES: ReadonlyArray<string> = ["skeleton"];
+
+/** Throws when `stage` would deploy from local state it is not allowed. */
+export const checkStateBackend = (stage: string, backend: StateBackend): void => {
+  if (backend === "local" && !LOCAL_STATE_STAGES.includes(stage)) {
+    throw new Error(`Refusing to deploy ${stage} on local Alchemy state: set BNQ_AGENT_INBOX_STATE=cloudflare (ADR 0012)`);
+  }
+};
