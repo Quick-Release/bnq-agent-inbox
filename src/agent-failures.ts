@@ -12,6 +12,7 @@
  * arguments).
  */
 import { Schema } from "effect";
+import { AgentState } from "./message-view.ts";
 
 /**
  * `404 not_found`: one answer for an inbox without a read grant, an unknown
@@ -22,6 +23,15 @@ export class NotFound extends Schema.Error<NotFound>("bnq/agent/NotFound")({
   _tag: Schema.tag("NotFound"),
   code: Schema.tag("not_found"),
 }, { description: "Not Found", httpApiStatus: 404 }) {}
+
+/**
+ * `400 bad_cursor`: a page cursor that is malformed, or was issued for
+ * another inbox, another kind of query or other filters (`agent-cursor.ts`).
+ */
+export class BadCursor extends Schema.Error<BadCursor>("bnq/agent/BadCursor")({
+  _tag: Schema.tag("BadCursor"),
+  code: Schema.tag("bad_cursor"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}
 
 /**
  * `403 insufficient_scope`: the principal can read the inbox but holds no
@@ -52,7 +62,7 @@ export class InvalidIdempotencyKey extends Schema.Error<InvalidIdempotencyKey>("
 export class VersionMismatch extends Schema.Error<VersionMismatch>("bnq/agent/VersionMismatch")({
   _tag: Schema.tag("VersionMismatch"),
   code: Schema.tag("version_mismatch"),
-  agent_state: Schema.Literals(["new", "processed", "ignored", "needs_human"]),
+  agent_state: AgentState,
   version: Schema.Int,
 }, { description: "Conflict", httpApiStatus: 409 }) {}
 
