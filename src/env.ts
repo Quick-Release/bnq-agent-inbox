@@ -37,6 +37,14 @@ export interface IdentityLimits {
   readonly lastUsedWriteIntervalSeconds: number;
 }
 
+/** Agent acts (spec #36): one service-wide default for every inbox. */
+export interface AgentActionLimits {
+  /** Exact budget of applied acts per principal per inbox per UTC day; replays, no-ops and failures spend none. */
+  readonly dailyActsPerPrincipal: number;
+  /** How long a successful act's idempotency key replays it. */
+  readonly idempotencyRetentionSeconds: number;
+}
+
 export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
@@ -51,12 +59,18 @@ export interface Env {
   readonly INBOX: DurableObjectNamespace<InboxDO>;
   /** The deletion Workflow (ADR 0005), in the EU jurisdiction; instance id = inbox id. */
   readonly INBOX_DELETION: Workflow<InboxDeletionParams>;
+  /**
+   * The agent API's HTTPS hostname, serving `/v1` and `/mcp` (spec #36): the
+   * MCP handler refuses any other `Host`. Production: `agent-inbox.bnq.pt`.
+   */
+  readonly AGENT_HOSTNAME: string;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
   readonly DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
+  readonly AGENT_ACTION_LIMITS: AgentActionLimits;
   /**
    * DNS-over-HTTPS resolver (JSON API) for the host check on new addresses
    * (ADR 0001). Bound only in tests, to a fake; when absent the Worker asks

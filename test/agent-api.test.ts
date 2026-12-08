@@ -7,21 +7,10 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
-import type { ProvisioningResult } from "../src/contract/provisioning.ts";
 import worker from "../src/index.ts";
 import { newToken } from "../src/token.ts";
-import { inboxIdOf } from "./mail-test-helpers.ts";
-import { organization, TEST_PURPOSE, type TestOrganization } from "./provisioning-test-helpers.ts";
-
-const CHALLENGE = 'Bearer realm="bnq-agent-inbox", error="invalid_token"';
-
-const ok = <R extends ProvisioningResult<object>>(result: R): Extract<R, { readonly ok: true }> => {
-  if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.error)}`);
-  return result as Extract<R, { readonly ok: true }>;
-};
-
-/** A client IP per test, so the failed-authentication limit of one test never touches another. */
-const freshIp = () => `198.51.100.${Math.floor(Math.random() * 250) + 1}-${crypto.randomUUID()}`;
+import { agent, CHALLENGE, freshIp, freshOrganization, newInbox, ok } from "./agent-test-helpers.ts";
+import { TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 const request = (path: string, init: { readonly token?: string; readonly authorization?: string; readonly ip?: string } = {}) =>
   new Request(`https://agents.example.test${path}`, {
@@ -46,19 +35,6 @@ const expectChallenge = async (response: Response) => {
   expect(response.status).toBe(401);
   expect(response.headers.get("www-authenticate")).toBe(CHALLENGE);
   return response.text();
-};
-
-const freshOrganization = () => organization(`org-${crypto.randomUUID()}`);
-
-const newInbox = async (org: TestOrganization) => {
-  const localPart = `agent-${crypto.randomUUID().slice(0, 8)}`;
-  return { id: inboxIdOf(await org.createInbox(localPart)), address: `${localPart}@example.test` };
-};
-
-const agent = async (org: TestOrganization) => {
-  const principalId = ok(await org.createPrincipal("agent")).principal.principalId;
-  const issued = ok(await org.issueCredential(principalId));
-  return { principalId, token: issued.token, keyId: issued.credential.keyId };
 };
 
 describe("agent front door", () => {

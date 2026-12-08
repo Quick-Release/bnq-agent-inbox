@@ -1,34 +1,75 @@
 /**
  * The agent HTTP API (ADR 0006): an Effect `HttpApi` behind a bearer security
- * middleware that calls the shared `authenticate()` and provides the
- * principal to handlers. The principal comes only from the credential, never
- * from the request body or query. Shape from spike 0005
+ * middleware that calls the shared request gate (`agent-gate.ts`, also in
+ * front of MCP) and provides the principal to handlers. Handlers call the
+ * shared operations (`agent-operations.ts`) with the same schemas MCP uses.
+ * The principal comes only from the credential, never from the request body
+ * or query. Shape from spike 0005
  * (`spikes/identity/http-api.ts`).
  *
  * Limits: failed authentications are counted per client IP, and an IP over
  * that limit is refused before any D1 read. Each endpoint charges its read
  * or act budget per principal. Over a limit: `429` with `Retry-After`.
  */
-import { Context, Effect, Layer, Redacted, Schema } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiError from "effect/http-api/HttpApiError";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
+import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
-import * as SqlClient from "effect/sql/SqlClient";
-import { authenticate, type AgentPrincipal } from "./authenticate.ts";
-import { ControlLayer } from "./control.ts";
+import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
+import { ACT_FAILURES, parseIdempotencyKeyHeader, requireActGrant } from "./agent-acts.ts";
+import {
+  BadCursor,
+  DailyBudgetExhausted,
+  InvalidIdempotencyKey,
+  InvalidSupersedes,
+  LabelLimitExceeded,
+  NotFound,
+  RangeNotSatisfiable,
+} from "./agent-failures.ts";
+import {
+  AttachmentIndex,
+  callInbox,
+  changeLabels,
+  DecisionData,
+  DecisionId,
+  DecisionLabels,
+  DecisionSummary,
+  ExpectedVersion,
+  getInbox,
+  getMessage,
+  GetMessageInput,
+  InboxId,
+  isLabelEdit,
+  LabelNames,
+  listDecisions,
+  ListDecisionsInput,
+  listInboxes,
+  listMessages,
+  ListMessagesInput,
+  MessageId,
+  messagesSince,
+  MessagesSinceInput,
+  recordDecision,
+  searchMessages,
+  SearchMessagesInput,
+  requireGrant,
+  setState,
+  SetStateInput,
+} from "./agent-operations.ts";
+import { attachmentResponse } from "./attachment-download.ts";
+import { parseRange } from "./byte-range.ts";
+import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log } from "./log.ts";
-
-/** Every rate-limit window is 60 s, so this is never too short (research note §6). */
-const RETRY_AFTER_SECONDS = 60;
-const CHALLENGE = 'Bearer realm="bnq-agent-inbox", error="invalid_token"';
 
 /** The request's `ExecutionContext`, for work that may finish after the response. */
 export class RequestContext extends Context.Service<RequestContext, ExecutionContext>()("bnq/agent-api/RequestContext") {}
@@ -45,58 +86,179 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization, { pr
   { error: [HttpApiError.Unauthorized, TooManyRequests], security: { bearer: HttpApiSecurity.bearer } },
 ) {}
 
-const GrantScope = Schema.Literals(["read", "act"]);
-
-const AgentInbox = Schema.Struct({
-  id: Schema.String,
-  address: Schema.String,
-  purpose: Schema.String,
-  status: Schema.Literals(["active", "paused"]),
-  scopes: Schema.Array(GrantScope),
-});
+/**
+ * An act's `Idempotency-Key`: a bare key or a quoted Structured Field string,
+ * parsed in the handler after the grant check (`actKey`).
+ */
+const ACT_HEADERS = { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) };
 
 class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("listInboxes", "/v1/inboxes", {
-      success: Schema.Struct({ inboxes: Schema.Array(AgentInbox) }),
+      success: listInboxes.output,
       error: TooManyRequests,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("getInbox", "/v1/inboxes/:inboxId", {
+      params: { inboxId: InboxId },
+      success: getInbox.output,
+      error: [NotFound, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("feed", "/v1/inboxes/:inboxId/feed", {
+      params: { inboxId: InboxId },
+      query: { cursor: MessagesSinceInput.fields.cursor, limit: MessagesSinceInput.fields.limit },
+      success: messagesSince.output,
+      error: [NotFound, BadCursor, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listMessages", "/v1/inboxes/:inboxId/messages", {
+      params: { inboxId: InboxId },
+      query: {
+        cursor: ListMessagesInput.fields.cursor,
+        limit: ListMessagesInput.fields.limit,
+        state: ListMessagesInput.fields.state,
+        from: ListMessagesInput.fields.from,
+        delivered_after: ListMessagesInput.fields.deliveredAfter,
+        delivered_before: ListMessagesInput.fields.deliveredBefore,
+        has_attachments: ListMessagesInput.fields.hasAttachments,
+        message_id: ListMessagesInput.fields.messageId,
+        label: ListMessagesInput.fields.label,
+        changed_since: ListMessagesInput.fields.changedSince,
+      },
+      success: listMessages.output,
+      error: [NotFound, BadCursor, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("searchMessages", "/v1/inboxes/:inboxId/search", {
+      params: { inboxId: InboxId },
+      query: {
+        q: SearchMessagesInput.fields.q,
+        in: SearchMessagesInput.fields.in,
+        sort: SearchMessagesInput.fields.sort,
+        cursor: SearchMessagesInput.fields.cursor,
+        limit: SearchMessagesInput.fields.limit,
+      },
+      success: searchMessages.output,
+      error: [NotFound, BadCursor, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("getMessage", "/v1/inboxes/:inboxId/messages/:messageId", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      query: { text_offset: GetMessageInput.fields.textOffset, text_limit: GetMessageInput.fields.textLimit },
+      success: getMessage.output,
+      error: [NotFound, TooManyRequests],
+    }),
+  )
+  .add(
+    // Served raw (spike 0006): `200` streams; a second streaming success is
+    // refused at construction, so the `206` is declared buffered.
+    HttpApiEndpoint.get("getAttachment", "/v1/inboxes/:inboxId/messages/:messageId/attachments/:index", {
+      params: { inboxId: InboxId, messageId: MessageId, index: AttachmentIndex },
+      success: [
+        HttpApiSchema.StreamUint8Array({ contentType: "application/octet-stream" }),
+        Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "application/octet-stream" }), HttpApiSchema.status(206)),
+      ],
+      error: [NotFound, RangeNotSatisfiable, TooManyRequests],
+      }),
+    )
+    .add(
+    HttpApiEndpoint.post("setState", "/v1/inboxes/:inboxId/messages/:messageId/state", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: ACT_HEADERS,
+      payload: Schema.Struct({ state: SetStateInput.fields.state, expected_version: Schema.optionalKey(ExpectedVersion) }),
+      success: setState.output,
+      error: [...ACT_FAILURES, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("changeLabels", "/v1/inboxes/:inboxId/messages/:messageId/labels", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: ACT_HEADERS,
+      // Up to 20 names each; at least one name, none both added and removed.
+      payload: Schema.Struct({ add: Schema.optionalKey(LabelNames), remove: Schema.optionalKey(LabelNames) }).check(
+        Schema.makeFilter((edit) => isLabelEdit(edit.add ?? [], edit.remove ?? []) || "add or remove a label, never both at once"),
+      ),
+      success: changeLabels.output,
+      error: [...ACT_FAILURES, LabelLimitExceeded, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("recordDecision", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: ACT_HEADERS,
+      payload: Schema.Struct({
+        summary: DecisionSummary,
+        data: Schema.optionalKey(DecisionData),
+        supersedes: Schema.optionalKey(DecisionId),
+        state: Schema.optionalKey(SetStateInput.fields.state),
+        labels: Schema.optionalKey(DecisionLabels),
+        expected_version: Schema.optionalKey(ExpectedVersion),
+      }),
+      // A replay answers `201` too: the stored success, as first sent.
+      success: recordDecision.output.pipe(HttpApiSchema.status(201)),
+      error: [...ACT_FAILURES, LabelLimitExceeded, InvalidSupersedes, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listDecisions", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      query: { cursor: ListDecisionsInput.fields.cursor, limit: ListDecisionsInput.fields.limit },
+      success: listDecisions.output,
+      error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
   .middleware(Authorization) {}
 
 export class AgentApi extends HttpApi.make("agent").add(Inboxes) {}
 
-interface GrantedInboxRow {
-  readonly id: string;
-  readonly local_part: string;
-  readonly purpose: string;
-  readonly status: "active" | "paused";
-}
-
-/**
- * Address, purpose and status of the inboxes the principal's grants reach.
- * The grants come from `authenticate()`, which already left out deleted and
- * half-created inboxes; the same conditions are repeated here in case one
- * was deleted in between.
- */
-const grantedInboxes = (principal: AgentPrincipal) =>
-  Effect.gen(function* () {
-    if (principal.grants.length === 0) return [];
-    const sql = yield* SqlClient.SqlClient;
-    return yield* sql<GrantedInboxRow>`SELECT i.id, a.local_part, i.purpose, i.status
-      FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
-      WHERE ${sql.in("i.id", principal.grants.map((grant) => grant.inboxId))}
-        AND i.organization_id = ${principal.organizationId}
-        AND i.provisioned_at IS NOT NULL AND i.status != 'deleted'
-      ORDER BY i.created_at, i.id`;
-  });
+/** The read counters' operation name for a download (HTTP only: MCP serves no bytes). */
+const DOWNLOAD_ATTACHMENT = "download_attachment";
 
 /** Charges one request to the principal's budget; `429` when it is spent. */
 const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
   Effect.gen(function* () {
-    const { success } = yield* Effect.promise(() => limiter.limit({ key: principal.principalId }));
-    if (!success) return yield* new TooManyRequests({});
+    if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal)))) return yield* new TooManyRequests({});
   });
+
+/**
+ * An act request's decoded `Idempotency-Key`. The grant is checked first
+ * (`404` without read, `403` without act), so the error depends on the
+ * caller's access before the bytes it sent; then a malformed key is `400
+ * invalid_idempotency_key`. (A missing or over-long header fails the
+ * endpoint's schema first, like any bad input.) The act operation repeats
+ * the full check (charge, then scope).
+ */
+const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
+  Effect.gen(function* () {
+    yield* requireActGrant(principal, inboxId);
+    const key = parseIdempotencyKeyHeader(header);
+    return key === undefined ? yield* new InvalidIdempotencyKey() : key;
+  });
+
+/**
+ * The fields that are set, for an operation input whose optional keys may
+ * not be `undefined` (`Schema.optionalKey`): decoded query fields that were
+ * absent are left out.
+ */
+const present = <T extends Record<string, unknown>>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T as undefined extends T[K] ? never : K]: T[K];
+  } & { [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined> };
+
+const setResponseHeader = (name: string, value: string) =>
+  HttpEffect.appendPreResponseHandler((_request, response) => Effect.succeed(HttpServerResponse.setHeader(response, name, value)));
+
+/** A daily budget refusal's `Retry-After` runs to UTC midnight (the wrapper's default 60 is the burst binding's). */
+const withActHeaders = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.tapError((error) =>
+    error instanceof DailyBudgetExhausted ? setResponseHeader("retry-after", String(error.retry_after_seconds)) : Effect.void
+  ));
 
 const InboxesLive = (env: Env) =>
   HttpApiBuilder.group(AgentApi, "inboxes", (handlers) =>
@@ -104,85 +266,134 @@ const InboxesLive = (env: Env) =>
       Effect.gen(function* () {
         const principal = yield* CurrentPrincipal;
         yield* charge(env.AGENT_READ_LIMIT, principal);
-        const rows = yield* grantedInboxes(principal).pipe(Effect.provide(ControlLayer(env.CONTROL)), Effect.orDie);
-        const scopes = new Map(principal.grants.map((grant) => [grant.inboxId, grant.scopes]));
-        return {
-          inboxes: rows.map((row) => ({
-            id: row.id,
-            address: `${row.local_part}@${env.MAIL_DOMAIN}`,
-            purpose: row.purpose,
-            status: row.status,
-            scopes: scopes.get(row.id) ?? [],
-          })),
-        };
-      })),
+        return yield* listInboxes.run({}, { principal, env });
+      }))
+      .handle("getInbox", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* getInbox.run(params, { principal, env });
+        }))
+      .handle("feed", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* messagesSince.run({ ...params, ...present(query) }, { principal, env });
+        }))
+      .handle("listMessages", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* listMessages.run({
+            ...params,
+            ...present({
+              cursor: query.cursor,
+              limit: query.limit,
+              state: query.state,
+              from: query.from,
+              deliveredAfter: query.delivered_after,
+              deliveredBefore: query.delivered_before,
+              hasAttachments: query.has_attachments,
+              messageId: query.message_id,
+              label: query.label,
+              changedSince: query.changed_since,
+            }),
+          }, { principal, env });
+        }))
+      .handle("searchMessages", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* searchMessages.run({ ...params, ...present(query) }, { principal, env });
+        }))
+      .handle("getMessage", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* getMessage.run({
+            ...params,
+            ...present({ textOffset: query.text_offset, textLimit: query.text_limit }),
+          }, { principal, env });
+        }))
+      .handleRaw("getAttachment", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const range = parseRange(request.headers["range"]);
+          yield* requireGrant(principal, params.inboxId, "read");
+          const opened = yield* callInbox(env, params.inboxId, (inbox) =>
+            inbox.openAttachment(params.messageId, params.index, range, {
+              principalId: principal.principalId,
+              operation: DOWNLOAD_ATTACHMENT,
+            }));
+          if (opened === null) return yield* new NotFound();
+          const response = yield* Effect.promise(() => attachmentResponse(env.MAIL, opened));
+          if (response === null) return yield* new NotFound();
+          return HttpServerResponse.raw(response);
+        }))
+      .handle("setState", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
+          const result = yield* setState.run({
+            ...params,
+            state: payload.state,
+            ...present({ expectedVersion: payload.expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("changeLabels", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
+          const result = yield* changeLabels.run({
+            ...params,
+            add: payload.add ?? [],
+            remove: payload.remove ?? [],
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("recordDecision", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"]);
+          const { expected_version, ...decision } = payload;
+          const result = yield* recordDecision.run({
+            ...params,
+            ...decision,
+            ...present({ expectedVersion: expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("listDecisions", ({ params, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* listDecisions.run({ ...params, ...present(query) }, { principal, env });
+        })),
   );
 
-/**
- * Client IPs over the failed-authentication limit, until when. The Rate
- * Limiting binding cannot be read without counting a request, so this is
- * what lets a blocked IP be refused before D1. Per isolate, like the
- * binding's own per-location counts it follows. Not a credential cache:
- * a token's validity is always read from D1.
- */
-const blockedUntil = new Map<string, number>();
-const MAX_BLOCKED = 10_000;
-
-const isBlocked = (ip: string, now: number) => {
-  const until = blockedUntil.get(ip);
-  if (until === undefined) return false;
-  if (until > now) return true;
-  blockedUntil.delete(ip);
-  return false;
-};
-
-const block = (ip: string, now: number) => {
-  if (blockedUntil.size >= MAX_BLOCKED) {
-    for (const [key, until] of blockedUntil) if (until <= now) blockedUntil.delete(key);
-    // Evict the oldest blocks, never all of them: a clear would let an
-    // attacker rotating addresses wipe its own blocks.
-    for (const key of blockedUntil.keys()) {
-      if (blockedUntil.size < MAX_BLOCKED) break;
-      blockedUntil.delete(key);
-    }
-  }
-  blockedUntil.delete(ip);
-  blockedUntil.set(ip, now + RETRY_AFTER_SECONDS * 1000);
-};
-
+/** The shared gate (`agent-gate.ts`), with its failures as this API's declared errors. */
 const AuthorizationLive = (env: Env) =>
   Layer.succeed(Authorization)({
-    bearer: (httpEffect, { credential }) =>
+    bearer: (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const ctx = yield* Effect.serviceOption(RequestContext).pipe(
           Effect.flatMap((option) => option._tag === "Some" ? Effect.succeed(option.value) : Effect.die("agent API called without its ExecutionContext")),
         );
-        // Cloudflare sets this on every request from the internet. Without it
-        // (only internal callers) there is no address to count failures
-        // against, and one shared bucket would let one caller lock out all.
-        const ip = request.headers["cf-connecting-ip"];
-        const now = Date.now();
-        if (ip !== undefined && isBlocked(ip, now)) return yield* new TooManyRequests({});
-
-        const result = yield* Effect.promise(() =>
-          authenticate(env.CONTROL, Redacted.value(credential), {
-            now,
-            lastUsedWriteIntervalMs: env.IDENTITY_LIMITS.lastUsedWriteIntervalSeconds * 1000,
-            background: (promise) => ctx.waitUntil(promise),
-          }),
+        const gate = yield* Effect.promise(() =>
+          authenticateRequest({ authorization: request.headers["authorization"], clientIp: request.headers["cf-connecting-ip"] }, env, ctx)
         );
-        if (!result.ok) {
-          log("agent_auth_failed", { reason: result.reason });
-          if (ip === undefined) return yield* new HttpApiError.Unauthorized();
-          const { success } = yield* Effect.promise(() => env.AUTH_FAIL_LIMIT.limit({ key: ip }));
-          if (!success) {
-            block(ip, now);
-            return yield* new TooManyRequests({});
-          }
-          return yield* new HttpApiError.Unauthorized();
-        }
-        return yield* Effect.provideService(httpEffect, CurrentPrincipal, result.principal);
+        if (!gate.ok) return yield* gate.failure === "unauthorized" ? new HttpApiError.Unauthorized() : new TooManyRequests({});
+        return yield* Effect.provideService(httpEffect, CurrentPrincipal, gate.principal);
       }),
   });
 

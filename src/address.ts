@@ -58,6 +58,9 @@ const RESERVED_NAMES: ReadonlyArray<string> = [
   // too short to be a local part). The DNS check catches them too; listing
   // them keeps them reserved if a record is ever removed.
   "docs", "provider", "logs", "monitoring-issue-promoter", "unsafe",
+  // This service's own planned hosts: the agent HTTP API and MCP endpoint
+  // (`agent-inbox.bnq.pt`, spec #36). Reserved before the hostname is bound.
+  "agent-inbox",
 ];
 
 /**
