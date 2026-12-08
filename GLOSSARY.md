@@ -135,7 +135,7 @@ What a **grant** allows: `read` (list, search, read) or `act` (change state, lab
 An attachment whose type can run or hide content (executable, macro document, archive, HTML, SVG); labelled, never blocked, never opened by us.
 
 **Message state**:
-A **delivered** message's shared disposition for agents: `new`, `processed`, `ignored` or `needs_human`, any to any. Every delivery and **release** starts at `new`. Distinct from **delivered**/**quarantined**.
+A **delivered** message's shared disposition for agents: `new`, `processed`, `ignored` or `needs_human`, any to any. Every delivery and **release** starts at `new`. Distinct from **delivered**/**quarantined**. The API calls it `agent_state` (filter `state`, act `set_state`), and the code `AgentState`, so it never reads as the message's delivery state.
 _Avoid_: Status, seen, read
 
 **Act**:
