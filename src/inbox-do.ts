@@ -1378,11 +1378,13 @@ export class InboxDO extends DurableObject<Env> {
    * One attachment of a delivered message, with its storage key, for an
    * agent's download, and the bytes `range` selects of it. A download that
    * will be served is counted and recorded as the reader's attachment access
-   * in the same transaction. Null when the message is unknown or quarantined
-   * or has no attachment at `index`, without accounting.
+   * once R2 is confirmed to still hold its bytes, in a second transaction
+   * that checks the message again (no R2 call inside a transaction). Null
+   * when the message is unknown or quarantined, has no attachment at
+   * `index`, or its bytes are gone, without accounting.
    */
-  openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
-    return this.#run(Effect.gen(function* () {
+  async openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
+    const opened = await this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const attachment = yield* deliveredAttachment(messageId, index);
@@ -1392,14 +1394,22 @@ export class InboxDO extends DurableObject<Env> {
           : range.kind === "single"
           ? resolveRange(range.range, attachment.size) ?? "unsatisfiable"
           : "unsatisfiable";
-        if (served !== "unsatisfiable") {
-          const now = Date.now();
-          yield* countRead(reader, now);
-          yield* recordAccess(messageId, reader.principalId, "attachment", now);
-        }
         return { attachment, range: served };
       }));
     }));
+    if (opened === null || opened.range === "unsatisfiable") return opened;
+    if ((await this.env.MAIL.head(opened.attachment.r2_key)) === null) return null;
+    const counted = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        if ((yield* deliveredAttachment(messageId, index)) === null) return false;
+        const now = Date.now();
+        yield* countRead(reader, now);
+        yield* recordAccess(messageId, reader.principalId, "attachment", now);
+        return true;
+      }));
+    }));
+    return counted ? opened : null;
   }
 
   /**
