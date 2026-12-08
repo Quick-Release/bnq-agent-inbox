@@ -1,8 +1,9 @@
-import { createExecutionContext, env } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Env } from "../src/env.ts";
 import { ProvisioningEntrypoint } from "../src/provisioning.ts";
 import { acceptAndConsume, authenticatedMime, createAllowlistedInbox, inboxIdOf, mime, withBudget, withQuota } from "./mail-test-helpers.ts";
+import { actableInbox, deliver, setStateHttp } from "./agent-act-helpers.ts";
 import { contextFor, notFound, orgA, orgB } from "./provisioning-test-helpers.ts";
 
 /**
@@ -29,6 +30,7 @@ describe("getInboxStatus", () => {
       quarantine: { messages: 0, bytes: 0, budget: { messages: quarantineBudget.messages, bytes: quarantineBudget.bytes } },
       overQuota: false,
       lastDeliveredAt: null,
+      needsHuman: 0,
     });
   });
 
@@ -51,6 +53,7 @@ describe("getInboxStatus", () => {
       quarantine: { messages: 1, bytes: byteLength(quarantined), budget: { messages: 10, bytes: 1024 * 1024 } },
       overQuota: false,
       lastDeliveredAt: expect.any(Number),
+      needsHuman: 0,
     });
     const lastDeliveredAt = (status as { lastDeliveredAt: number }).lastDeliveredAt;
     expect(lastDeliveredAt).toBeGreaterThanOrEqual(before);
@@ -106,5 +109,52 @@ describe("getInboxStatus", () => {
     const rows = (await env.CONTROL.prepare("SELECT method, target_type, target_id, outcome, details FROM control_audit WHERE request_id = ?")
       .bind(ctx.requestId).all()).results;
     expect(rows).toEqual([{ method: "getInboxStatus", target_type: "inbox", target_id: inboxId, outcome: "ok", details: null }]);
+  });
+
+  it("counts delivered mail currently in needs_human, following state changes", async () => {
+    const { org, inbox, actor, messageId: first } = await actableInbox();
+    const second = await deliver(inbox.address, "Second");
+    const setState = async (messageId: string, state: string) =>
+      expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state })).status).toBe(200);
+    const needsHuman = async () => (await org.getInboxStatus(inbox.id) as { needsHuman: number }).needsHuman;
+
+    expect(await needsHuman()).toBe(0);
+    await setState(first, "needs_human");
+    expect(await needsHuman()).toBe(1);
+    await setState(second, "needs_human");
+    expect(await needsHuman()).toBe(2);
+    await setState(first, "processed");
+    expect(await needsHuman()).toBe(1);
+    await setState(second, "ignored");
+    expect(await needsHuman()).toBe(0);
+  });
+
+  it("counts only its own inbox and never quarantined mail", async () => {
+    const a = await actableInbox();
+    const b = await actableInbox();
+    expect((await setStateHttp({ token: a.actor.token, inboxId: a.inbox.id, messageId: a.messageId, state: "needs_human" })).status).toBe(200);
+
+    const inboxId = await createAllowlistedInbox(orgA, "status-needs-human-quarantine");
+    const to = "status-needs-human-quarantine@example.test";
+    await acceptAndConsume(to, mime(to, "Unauthenticated", "attacker body"));
+    // No act reaches quarantined mail; pin the row's state directly so the count must exclude it.
+    await runInDurableObject(env.INBOX.getByName(inboxId), (_, state) => {
+      state.storage.sql.exec("UPDATE messages SET agent_state = 'needs_human' WHERE state = 'quarantined'");
+    });
+
+    expect(await a.org.getInboxStatus(a.inbox.id)).toMatchObject({ ok: true, needsHuman: 1 });
+    expect(await b.org.getInboxStatus(b.inbox.id)).toMatchObject({ ok: true, needsHuman: 0 });
+    expect(await orgA.getInboxStatus(inboxId)).toMatchObject({ ok: true, quarantine: { messages: 1 }, needsHuman: 0 });
+  });
+
+  it("exposes only counts once mail needs a human", async () => {
+    const { org, inbox, actor, messageId } = await actableInbox();
+    expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state: "needs_human" })).status).toBe(200);
+    const status = await org.getInboxStatus(inbox.id);
+    expect(Object.keys(status).sort()).toEqual(["delivered", "lastDeliveredAt", "needsHuman", "ok", "overQuota", "quarantine"]);
+    const json = JSON.stringify(status);
+    for (const text of [messageId, "Hello", "Body", "sender", "outside.test", actor.principalId, "needs_human"]) {
+      expect(json, text).not.toContain(text);
+    }
   });
 });

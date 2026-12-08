@@ -466,7 +466,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
-      const { delivered, quarantine, overQuota, lastDeliveredAt } = await inbox.stub.status();
+      const { delivered, quarantine, overQuota, lastDeliveredAt, needsHuman } = await inbox.stub.status();
       const { messages, bytes } = this.env.INGESTION_LIMITS.quarantineBudget;
       return {
         ok: true,
@@ -474,6 +474,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         quarantine: { messages: quarantine.messages, bytes: quarantine.bytes, budget: { messages, bytes } },
         overQuota,
         lastDeliveredAt,
+        needsHuman,
       };
     });
   }
