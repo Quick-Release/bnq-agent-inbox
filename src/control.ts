@@ -6,6 +6,7 @@ import { Data, Effect, Layer } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type { AuditCursorV1, AuditValueV1 } from "./contract/provisioning.ts";
+import { erasureInsert } from "./erasure-ledger.ts";
 import type { QuotaState } from "./inbox-do.ts";
 
 export class AddressTaken extends Data.TaggedError("AddressTaken")<{ readonly localPart: string }> {}
@@ -135,6 +136,7 @@ export interface InboxRow {
   readonly id: string;
   readonly organization_id: string;
   readonly local_part: string;
+  /** Empty once purged: the column is NOT NULL. */
   readonly purpose: string;
   readonly status: "active" | "paused" | "deleted";
   readonly created_at: number;
@@ -335,11 +337,10 @@ export const abandonedInboxes = (before: number) =>
       WHERE provisioned_at IS NULL AND status != 'deleted' AND created_at < ${before}`;
   });
 
-/** Deleted inboxes whose deletion Workflow has not finished its purge. */
-export const unpurgedInboxIds = Effect.gen(function* () {
+/** Deleted inboxes whose deletion Workflow has not finished its purge, with when each was deleted. */
+export const unpurgedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status = 'deleted' AND purged_at IS NULL`;
-  return rows.map(({ id }) => id);
+  return yield* sql<{ id: string; deleted_at: number }>`SELECT id, deleted_at FROM inboxes WHERE status = 'deleted' AND purged_at IS NULL`;
 });
 
 /** The organization a (possibly deleted) inbox belonged to, for the deletion Workflow's audit row. */
@@ -352,20 +353,27 @@ export const inboxOrganization = (inboxId: string) =>
   });
 
 /**
- * The last control-plane step of a deletion: drops the inbox's
- * reconciliation records (keys under its R2 prefix) and sets `purged_at`,
- * with an audit row of the purge's progress. Repeatable: a second call
- * changes nothing and writes no row.
+ * The last control-plane step of a deletion (ADR 0005, ADR 0010), one batch:
+ * drops the inbox's reconciliation records (keys under its R2 prefix) and
+ * dead letters, clears its purpose and sets `purged_at`, with an `inbox`
+ * erasure-ledger entry and an audit row of the purge's progress. Repeatable:
+ * a second call changes nothing and writes no entry or row.
  */
-export const markInboxPurged = (inboxId: string, prefix: string, now: number, audit: AuditRow) =>
+export const markInboxPurged = (inboxId: string, organizationId: string, prefix: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     // Keys under `<inboxId>/` sort between the prefix and the prefix with its
     // last character ('/') bumped to the next one ('0').
     const end = `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`;
-    const [, changed] = yield* d1.batch([
+    const [, , changed] = yield* d1.batch([
       d1`DELETE FROM reconciliation_attempts WHERE r2_key >= ${prefix} AND r2_key < ${end}`,
-      d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now} WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
+      // The dead-letter consumer stores each queued pointer, which names its inbox.
+      d1`DELETE FROM dead_letters WHERE json_extract(body, '$.inboxId') = ${inboxId}`,
+      // The purpose is emptied, not nulled: relaxing its NOT NULL means
+      // rebuilding `inboxes`, which addresses and grants reference.
+      d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now}, purpose = ''
+        WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
+      erasureInsert(d1, { at: now, organizationId, inboxId, kind: "inbox", messageIds: [] }, true),
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;

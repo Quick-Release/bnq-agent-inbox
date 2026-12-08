@@ -29,6 +29,8 @@ export interface RetentionLimits {
   readonly storageBackstopDays: number;
   /** Erasure-ledger entries are kept this long: past the platform's 30-day recovery window. */
   readonly erasureLedgerDays: number;
+  /** A deleted inbox still unpurged this long after its delete logs `inbox.deletion-overdue` on every scheduled run. */
+  readonly purgeOverdueHours: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */

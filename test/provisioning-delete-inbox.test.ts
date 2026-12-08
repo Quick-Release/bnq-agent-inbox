@@ -6,7 +6,7 @@
  */
 import { createExecutionContext, createScheduledController, env, introspectWorkflow, introspectWorkflowInstance, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ProvisioningResult } from "../src/contract/provisioning.ts";
 import type { Env } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
@@ -23,6 +23,14 @@ const ok = <R extends ProvisioningResult<object>>(result: R): Extract<R, { reado
   if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.error)}`);
   return result as Extract<R, { readonly ok: true }>;
 };
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** A Workflow binding that is down: no deletion run can start. */
+const unstartable = {
+  create: () => Promise.reject(new Error("workflows down")),
+  get: () => Promise.reject(new Error("workflows down")),
+} as unknown as Env["INBOX_DELETION"];
 
 const freshOrganization = () => organization(`org-${crypto.randomUUID()}`);
 const freshLocalPart = (stem: string) => `${stem}-${crypto.randomUUID().slice(0, 8)}`;
@@ -43,6 +51,21 @@ const storedState = (inboxId: string) =>
     ).toArray().map(({ name }) => name),
     alarm: await state.storage.getAlarm(),
   }));
+
+/** A dead letter as the dead-letter consumer records it: the queued pointer as JSON. */
+const deadLetter = (inboxId: string) =>
+  env.CONTROL.prepare("INSERT INTO dead_letters (queue, body, attempts, received_at) VALUES ('ingest-dlq', ?, 3, ?)").bind(JSON.stringify({
+    inboxId, localPart: "x", r2Key: `${inboxId}/m/raw.eml`, envelopeFrom: "a@example.test", envelopeTo: "x@example.test", rawSize: 1, receivedAt: Date.now(),
+  }), Date.now());
+
+/** The inboxes, among these, that still have dead letters. */
+const deadLetterInboxes = async (inboxIds: ReadonlyArray<string>) =>
+  [...new Set((await env.CONTROL.prepare("SELECT body FROM dead_letters").all<{ body: string }>()).results
+    .map(({ body }) => (JSON.parse(body) as { inboxId: string }).inboxId))].filter((id) => inboxIds.includes(id)).sort((a, b) => inboxIds.indexOf(a) - inboxIds.indexOf(b));
+
+const ledgerEntries = (inboxId: string) =>
+  env.CONTROL.prepare("SELECT at, organization_id, kind, message_ids FROM erasure_ledger WHERE inbox_id = ? ORDER BY id").bind(inboxId)
+    .all().then(({ results }) => results);
 
 const agentInboxes = async (token: string) => {
   const response = await exports.default.fetch(new Request("https://agents.example.test/v1/inboxes", {
@@ -135,6 +158,10 @@ describe("deleteInbox", () => {
     await env.CONTROL.batch([
       env.CONTROL.prepare("INSERT INTO reconciliation_attempts (r2_key, attempts, last_attempt_at) VALUES (?, 1, ?)").bind(`${inboxId}/m/raw.eml`, Date.now()),
       env.CONTROL.prepare("INSERT INTO reconciliation_attempts (r2_key, attempts, last_attempt_at) VALUES (?, 1, ?)").bind(`${neighbour}/m/raw.eml`, Date.now()),
+      // Dead letters of the inbox and of its neighbour, as the dead-letter consumer records them.
+      deadLetter(inboxId),
+      deadLetter(inboxId),
+      deadLetter(neighbour),
     ]);
     const stored = (await env.MAIL.list({ prefix: `${inboxId}/`, limit: 1000 }));
     expect(stored.truncated).toBe(true);
@@ -154,6 +181,16 @@ describe("deleteInbox", () => {
     const row = (await inboxRow(inboxId))!;
     expect(row).toMatchObject({ status: "deleted", purged_at: expect.any(Number) });
     expect(row.purged_at!).toBeGreaterThanOrEqual(row.deleted_at!);
+    // Banquinha's confirmation: the purge time, and only the tombstoned address left.
+    expect(ok(await org.getInbox(inboxId)).inbox).toMatchObject({ status: "deleted", purpose: null, deletedAt: row.deleted_at, purgedAt: row.purged_at });
+    // The text itself is gone from D1, not only hidden.
+    expect(await env.CONTROL.prepare("SELECT purpose FROM inboxes WHERE id = ?").bind(inboxId).first()).toEqual({ purpose: "" });
+    expect(ok(await org.getInbox(neighbour)).inbox.purpose).toBe(TEST_PURPOSE);
+    expect(ok(await org.getInbox(neighbour)).inbox).not.toHaveProperty("purgedAt");
+    expect(await deadLetterInboxes([inboxId, neighbour])).toEqual([neighbour]);
+    expect(await ledgerEntries(inboxId)).toEqual([
+      { at: row.purged_at, organization_id: org.organizationId, kind: "inbox", message_ids: "[]" },
+    ]);
     expect((await auditRows(inboxId)).map(({ caller, method, details }) => ({ caller, method, details }))).toEqual([
       { caller: "banquinha-dashboard", method: "deleteInbox", details: expect.any(String) },
       { caller: "inbox-deletion", method: "purgeInbox", details: JSON.stringify({ objectsDeleted: 2_101 }) },
@@ -234,10 +271,6 @@ describe("scheduled run and deletions", () => {
     const org = freshOrganization();
     const inboxId = inboxIdOf(await org.createInbox(freshLocalPart("restart")));
     await env.MAIL.put(`${inboxId}/m/raw.eml`, "x");
-    const unstartable = {
-      create: () => Promise.reject(new Error("workflows down")),
-      get: () => Promise.reject(new Error("workflows down")),
-    } as unknown as Env["INBOX_DELETION"];
     const deleted = await entrypointWith({ INBOX_DELETION: unstartable }).deleteInbox(contextFor(org.organizationId), { schemaVersion: 1, inboxId });
     expect(deleted).toMatchObject({ ok: true, inboxId });
     expect(await inboxRow(inboxId)).toMatchObject({ status: "deleted", purged_at: null });
@@ -248,6 +281,39 @@ describe("scheduled run and deletions", () => {
 
     expect((await inboxRow(inboxId))!.purged_at).not.toBeNull();
     expect((await env.MAIL.list({ prefix: `${inboxId}/` })).objects).toEqual([]);
+  });
+
+  it("logs inbox.deletion-overdue once per run for a deletion still unpurged 6 hours on, and none once purged", async () => {
+    const org = freshOrganization();
+    const inboxId = inboxIdOf(await org.createInbox(freshLocalPart("overdue")));
+    const workflowsDown = { ...env, INBOX_DELETION: unstartable };
+    const { deletedAt } = ok(await entrypointWith({ INBOX_DELETION: unstartable }).deleteInbox(contextFor(org.organizationId), { schemaVersion: 1, inboxId }));
+    const overdueAt = deletedAt + env.RETENTION_LIMITS.purgeOverdueHours * HOUR_MS;
+    expect(env.RETENTION_LIMITS.purgeOverdueHours).toBe(6);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const overdue = () => errors.mock.calls.map(([entry]) => entry as { event: string; inboxId?: string })
+      .filter(({ event, inboxId: id }) => event === "inbox.deletion-overdue" && id === inboxId);
+    try {
+      // Not yet 6 hours: the Workflow may still be at work.
+      await worker.scheduled(createScheduledController({ scheduledTime: overdueAt - 1 }), workflowsDown);
+      expect(overdue()).toEqual([]);
+
+      await worker.scheduled(createScheduledController({ scheduledTime: overdueAt }), workflowsDown);
+      expect(overdue()).toEqual([{ event: "inbox.deletion-overdue", inboxId, deletedAt }]);
+      await worker.scheduled(createScheduledController({ scheduledTime: overdueAt + HOUR_MS }), workflowsDown);
+      expect(overdue()).toHaveLength(2);
+
+      // The next run restarts the Workflow, which purges the inbox: no more alerts.
+      await using deletion = await watchDeletion(inboxId);
+      await worker.scheduled(createScheduledController({ scheduledTime: overdueAt + 2 * HOUR_MS }), env);
+      await deletion.waitForStatus("complete");
+      expect((await inboxRow(inboxId))!.purged_at).not.toBeNull();
+      errors.mockClear();
+      await worker.scheduled(createScheduledController({ scheduledTime: overdueAt + 3 * HOUR_MS }), env);
+      expect(overdue()).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("abandons a create left half-done for a day: the address becomes a tombstone and the inbox stops counting", async () => {

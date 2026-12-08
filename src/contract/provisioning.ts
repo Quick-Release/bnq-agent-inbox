@@ -337,14 +337,19 @@ export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
 /** Inbox status: `active` accepts mail, `paused` refuses new mail, `deleted` is gone and its address is a tombstone. */
 export type InboxStatusNameV1 = (typeof INBOX_STATUSES)[number];
 
-/** An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox. */
+/**
+ * An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox;
+ * `purgedAt` only once its purge finished, the confirmation that deletion is
+ * done. The purge clears the purpose: `null` from then on.
+ */
 export interface InboxViewV1 {
   readonly inboxId: string;
   readonly address: string;
-  readonly purpose: string;
+  readonly purpose: string | null;
   readonly status: InboxStatusNameV1;
   readonly createdAt: number;
   readonly deletedAt?: number;
+  readonly purgedAt?: number;
   /** The retention period in days. */
   readonly retentionDays: number;
 }

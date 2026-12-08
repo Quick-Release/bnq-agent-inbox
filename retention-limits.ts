@@ -11,6 +11,8 @@ export const retentionLimits = {
   // The R2 backstop: the longest mail retention plus a margin.
   storageBackstopDays: 760,
   erasureLedgerDays: 60,
+  // ADR 0005: purged within 2 days; an alert long before that.
+  purgeOverdueHours: 6,
 } satisfies RetentionLimits;
 
 const DAY_SECONDS = 24 * 60 * 60;

@@ -117,6 +117,8 @@ export interface LogEvents {
   "inbox.deletion-resumed": Info<InboxField & { readonly outcome: "started" | "restarted" }>;
   "inbox.deletion-resume-failed": Caught<InboxField>;
   "inbox.deletion-late-objects": Info<InboxField & { readonly objects: number }>;
+  /** A deleted inbox still unpurged past `purgeOverdueHours`; once per scheduled run until purged. */
+  "inbox.deletion-overdue": ErrorLevel<InboxField & { readonly deletedAt: number }>;
   "quota.refresh-failed": Caught<{}>;
   "reconcile.failed": Caught<{}>;
   "maintenance.failed": Caught<{}>;

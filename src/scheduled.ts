@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import {
-  abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxIds, type AuditRow,
+  abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxes, type AuditRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { pruneExpiredErasures } from "./erasure-ledger.ts";
@@ -55,6 +55,8 @@ const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceR
   return { quarantineExpiry, retention: { delivered, stubs } };
 };
 
+const HOUR_MS = 60 * 60 * 1000;
+
 /**
  * A create left half-done this long is abandoned: a createInbox retry with
  * the same request id comes within minutes, if at all.
@@ -83,11 +85,17 @@ const abandonHalfCreatedInboxes = async (now: number, env: Env): Promise<number>
   return abandoned;
 };
 
-/** Starts the deletion Workflow for any deleted inbox not yet purged whose run never started or failed (ADR 0005). */
-const resumeDeletions = async (env: Env): Promise<number> => {
-  const inboxIds = await Effect.runPromise(unpurgedInboxIds.pipe(Effect.provide(ControlLayer(env.CONTROL))));
+/**
+ * Starts the deletion Workflow for any deleted inbox not yet purged whose run
+ * never started or failed (ADR 0005), and logs `inbox.deletion-overdue` for
+ * each one deleted at least `purgeOverdueHours` before `now`, whatever its run's state.
+ */
+const resumeDeletions = async (now: number, env: Env): Promise<number> => {
+  const inboxes = await Effect.runPromise(unpurgedInboxes.pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  const overdueBefore = now - env.RETENTION_LIMITS.purgeOverdueHours * HOUR_MS;
   let resumed = 0;
-  for (const inboxId of inboxIds) {
+  for (const { id: inboxId, deleted_at: deletedAt } of inboxes) {
+    if (deletedAt <= overdueBefore) log("error", "inbox.deletion-overdue", { inboxId, deletedAt });
     try {
       const outcome = await startInboxDeletion(env, inboxId);
       if (outcome !== "existing") {
@@ -138,7 +146,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
   const maintenance = await counted(maintainInboxes(now, env), "maintenance.failed");
   const erasureLedger = await counted(pruneExpiredErasures(now, env), "erasure-ledger.prune-failed");
   const abandonCreates = await counted(abandonHalfCreatedInboxes(now, env), "inbox.abandon-run-failed");
-  const deletionResume = await counted(resumeDeletions(env), "inbox.deletion-resume-run-failed");
+  const deletionResume = await counted(resumeDeletions(now, env), "inbox.deletion-resume-run-failed");
   log("info", "scheduled.completed", {
     jobs: {
       quotaRefresh,

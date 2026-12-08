@@ -406,12 +406,14 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     const view = {
       inboxId: row.id,
       address: `${row.local_part}@${this.env.MAIL_DOMAIN}`,
-      purpose: row.purpose,
+      // The purge empties the purpose; Banquinha sees `null`.
+      purpose: row.purged_at === null ? row.purpose : null,
       status: row.status,
       createdAt: row.created_at,
       retentionDays: row.retention_days,
     };
-    return row.status === "deleted" && row.deleted_at !== null ? { ...view, deletedAt: row.deleted_at } : view;
+    if (row.status !== "deleted" || row.deleted_at === null) return view;
+    return row.purged_at === null ? { ...view, deletedAt: row.deleted_at } : { ...view, deletedAt: row.deleted_at, purgedAt: row.purged_at };
   }
 
   /** Deleted inboxes too (ADR 0004); a half-created one is `not_found`. */
