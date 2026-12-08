@@ -51,6 +51,11 @@ export interface Env {
   readonly INBOX: DurableObjectNamespace<InboxDO>;
   /** The deletion Workflow (ADR 0005), in the EU jurisdiction; instance id = inbox id. */
   readonly INBOX_DELETION: Workflow<InboxDeletionParams>;
+  /**
+   * The agent API's HTTPS hostname, serving `/v1` and `/mcp` (spec #36): the
+   * MCP handler refuses any other `Host`. Production: `agent-inbox.bnq.pt`.
+   */
+  readonly AGENT_HOSTNAME: string;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */

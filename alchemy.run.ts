@@ -16,6 +16,12 @@ const MAIL_DOMAIN = "quickcloud.dev";
 /** The mail domain's zone id, from the environment (docs/agents/cloudflare-credentials.md). */
 const ZONE_ID = process.env.MAIL_ZONE_ID ?? "";
 const PREFIX = "bnq-agent-inbox-skeleton";
+/**
+ * The agent API's hostname (`/v1` and `/mcp`). The name `agent-inbox` is
+ * reserved in the address rules; DNS verification and binding the route are
+ * rollout (spec #36). Production is `agent-inbox.bnq.pt`.
+ */
+const AGENT_HOSTNAME = `agent-inbox.${MAIL_DOMAIN}`;
 
 /**
  * ADR 0008: secret values never enter Alchemy, because Alchemy writes them in
@@ -87,6 +93,7 @@ export default Stack(
         jurisdiction: "eu",
       }),
       MAIL_DOMAIN,
+      AGENT_HOSTNAME,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
       INGESTION_LIMITS: ingestionLimits,
       IDENTITY_LIMITS: identityLimits,
