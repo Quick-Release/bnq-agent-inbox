@@ -30,13 +30,14 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
     as: (more: Partial<ProvisioningContextV1>) => organization(organizationId, { ...overrides, ...more }, binding),
     createInbox: (
       localPart: string,
-      more: { readonly purpose?: string; readonly policyMode?: PolicyModeV1 } = {},
+      more: { readonly purpose?: string; readonly policyMode?: PolicyModeV1; readonly retentionDays?: number } = {},
       requestId?: string,
     ) => binding.createInbox(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, localPart, purpose: TEST_PURPOSE, ...more }),
     getInbox: (inboxId: string) => binding.getInbox(ctx(), { schemaVersion: 1, inboxId }),
     listInboxes: (more: { readonly limit?: number; readonly cursor?: InboxCursorV1; readonly includeDeleted?: boolean } = {}) =>
       binding.listInboxes(ctx(), { schemaVersion: 1, ...more }),
-    updateInbox: (inboxId: string, purpose: string) => binding.updateInbox(ctx(), { schemaVersion: 1, inboxId, purpose }),
+    updateInbox: (inboxId: string, purpose: string, more: { readonly retentionDays?: number } = {}) =>
+      binding.updateInbox(ctx(), { schemaVersion: 1, inboxId, purpose, ...more }),
     isAddressAvailable: (localPart: string) => binding.isAddressAvailable(ctx(), { schemaVersion: 1, localPart }),
     getSenderPolicy: (inboxId: string) => binding.getSenderPolicy(ctx(), { schemaVersion: 1, inboxId }),
     setPolicyMode: (inboxId: string, mode: PolicyModeV1) => binding.setPolicyMode(ctx(), { schemaVersion: 1, inboxId, mode }),

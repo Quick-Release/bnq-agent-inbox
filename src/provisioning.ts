@@ -77,9 +77,9 @@ import {
 } from "./contract/provisioning.ts";
 import {
   addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listControlAudit, listInboxes, markInboxProvisioned,
-  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type ControlAuditRow, type InboxRow,
+  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
-import type { Env } from "./env.ts";
+import type { Env, RetentionLimits } from "./env.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
@@ -139,6 +139,10 @@ const INBOX_DELETED = fail("invalid_state", "inbox is deleted");
 const CREATE_ABANDONED = fail("invalid_state", "this create was abandoned and its address can no longer be used");
 
 const INVALID_PURPOSE = fail("invalid_input", "purpose must be 1 to 500 characters after clean-up");
+
+/** A retention period within the configured bounds (ADR 0010), or the failure to return. */
+const checkRetentionDays = (days: number, bounds: RetentionLimits["mailRetentionDays"]): Failure | undefined =>
+  days < bounds.min || days > bounds.max ? fail("invalid_input", `retentionDays must be ${bounds.min} to ${bounds.max}`) : undefined;
 
 const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
   invalid: "address is not valid",
@@ -275,6 +279,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       ? {
         stub: inboxStub(this.env, inboxId),
         quotaRevision: owner.quota_revision,
+        retentionDays: owner.retention_days,
         status: owner.status,
         deleted: owner.status === "deleted",
       }
@@ -310,7 +315,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>> {
     return this.#call("createInbox", ctx, input, decodeStrict(CreateInboxInput), async ({ ctx, input, note, auditRow }) => {
       const localPart = input.localPart.toLowerCase();
-      note.details = { localPart, policyMode: input.policyMode ?? "allowlist", purposeLength: purposeLength(input.purpose) };
+      const { mailRetentionDays } = this.env.RETENTION_LIMITS;
+      const retentionDays = input.retentionDays ?? mailRetentionDays.default;
+      note.details = { localPart, policyMode: input.policyMode ?? "allowlist", retentionDays, purposeLength: purposeLength(input.purpose) };
 
       // A retry gets the first call's inbox whatever its input (contract), so
       // the lookup comes before the purpose is checked.
@@ -323,6 +330,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const purpose = cleanPurpose(input.purpose);
       if (purpose === undefined) return INVALID_PURPOSE;
       note.details = { ...note.details, purposeLength: purposeLength(purpose) };
+      const badRetention = checkRetentionDays(retentionDays, mailRetentionDays);
+      if (badRetention) return badRetention;
 
       const verdict = await this.#addressVerdict("createInbox", localPart);
       if ("ok" in verdict) return verdict;
@@ -333,6 +342,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         organizationId: ctx.organizationId,
         localPart,
         purpose,
+        retentionDays,
         requestId: ctx.requestId,
         now: Date.now(),
         limits: { inboxes: inboxesPerOrganization, createsPerDay: inboxCreatesPerDay, dayMs: DAY_MS },
@@ -389,6 +399,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       purpose: row.purpose,
       status: row.status,
       createdAt: row.created_at,
+      retentionDays: row.retention_days,
     };
     return row.status === "deleted" && row.deleted_at !== null ? { ...view, deletedAt: row.deleted_at } : view;
   }
@@ -421,23 +432,35 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
-  /** Changes only the purpose; the audit holds the old and new lengths, never the text. */
+  /**
+   * Changes the purpose and, when given, the retention period; the audit holds
+   * the old and new purpose lengths, never the text, and the old and new period.
+   */
   updateInbox(ctx: ProvisioningContextV1, input: UpdateInboxInputV1): Promise<ProvisioningResult<InboxResultV1>> {
     return this.#call("updateInbox", ctx, input, decodeStrict(UpdateInboxInput), async ({ ctx, input, note, auditRow }) => {
       note.target = { type: "inbox", id: input.inboxId };
       const purpose = cleanPurpose(input.purpose);
-      note.details = { purposeLength: purposeLength(input.purpose) };
+      const asked = input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays };
+      note.details = { purposeLength: purposeLength(input.purpose), ...asked };
       if (purpose === undefined) return INVALID_PURPOSE;
+      if (input.retentionDays !== undefined) {
+        const badRetention = checkRetentionDays(input.retentionDays, this.env.RETENTION_LIMITS.mailRetentionDays);
+        if (badRetention) return badRetention;
+      }
       const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
       if (!row) {
         delete note.details;
         return NOT_FOUND;
       }
-      note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose) };
+      const retentionDays = input.retentionDays ?? row.retention_days;
+      note.details = {
+        previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose),
+        ...input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays },
+      };
       if (row.status === "deleted") return INBOX_DELETED;
-      if (!await this.#control(updateInboxPurpose(row.id, purpose, auditRow("ok", Date.now())))) return INBOX_DELETED;
+      if (!await this.#control(updateInbox(row.id, { purpose, retentionDays }, auditRow("ok", Date.now())))) return INBOX_DELETED;
       note.recorded = true;
-      return { ok: true, inbox: this.#inboxView({ ...row, purpose }) };
+      return { ok: true, inbox: this.#inboxView({ ...row, purpose, retention_days: retentionDays }) };
     });
   }
 
@@ -481,6 +504,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
       const { delivered, quarantine, overQuota, lastDeliveredAt, needsHuman } = await inbox.stub.status();
+      const { retentionDays } = inbox;
       const { messages, bytes } = this.env.INGESTION_LIMITS.quarantineBudget;
       return {
         ok: true,
@@ -489,6 +513,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         overQuota,
         lastDeliveredAt,
         needsHuman,
+        storageQuotaBytes: this.env.INGESTION_LIMITS.storageQuota.bytes,
+        retentionDays,
       };
     });
   }

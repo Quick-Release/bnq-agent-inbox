@@ -33,11 +33,15 @@ const LocalPart = Schema.String.check(Schema.isMaxLength(64));
  */
 const RawPurpose = Schema.String.check(Schema.isMaxLength(5_000));
 
+/** Whole days; the bounds are config values, checked by the methods. */
+const RetentionDays = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
 export const CreateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   localPart: LocalPart,
   purpose: RawPurpose,
   policyMode: Schema.optionalKey(Schema.Literals(POLICY_MODES)),
+  retentionDays: Schema.optionalKey(RetentionDays),
 });
 
 /** A page size: 1 to 100; each method has its default. */
@@ -56,6 +60,7 @@ export const UpdateInboxInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
   purpose: RawPurpose,
+  retentionDays: Schema.optionalKey(RetentionDays),
 });
 
 export const IsAddressAvailableInputV1 = Schema.Struct({

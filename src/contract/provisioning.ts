@@ -79,6 +79,12 @@ export interface CreateInboxInputV1 {
   readonly localPart: string;
   readonly purpose: string;
   readonly policyMode?: PolicyModeV1;
+  /**
+   * How many days the inbox keeps delivered mail, from delivery, and
+   * quarantine stubs, from arrival: whole days, 90 when left out; outside
+   * 7 to 730 is `invalid_input`.
+   */
+  readonly retentionDays?: number;
 }
 
 export interface InboxCursorV1 {
@@ -95,11 +101,16 @@ export interface ListInboxesInputV1 {
   readonly includeDeleted?: boolean;
 }
 
-/** Changes only the purpose (same rules as at create); the address never changes. */
+/**
+ * Changes the purpose (same rules as at create) and, when given, the retention
+ * period (same bounds as at create; a shorter period applies to stored mail at
+ * the next scheduled run). The address never changes.
+ */
 export interface UpdateInboxInputV1 {
   readonly schemaVersion: 1;
   readonly inboxId: string;
   readonly purpose: string;
+  readonly retentionDays?: number;
 }
 
 /** The name is lower-cased before any check, as `createInbox` does. */
@@ -307,6 +318,8 @@ export interface InboxViewV1 {
   readonly status: InboxStatusNameV1;
   readonly createdAt: number;
   readonly deletedAt?: number;
+  /** The retention period in days. */
+  readonly retentionDays: number;
 }
 
 export interface CreatedInboxV1 {
@@ -386,6 +399,10 @@ export interface InboxStatusV1 {
    * agent API.
    */
   readonly needsHuman: number;
+  /** The storage quota on delivered mail, in bytes. */
+  readonly storageQuotaBytes: number;
+  /** The retention period in days. */
+  readonly retentionDays: number;
 }
 
 /** An agent principal (ADR 0006). A deleted one is kept for the audit, with `deletedAt` set. */

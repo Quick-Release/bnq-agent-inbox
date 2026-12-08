@@ -1,0 +1,22 @@
+import type { R2 } from "@alchemy.run/cloudflare";
+import type { RetentionLimits } from "./src/env.ts";
+
+/**
+ * Retention (ADR 0010): every period is config. Working positions until a
+ * lawyer or DPO confirms them before go-live.
+ */
+export const retentionLimits = {
+  mailRetentionDays: { default: 90, min: 7, max: 730 },
+  messagesPerRun: 200,
+  // The R2 backstop: the longest mail retention plus a margin.
+  storageBackstopDays: 760,
+} satisfies RetentionLimits;
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+/** The mail bucket's one lifecycle rule (ADR 0010): any object, the backstop's age after upload. */
+export const mailBackstopRule = {
+  id: "retention-backstop",
+  prefix: "",
+  deleteObjectsTransition: { condition: { type: "Age", maxAge: retentionLimits.storageBackstopDays * DAY_SECONDS } },
+} as const satisfies R2.BucketLifecycleRule;

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import {
-  abandonedInboxes, ControlLayer, deleteInbox, liveInboxIds, overQuotaInboxes, publishInboxQuota, unpurgedInboxIds, type AuditRow,
+  abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxIds, type AuditRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { startInboxDeletion } from "./inbox-deletion.ts";
@@ -24,21 +24,40 @@ const refreshInboxQuotas = async (env: Env): Promise<number> => {
   return refreshed;
 };
 
+/** What the maintenance job did across inboxes (`scheduled.completed`). */
+interface MaintenanceCounts {
+  readonly quarantineExpiry: number;
+  readonly retention: { readonly delivered: number; readonly stubs: number };
+}
+
 /**
- * One DO call per active or paused inbox (pausing stops intake only, ADR
- * 0005); each inbox's alarm deletes the R2 content.
+ * One maintenance call per active or paused inbox (pausing stops intake only,
+ * ADR 0005; ADR 0010), passing the inbox's retention period from its control
+ * row, then the quota state it returns, as the consumer publishes it. Each
+ * inbox's alarm deletes the R2 content.
  */
-const expireQuarantine = async (now: number, env: Env): Promise<number> => {
-  const inboxIds = await Effect.runPromise(liveInboxIds.pipe(Effect.provide(ControlLayer(env.CONTROL))));
-  let stubbed = 0;
-  for (const inboxId of inboxIds) {
+const maintainInboxes = async (now: number, env: Env): Promise<MaintenanceCounts> => {
+  const inboxes = await Effect.runPromise(maintainedInboxes.pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  const policy = {
+    messagesPerRun: env.RETENTION_LIMITS.messagesPerRun,
+    quarantineExpirySeconds: env.INGESTION_LIMITS.quarantineExpirySeconds,
+    storageQuota: env.INGESTION_LIMITS.storageQuota,
+  };
+  let quarantineExpiry = 0;
+  let delivered = 0;
+  let stubs = 0;
+  for (const { id: inboxId, retention_days, quota_revision } of inboxes) {
     try {
-      stubbed += await inboxStub(env, inboxId).expireQuarantine(now, env.INGESTION_LIMITS.quarantineExpirySeconds);
+      const result = await inboxStub(env, inboxId).maintain(now, { ...policy, retentionDays: retention_days });
+      quarantineExpiry += result.quarantineExpired;
+      delivered += result.deliveredDeleted;
+      stubs += result.stubsDeleted;
+      await publishInboxQuota(env.CONTROL, inboxId, quota_revision, result.quota);
     } catch (error) {
-      log("error", "quarantine.expiry-inbox-failed", { inboxId, error: loggedError(error) });
+      log("error", "maintenance.inbox-failed", { inboxId, error: loggedError(error) });
     }
   }
-  return stubbed;
+  return { quarantineExpiry, retention: { delivered, stubs } };
 };
 
 /**
@@ -105,7 +124,7 @@ const abandonAudit = (organizationId: string, inboxId: string, at: number): Audi
 });
 
 /** A job's count, or `null` after logging its failure, so one failed job never stops the others. */
-const counted = (job: Promise<number>, failed: "quota.refresh-failed" | "reconcile.failed" | "quarantine.expiry-failed"
+const counted = <A>(job: Promise<A>, failed: "quota.refresh-failed" | "reconcile.failed" | "maintenance.failed"
   | "inbox.abandon-run-failed" | "inbox.deletion-resume-run-failed") =>
   job.catch((error: unknown) => {
     log("error", failed, { error: loggedError(error) });
@@ -121,11 +140,18 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
   const started = Date.now();
   const quotaRefresh = await counted(refreshInboxQuotas(env), "quota.refresh-failed");
   const reconcile = await counted(reconcileRawMail(now, env), "reconcile.failed");
-  const quarantineExpiry = await counted(expireQuarantine(now, env), "quarantine.expiry-failed");
+  const maintenance = await counted(maintainInboxes(now, env), "maintenance.failed");
   const abandonCreates = await counted(abandonHalfCreatedInboxes(now, env), "inbox.abandon-run-failed");
   const deletionResume = await counted(resumeDeletions(env), "inbox.deletion-resume-run-failed");
   log("info", "scheduled.completed", {
-    jobs: { quotaRefresh, reconcile, quarantineExpiry, abandonCreates, deletionResume },
+    jobs: {
+      quotaRefresh,
+      reconcile,
+      quarantineExpiry: maintenance?.quarantineExpiry ?? null,
+      retention: maintenance?.retention ?? null,
+      abandonCreates,
+      deletionResume,
+    },
     durationMs: Date.now() - started,
   });
 };

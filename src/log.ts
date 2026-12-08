@@ -49,8 +49,10 @@ export interface ScheduledJobCounts {
   readonly quotaRefresh: number | null;
   /** Raw messages re-enqueued by the reconciliation sweep. */
   readonly reconcile: number | null;
-  /** Quarantined messages stubbed on expiry. */
+  /** Quarantined messages stubbed on expiry, by the maintenance call. */
   readonly quarantineExpiry: number | null;
+  /** Delivered messages and quarantine stubs deleted by retention, by the maintenance call. */
+  readonly retention: { readonly delivered: number; readonly stubs: number } | null;
   /** Half-created inboxes abandoned. */
   readonly abandonCreates: number | null;
   /** Deletion Workflows started or restarted. */
@@ -99,7 +101,8 @@ export interface LogEvents {
   "reconcile.catch-up-finish-failed": Caught<InboxField>;
   // The scheduled run's other jobs.
   "quota.refresh-inbox-failed": Caught<InboxField>;
-  "quarantine.expiry-inbox-failed": Caught<InboxField>;
+  /** One inbox's maintenance call (quarantine expiry and retention, ADR 0010) failed. */
+  "maintenance.inbox-failed": Caught<InboxField>;
   "quarantine.cleanup-failed": Caught<{ readonly prefix: string }>;
   "inbox.create-abandoned": Info<InboxField>;
   "inbox.abandon-failed": Caught<InboxField>;
@@ -108,7 +111,7 @@ export interface LogEvents {
   "inbox.deletion-late-objects": Info<InboxField & { readonly objects: number }>;
   "quota.refresh-failed": Caught<{}>;
   "reconcile.failed": Caught<{}>;
-  "quarantine.expiry-failed": Caught<{}>;
+  "maintenance.failed": Caught<{}>;
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
