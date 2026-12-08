@@ -62,6 +62,51 @@ How to deploy, as done that day:
    its one secret (`DNS_READ_TOKEN`) from Secrets Store by reference, so the
    state holds no secret value.
 
+## Stages and deploy tokens (ADR 0012, #63)
+
+The stages are the table in `stages.ts`; `alchemy.run.ts` refuses any other
+stage name. Each row has the mail domain, the agent hostname, the resource
+prefix, whether the stack onboards a test sending subdomain, and whether the
+release guard applies:
+
+| Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard |
+| --- | --- | --- | --- | --- | --- |
+| `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no |
+| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes |
+
+The stage's Sigillo env must supply `MAIL_ZONE_ID` (its mail zone) and
+`ALERT_EMAIL` (its alert address). The stack refuses to run without either.
+Neither is committed, because the repository is public.
+
+**Release guard.** For `production`, `alchemy.run.ts` refuses to run unless
+the working tree is clean (untracked files count), `HEAD` is on `main` and
+equals `main` on the remote (asked with `git ls-remote`, not a stale
+`origin/main`), and CI passed for that commit. The CI check asks `gh api
+repos/{owner}/{repo}/commits/<sha>/check-runs?check_name=check`: at least one
+run must exist and every run must have concluded `success`. **The CI
+workflow's job must be named `check`** (`CI_CHECK_NAME` in
+`production-guard.ts`). `gh` must be signed in. The guard lists every reason
+it refuses.
+
+**Deploy tokens.** Mint one per deploy with `scripts/mint-<stage>-token.mjs`
+(4 h by default). These wrap `scripts/mint-token.mjs` with the stage's row of
+`DEPLOY_TOKENS` in `stages.ts`. Zone groups apply to the stage's mail zone
+only. The production token has no DNS Write, because `bnq.pt` holds
+client-site DNS, and no Email Sending. Cloudflare's API reference lists
+Workers Scripts Write as enough to attach a Worker custom domain (`PUT
+/accounts/{account_id}/workers/domains`). The `skeleton` deploy has always
+had DNS Write as well, so this is unproven. If the first production deploy
+fails to attach `agent-inbox.bnq.pt` for lack of DNS Write, do not widen the
+token. Instead:
+
+1. Attach the domain once, outside the stack, with a separately minted
+   short-lived token: `PUT /accounts/<account>/workers/domains` with
+   `{"hostname": "agent-inbox.bnq.pt", "service": "bnq-agent-inbox-production",
+   "zone_id": "<bnq.pt zone id>"}`.
+2. Remove `domain` from the production Worker in the stack (a stage flag),
+   as zone Email Routing already is (ADR 0003).
+3. Record the attachment here.
+
 Smoke tests live in `spikes/deploy-smoke-caller/`: a throwaway Wrangler Worker
 that stands in for Banquinha on the provisioning service binding (ADR 0004),
 behind a probe key whose SHA-256 is passed at deploy, plus `setup.mjs`
