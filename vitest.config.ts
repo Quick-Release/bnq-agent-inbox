@@ -46,6 +46,15 @@ export default defineConfig(async () => {
     test: {
       include: ["test/**/*.test.ts"],
       setupFiles: ["test/setup.ts"],
+      // With the on-disk module cache, a pool worker's runner asks Vitest for a
+      // "warm modules" snapshot of every already-transformed module, and
+      // @cloudflare/vitest-plugin inlines all their code (twice: url and id)
+      // into one WebSocket message to workerd. Once a file starts after others
+      // have loaded the graph (more files than workers, or a reused worker),
+      // that message is ~38 MB, workerd refuses it (1009 "Message is too
+      // large"), the worker exits, and that file's tests silently never run.
+      // Without the cache the snapshot is empty and modules are fetched one by one.
+      fsModuleCache: false,
       // The inbox Durable Object runs in the test's isolate, so workerd also
       // reports each refusal it throws across RPC, and the abort that ends a
       // purge, as an uncaught exception. The tests assert those at the caller;
