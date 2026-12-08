@@ -6,11 +6,13 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import * as OpenApi from "effect/http-api/OpenApi";
+import { AgentApi } from "../src/agent-api.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { acceptAndConsume, cloudflareAuth } from "./mail-test-helpers.ts";
-import { callTool, LANES, mcpFetch, readRpc, toolResult } from "./mcp-test-helpers.ts";
+import { callTool, LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
 
 const SENDER = "sender@outside.test";
 const AUTH = cloudflareAuth("mx.cloudflare.net; dkim=pass header.d=outside.test; spf=pass smtp.mailfrom=bounce@outside.test; dmarc=pass header.from=outside.test policy.dmarc=reject");
@@ -290,11 +292,12 @@ describe("the body window", () => {
     expect(await window("?text_offset=200000")).toMatchObject({ value: "", offset: 100_001, returned_bytes: 0, truncated: false });
   });
 
-  it("refuses an out-of-range window with 400 before reading", async () => {
+  it("refuses an out-of-range window with an empty 400", async () => {
     const { inbox, reader } = await readableInbox();
     const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Window", "Body."));
     for (const query of ["?text_limit=0", "?text_limit=3", `?text_limit=${1024 * 1024 + 1}`, "?text_offset=-1", "?text_offset=1.5", "?text_limit=lots"]) {
-      expect((await getMessage(reader.token, inbox.id, id, query)).status, query).toBe(400);
+      // Effect's schema refusal: an empty body, so no caller text comes back.
+      expect(await outward(await getMessage(reader.token, inbox.id, id, query)), query).toEqual({ status: 400, type: null, body: "" });
     }
     expect((await getMessage(reader.token, inbox.id, id, `?text_limit=${1024 * 1024}`)).status).toBe(200);
   });
@@ -358,8 +361,8 @@ describe("unparsed mail and attachments", () => {
 });
 
 describe("read accounting", () => {
-  interface Counter { readonly day: string; readonly principal_id: string; readonly operation: string; readonly reads: number }
-  interface Access { readonly message_id: string; readonly principal_id: string; readonly kind: string; readonly first_at: number; readonly last_at: number }
+  type Counter = { readonly day: string; readonly principal_id: string; readonly operation: string; readonly reads: number };
+  type Access = { readonly message_id: string; readonly principal_id: string; readonly kind: string; readonly first_at: number; readonly last_at: number };
 
   /** A narrow persistence check: there is no public reader of the accounting yet. */
   const accounting = (inboxId: string) =>
@@ -415,5 +418,33 @@ describe("read accounting", () => {
       state.storage.sql.exec("DELETE FROM messages WHERE id = ?", id);
     });
     expect(await accounting(inbox.id)).toMatchObject({ access: [], counters: [{ principal_id: reader.principalId, reads: 1 }] });
+  });
+});
+
+describe("published schemas", () => {
+  it.each(LANES)("lists get_message as a read-only tool whose schemas carry the window bounds (%s lane)", async (lane) => {
+    const { inbox, reader } = await readableInbox();
+    const { result } = await readRpc(await mcpFetch(rpc("tools/list", {}, { lane, token: reader.token })));
+    const tool = result.tools.find((candidate: { name: string }) => candidate.name === "get_message");
+    expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(tool.inputSchema).toMatchObject({
+      type: "object",
+      required: ["inboxId", "messageId"],
+      properties: { textLimit: { minimum: 4, maximum: 1024 * 1024 }, textOffset: { minimum: 0 } },
+    });
+    expect(tool.outputSchema).toMatchObject({ type: "object", required: expect.arrayContaining(["agent_state", "version", "untrusted"]) });
+
+    const refused = await readRpc(await mcpFetch(callTool("get_message",
+      { inboxId: inbox.id, messageId: crypto.randomUUID(), textLimit: 0 }, { lane, token: reader.token })));
+    expect(refused.result?.structuredContent).toBeUndefined();
+    expect(JSON.stringify(refused)).not.toContain("not_found");
+  });
+
+  it("documents the HTTP endpoint with its path parameters, window query and 404", () => {
+    const spec = OpenApi.fromApi(AgentApi) as unknown as { paths: Record<string, { get: Record<string, any> }> };
+    const operation = spec.paths["/v1/inboxes/{inboxId}/messages/{messageId}"]!.get;
+    expect(operation["parameters"].map((parameter: { name: string; in: string }) => `${parameter.in}:${parameter.name}`).sort())
+      .toEqual(["path:inboxId", "path:messageId", "query:text_limit", "query:text_offset"]);
+    expect(Object.keys(operation["responses"]).sort()).toEqual(["200", "401", "404", "429"]);
   });
 });
