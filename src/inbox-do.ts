@@ -93,7 +93,11 @@ const migrations = SqliteMigrator.fromRecord({
       -- Assigned at delivery or release; unset while quarantined.
       delivery_sequence INTEGER UNIQUE,
       delivered_at INTEGER,
-      release_policy_change_id INTEGER REFERENCES sender_policy_changes(id)
+      release_policy_change_id INTEGER REFERENCES sender_policy_changes(id),
+      -- Shared agent state (spec #36): every delivery and every release starts
+      -- at 'new', version 0; only effective agent changes move them.
+      agent_state TEXT NOT NULL DEFAULT 'new' CHECK (agent_state IN ('new', 'processed', 'ignored', 'needs_human')),
+      version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
@@ -113,6 +117,7 @@ const migrations = SqliteMigrator.fromRecord({
       sha256 TEXT NOT NULL,
       risky INTEGER NOT NULL CHECK (risky IN (0, 1)),
       scan_state TEXT NOT NULL,
+      rfc822_depth_exceeded INTEGER NOT NULL DEFAULT 0 CHECK (rfc822_depth_exceeded IN (0, 1)),
       PRIMARY KEY (message_id, attachment_index)
     )`;
     // Keeps the high-water mark even if delivered messages are later deleted.
@@ -183,6 +188,25 @@ const migrations = SqliteMigrator.fromRecord({
     )`;
     yield* sql`INSERT INTO sender_policy (id, mode) VALUES (1, 'allowlist')`;
     yield* sql`CREATE TABLE sender_allowlist (entry TEXT NOT NULL PRIMARY KEY)`;
+    // Read accounting (spec #36): one row per UTC day, principal and agent
+    // operation, the same on HTTP and MCP; no row per request.
+    yield* sql`CREATE TABLE read_counters (
+      day TEXT NOT NULL,
+      principal_id TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      reads INTEGER NOT NULL CHECK (reads > 0),
+      PRIMARY KEY (day, principal_id, operation)
+    ) WITHOUT ROWID`;
+    // First and last access to a message's body or attachments, by principal;
+    // removed with the message, so it follows message retention.
+    yield* sql`CREATE TABLE message_access (
+      message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      principal_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('body', 'attachment')),
+      first_at INTEGER NOT NULL,
+      last_at INTEGER NOT NULL,
+      PRIMARY KEY (message_id, principal_id, kind)
+    ) WITHOUT ROWID`;
   }),
 });
 
@@ -302,6 +326,42 @@ interface PolicyChangeRecord {
   readonly change: PolicyChange;
 }
 
+/** Shared agent state of a delivered message (spec #36); every delivery and release starts at `new`. */
+export type AgentState = "new" | "processed" | "ignored" | "needs_human";
+
+/** Who reads, for the read accounting: the principal from the credential and the agent operation's name. */
+export interface AgentReader {
+  readonly principalId: string;
+  readonly operation: string;
+}
+
+/**
+ * A delivered message as the agent read operations shape it. Internal only:
+ * the Worker builds the agent response from an allowlist of these fields
+ * (`message-view.ts`). Leaves out storage and deduplication keys, arrival
+ * time, quarantine and release metadata.
+ */
+export interface DeliveredMessage extends MessageHeaders {
+  readonly id: string;
+  readonly envelope_from: string;
+  readonly envelope_to: string;
+  readonly raw_size: number;
+  readonly delivery_sequence: number;
+  readonly delivered_at: number;
+  readonly duplicate_of: string | null;
+  readonly author_mailbox: string | null;
+  readonly authentication_verdict: AuthenticationVerdict | null;
+  readonly auth_record: AuthRecord;
+  readonly body_text: string | null;
+  readonly text_source: TextSource;
+  readonly text_truncated: boolean;
+  readonly unparsed_code: string | null;
+  readonly headers_truncated: ReadonlyArray<string>;
+  readonly agent_state: AgentState;
+  readonly version: number;
+  readonly attachments: ReadonlyArray<Omit<AttachmentRecord, "r2_key">>;
+}
+
 export interface QuarantineCursor {
   readonly receivedAt: number;
   readonly id: string;
@@ -311,7 +371,7 @@ type QuarantineMetadata = Pick<MessageRecord,
   "author_mailbox" | "authentication_verdict" | "quarantine_reason" | "raw_size" | "received_at" | "body_dropped"
 >;
 
-interface AuthRecord {
+export interface AuthRecord {
   readonly dmarc?: { readonly result: string; readonly policy?: string | undefined; readonly headerFrom?: string | undefined } | undefined;
   readonly dkim: ReadonlyArray<{ readonly result: string; readonly domain?: string | undefined }>;
   readonly spf: ReadonlyArray<{ readonly result: string; readonly mailfrom?: string | undefined; readonly helo?: string | undefined }>;
@@ -476,6 +536,33 @@ const indexMessage = Effect.fnUntraced(function* (id: string) {
     VALUES (${id}, ${subject}, ${body}, ${authorAddress}, ${authorName}, ${attachmentFilenames})`;
 });
 
+const readAttachments = Effect.fnUntraced(function* (messageId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<Omit<AttachmentRecord, "risky" | "rfc822_depth_exceeded"> & { risky: 0 | 1; rfc822_depth_exceeded: 0 | 1 }>`
+    SELECT attachment_index, r2_key, filename, declared_type, size, sha256, risky, scan_state, rfc822_depth_exceeded
+    FROM attachments WHERE message_id = ${messageId} ORDER BY attachment_index`;
+  return rows.map((row): AttachmentRecord => ({ ...row, risky: row.risky === 1, rfc822_depth_exceeded: row.rfc822_depth_exceeded === 1 }));
+});
+
+/** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
+const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** Counts one successful agent read; inside the read's transaction. */
+const countRead = Effect.fnUntraced(function* (reader: AgentReader, at: number) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO read_counters (day, principal_id, operation, reads)
+    VALUES (${utcDay(at)}, ${reader.principalId}, ${reader.operation}, 1)
+    ON CONFLICT (day, principal_id, operation) DO UPDATE SET reads = reads + 1`;
+});
+
+/** Records a principal's access to one message's body or attachments; inside the read's transaction. */
+const recordAccess = Effect.fnUntraced(function* (messageId: string, principalId: string, kind: "body" | "attachment", at: number) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO message_access (message_id, principal_id, kind, first_at, last_at)
+    VALUES (${messageId}, ${principalId}, ${kind}, ${at}, ${at})
+    ON CONFLICT (message_id, principal_id, kind) DO UPDATE SET last_at = excluded.last_at`;
+});
+
 /** Called inside the policy transaction. An omitted allowlist releases every eligible author. */
 const releaseMessages = Effect.fnUntraced(function* (
   policyChange: { readonly id: number; readonly changedAt: number },
@@ -490,7 +577,7 @@ const releaseMessages = Effect.fnUntraced(function* (
     if (addedEntries && !matchesAllowlist(message.author_mailbox, addedEntries)) continue;
     const duplicateOf = yield* findDuplicate(message.dup_key, true, { receivedAt: message.received_at, id: message.id });
     const sequence = yield* nextDeliverySequence;
-    yield* sql`UPDATE messages SET state = 'delivered', quarantine_reason = NULL,
+    yield* sql`UPDATE messages SET state = 'delivered', quarantine_reason = NULL, agent_state = 'new', version = 0,
       delivery_sequence = ${sequence}, delivered_at = ${policyChange.changedAt},
       release_policy_change_id = ${policyChange.id}, duplicate_of = ${duplicateOf}
       WHERE id = ${message.id}`;
@@ -507,6 +594,10 @@ const releaseMessages = Effect.fnUntraced(function* (
 export type InboxRefusalCode = "inbox_not_provisioned" | "inbox_deleting" | "inbox_not_deleting";
 
 const refusal = (code: InboxRefusalCode, message: string) => Object.assign(new Error(message), { code });
+
+/** True for a refusal with one of `codes`, as it arrives across RPC. */
+export const isInboxRefusal = (error: unknown, codes: ReadonlyArray<InboxRefusalCode>): boolean =>
+  typeof error === "object" && error !== null && codes.includes((error as { readonly code?: unknown }).code as InboxRefusalCode);
 
 /** Where an inbox's Durable Object is in its life (ADR 0005); it only moves forward. */
 export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
@@ -738,6 +829,7 @@ export class InboxDO extends DurableObject<Env> {
                 ...attachment,
                 message_id: input.id,
                 risky: attachment.risky ? 1 : 0,
+                rfc822_depth_exceeded: attachment.rfc822_depth_exceeded ? 1 : 0,
               })}`;
             }
             if (delivered) yield* indexMessage(input.id);
@@ -850,9 +942,7 @@ export class InboxDO extends DurableObject<Env> {
           FROM messages WHERE id = ${id}`;
         if (!rows[0]) return null;
         const { auth_record, release_policy_change_id, body_dropped, text_truncated, headers_truncated, ...message } = rows[0];
-        const attachments = yield* sql<Omit<AttachmentRecord, "risky"> & { risky: 0 | 1 }>`
-          SELECT attachment_index, r2_key, filename, declared_type, size, sha256, risky, scan_state
-          FROM attachments WHERE message_id = ${id} ORDER BY attachment_index`;
+        const attachments = yield* readAttachments(id);
         let release: MessageRecord["release"] = null;
         if (release_policy_change_id !== null) {
           const [policyChange] = yield* sql<Omit<PolicyChangeRecord, "change"> & { change: string }>`
@@ -869,11 +959,48 @@ export class InboxDO extends DurableObject<Env> {
           body_dropped: body_dropped === 1,
           text_truncated: text_truncated === 1,
           headers_truncated: JSON.parse(headers_truncated) as string[],
-          attachments: attachments.map((attachment) => ({ ...attachment, risky: attachment.risky === 1 })),
+          attachments,
           release,
         };
       }),
     );
+  }
+
+  /**
+   * One delivered message for an agent, and its read accounting, in one
+   * transaction: the composite call of a message read (one DO request per
+   * agent read). Null for an unknown or quarantined message, without
+   * accounting. A deleting or unprovisioned inbox throws its refusal.
+   */
+  readMessage(id: string, reader: AgentReader): Promise<DeliveredMessage | null> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments"> & {
+          auth_record: string;
+          text_truncated: 0 | 1;
+          headers_truncated: string;
+        }>`
+          SELECT id, envelope_from, envelope_to,
+                 from_header, to_header, cc_header, reply_to, subject, date_header, message_id, in_reply_to,
+                 references_header, auto_submitted, list_id, content_type,
+                 raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
+                 auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version
+          FROM messages WHERE id = ${id} AND state = 'delivered'`;
+        if (!row) return null;
+        const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
+        const now = Date.now();
+        yield* countRead(reader, now);
+        yield* recordAccess(id, reader.principalId, "body", now);
+        return {
+          ...row,
+          auth_record: JSON.parse(row.auth_record) as AuthRecord,
+          text_truncated: row.text_truncated === 1,
+          headers_truncated: JSON.parse(row.headers_truncated) as string[],
+          attachments,
+        };
+      }));
+    }));
   }
 
   listQuarantine(limit: number, cursor?: QuarantineCursor) {

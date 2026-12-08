@@ -1,0 +1,24 @@
+/**
+ * Failures an agent operation reports, shared by both front doors (spec #36).
+ * Each is a `Schema.Error` with
+ * - `code`: a fixed machine-readable string, never caller or sender text.
+ *   MCP answers the tool error `{"error": code}` (`agent-mcp.ts`);
+ * - `httpApiStatus`: the status `HttpApi` answers with; the body is the
+ *   encoded error, `{"_tag": …, "code": …}`.
+ *
+ * An operation lists the failures it can return in its `E` type, and its
+ * HTTP endpoint declares the same classes as `error`. Add new ones here, in
+ * the same shape (`_tag` and `code` both `Schema.tag`, so `new X()` needs no
+ * arguments).
+ */
+import { Schema } from "effect";
+
+/**
+ * `404 not_found`: one answer for an inbox without a read grant, an unknown
+ * or deleting inbox, and a message that is unknown, quarantined or deleted,
+ * so an agent cannot learn that someone else's mail exists (ADR 0006).
+ */
+export class NotFound extends Schema.Error<NotFound>("bnq/agent/NotFound")({
+  _tag: Schema.tag("NotFound"),
+  code: Schema.tag("not_found"),
+}, { description: "Not Found", httpApiStatus: 404 }) {}

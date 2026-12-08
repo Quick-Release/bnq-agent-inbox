@@ -34,7 +34,7 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
  */
 const INVISIBLE = /[\u00ad\u180e\u200b-\u200d\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu;
 
-const strip = (s: string, re: RegExp, flag: DisplayFlag, flags: DisplayFlag[]): string => {
+const strip = (s: string, re: RegExp, flag: DisplayFlag, flags: BodyFlag[]): string => {
   const out = s.replace(re, "");
   if (out !== s) flags.push(flag);
   return out;
@@ -90,4 +90,37 @@ export const cleanFilename = (raw: string): CleanedText => {
     flags.push("truncated");
   }
   return { raw, value: value === "" ? FALLBACK_FILENAME : value, flags };
+};
+
+export type BodyFlag = DisplayFlag | "line_breaks_normalised";
+
+export interface CleanedBody {
+  readonly value: string;
+  readonly flags: ReadonlyArray<BodyFlag>;
+}
+
+/** C0 except tab and LF, DEL, and C1. CR, VT and FF are turned into LF before this runs. */
+const BODY_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu;
+/**
+ * `INVISIBLE` without ZWNJ and ZWJ (U+200C, U+200D): emoji sequences and
+ * Persian or Indic spelling need them in running text (spike 0006, question 4).
+ */
+const BODY_INVISIBLE = /[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/**
+ * Body text for agents (ADR 0007), cleaned on read. Unlike display text it
+ * keeps lines: CRLF becomes LF; a lone CR, VT or FF also becomes LF, flagged
+ * `line_breaks_normalised` (CRLF alone is ordinary mail); other controls
+ * except tab are removed; bidi controls and invisible characters (joiners
+ * kept) are removed; NFC. Idempotent.
+ */
+export const cleanBodyText = (raw: string): CleanedBody => {
+  const flags: BodyFlag[] = [];
+  let s = raw.replace(/\r\n/g, "\n");
+  const breaks = s.replace(/[\r\u000b\u000c]/g, "\n");
+  if (breaks !== s) flags.push("line_breaks_normalised");
+  s = strip(breaks, BODY_CONTROLS, "controls_stripped", flags);
+  s = strip(s, BIDI, "bidi_stripped", flags);
+  s = strip(s, BODY_INVISIBLE, "invisible_stripped", flags);
+  return { value: s.normalize("NFC"), flags };
 };

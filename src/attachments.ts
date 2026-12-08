@@ -13,6 +13,12 @@ export interface AttachmentRecord {
   readonly sha256: string;
   readonly risky: boolean;
   readonly scan_state: "not_scanned";
+  /**
+   * A `message/rfc822` part nested deeper than the parser follows
+   * (`maxRfc822NestingDepth`): kept whole as this attachment, so its text is
+   * hidden from the body (ADR 0007, `hidden_nested_message`).
+   */
+  readonly rfc822_depth_exceeded: boolean;
 }
 
 const RISKY_EXTENSIONS = new Set([
@@ -65,7 +71,7 @@ export const storeAttachments = async (
   attachments: ReadonlyArray<Attachment>,
 ): Promise<AttachmentRecord[]> => {
   const records: AttachmentRecord[] = [];
-  for (const [index, { filename, mimeType, content }] of attachments.entries()) {
+  for (const [index, { filename, mimeType, content, rfc822DepthExceeded }] of attachments.entries()) {
     // PostalMime returns ArrayBuffers and uses a Uint8Array for calendar
     // parts. Pass either directly to the digest and R2 (spike 0003).
     if (typeof content === "string") throw new Error("Expected binary attachment content");
@@ -81,6 +87,7 @@ export const storeAttachments = async (
       sha256: hash,
       risky: isRiskyAttachment(filename, mimeType),
       scan_state: "not_scanned",
+      rfc822_depth_exceeded: rfc822DepthExceeded === true,
     });
   }
   return records;
