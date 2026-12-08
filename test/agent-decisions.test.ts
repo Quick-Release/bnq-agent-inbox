@@ -215,6 +215,24 @@ describe("corrections", () => {
     expect(remaining).toBe(0);
     expect((await historyHttp(actor.token, inbox.id, messageId)).status).toBe(404);
   });
+
+  it("erases the decision text kept for replay with its message, keeping the key reserved", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const other = await deliver(inbox.address, "Another");
+    const call = { token: actor.token, inboxId: inbox.id, key: "decision-then-erased" };
+    await recorded(await decisionHttp({ ...call, messageId, body: { summary: "Fixture decision content", data: { note: "kept data" } } }));
+
+    const replayCopies = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM messages WHERE id = ?", messageId);
+      return state.storage.sql.exec("SELECT response FROM idempotency_keys").toArray().map(({ response }) => String(response));
+    });
+
+    expect(replayCopies.join()).not.toContain("Fixture decision content");
+    expect(replayCopies.join()).not.toContain("kept data");
+    expect((await decisionHttp({ ...call, messageId, body: { summary: "Fixture decision content" } })).status).toBe(404);
+    // The key still stands for the erased request until it expires.
+    expect((await decisionHttp({ ...call, messageId: other, body: { summary: "Fixture decision content" } })).status).toBe(422);
+  });
 });
 
 describe("version preconditions", () => {

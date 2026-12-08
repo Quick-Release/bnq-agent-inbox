@@ -48,16 +48,25 @@ export const createActTables = Effect.gen(function* () {
   )`;
   yield* sql`INSERT INTO change_counter (id, last_value) VALUES (1, 0)`;
   // Successful acts, for replay within the retention window. The inbox is implicit.
+  // `response` can quote mail data (a decision's text), so it follows message
+  // retention: the trigger erases it with the message (ADR 0009). The
+  // fingerprint and expiry stay, so the key still stands for its request.
   yield* sql`CREATE TABLE idempotency_keys (
     principal_id TEXT NOT NULL,
     idem_key TEXT NOT NULL CHECK (length(idem_key) BETWEEN 1 AND 255),
     fingerprint TEXT NOT NULL,
-    response TEXT NOT NULL CHECK (json_valid(response)),
+    message_id TEXT NOT NULL,
+    response TEXT CHECK (response IS NULL OR json_valid(response)),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     PRIMARY KEY (principal_id, idem_key)
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX idempotency_keys_expiry ON idempotency_keys(expires_at)`;
+  yield* sql`CREATE INDEX idempotency_keys_message ON idempotency_keys(message_id)`;
+  yield* sql`CREATE TRIGGER erase_replay_content AFTER DELETE ON messages
+    BEGIN
+      UPDATE idempotency_keys SET response = NULL WHERE message_id = OLD.id;
+    END`;
   // Applied acts per principal and UTC day ('YYYY-MM-DD'): the exact daily budget.
   yield* sql`CREATE TABLE act_budget (
     principal_id TEXT NOT NULL,
@@ -219,6 +228,7 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
 
     // Visibility first: a gone message is `not_found` whatever its key stood for.
     if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
+    // The message is delivered, so its replay content was never erased: `response` is set.
     const [stored] = yield* sql<{ fingerprint: string; response: string }>`
       SELECT fingerprint, response FROM idempotency_keys
       WHERE principal_id = ${request.principalId} AND idem_key = ${request.idempotencyKey} AND expires_at > ${now}`;
@@ -250,11 +260,11 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
     const body = yield* plan.respond;
     // The lookup ignored any expired row for this key, but the sweep may not
     // have reached it yet (it is bounded): an expired key never blocks a new request.
-    yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-      VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${JSON.stringify(body)},
-        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
-      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, response = excluded.response,
-        created_at = excluded.created_at, expires_at = excluded.expires_at
+    yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+      VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${request.messageId},
+        ${JSON.stringify(body)}, ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
+      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, message_id = excluded.message_id,
+        response = excluded.response, created_at = excluded.created_at, expires_at = excluded.expires_at
       WHERE idempotency_keys.expires_at <= ${now}`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
     return { ok: true, replayed: false, body } as ActOutcome<A, R>;

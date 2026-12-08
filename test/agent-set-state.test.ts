@@ -500,8 +500,8 @@ describe("idempotency retention", () => {
     expect((await setStateHttp(call)).status).toBe(200);
     await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       for (let i = 0; i < 60; i++) {
-        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `older-${i}`);
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', 'm', '{}', 0, 1)`, `older-${i}`);
       }
     });
     vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1_000);
@@ -519,8 +519,8 @@ describe("idempotency retention", () => {
     const { inbox, actor, messageId } = await actableInbox();
     await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       for (let i = 0; i < 120; i++) {
-        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `expired-${i}`);
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', 'm', '{}', 0, 1)`, `expired-${i}`);
       }
     });
     const remaining = () => runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>

@@ -226,6 +226,11 @@ const migrations = SqliteMigrator.fromRecord({
       subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
     )`;
+    // Indexed text is mail data: it goes with its delivered message (retention).
+    yield* sql`CREATE TRIGGER unindex_removed_message AFTER DELETE ON messages WHEN OLD.state = 'delivered'
+      BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.delivery_sequence;
+      END`;
     yield* sql`CREATE TABLE sender_policy (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mode TEXT NOT NULL CHECK (mode IN ('allowlist', 'any_authenticated'))

@@ -298,14 +298,16 @@ describe("authorization and visibility", () => {
     expect(await foundIds(await search(reader.token, inbox.id, "q=held"))).toEqual([held]);
   });
 
-  it("skips mail removed from the inbox but still in the index", async () => {
+  it("drops removed mail from the index with its message", async () => {
     const { inbox, reader } = await readableInbox();
     const kept = await deliverRaw(inbox.address, plainMail(inbox.address, "Plover kept", "x"));
     const removed = await deliverRaw(inbox.address, plainMail(inbox.address, "Plover removed", "x"));
-    // Retention, simulated: the message row goes; its FTS row stays until a cleanup exists.
-    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+    // Retention, simulated: the message row goes, and its indexed text with it.
+    const indexed = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       state.storage.sql.exec("DELETE FROM messages WHERE id = ?", removed);
+      return state.storage.sql.exec("SELECT subject FROM messages_fts").toArray().map(({ subject }) => subject);
     });
+    expect(indexed).toEqual(["Plover kept"]);
     expect(await foundIds(await search(reader.token, inbox.id, "q=plover"))).toEqual([kept]);
     expect(await foundIds(await search(reader.token, inbox.id, "q=plover&sort=newest"))).toEqual([kept]);
   });
