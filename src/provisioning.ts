@@ -125,6 +125,7 @@ import { cleanPurpose, purposeLength } from "./purpose.ts";
 import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 import { newToken, tokenHash } from "./token.ts";
+import { DAY_MS } from "./time.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
 /** The default page of every listing: inboxes, principals, credentials and grants. */
@@ -164,7 +165,6 @@ const CREDENTIAL_NOT_FOUND = fail("not_found", "credential not found");
 const CREDENTIAL_NOT_LIVE = fail("invalid_state", "credential is not live");
 const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum number of live credentials");
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 

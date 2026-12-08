@@ -8,6 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type {
   ActOutcomeV1, AgentStateV1, AuditCursorV1, InboxActivityPageV1, InboxActivityV1, InboxUsageV1, SetStateDetailsV1,
 } from "./contract/provisioning.ts";
+import { DAY_MS } from "./time.ts";
 
 export interface ActivityQuery {
   readonly limit: number;
@@ -101,7 +102,6 @@ const activityView = (row: ActAuditRow): InboxActivityV1 => {
 /** The longest range `getInboxUsage` covers, in UTC days (ADR 0004). */
 export const MAX_USAGE_DAYS = 31;
 
-const DAY_MS = 86_400_000;
 
 /** A range of whole UTC days, `from` and `to` included, as timestamps: `[start, end)`. */
 export interface UsageRange {

@@ -62,14 +62,14 @@ export interface CheckReport {
   readonly cleanup: ReadonlyArray<string>;
 }
 
+const MINUTE = 60_000;
+
 /**
  * The defaults: the purge waits 20 minutes for in-flight mail
  * (`IN_FLIGHT_GRACE` in `src/inbox-deletion.ts`), so 90 minutes leaves room
  * for a slow Workflow without waiting forever.
  */
-export const DEFAULT_TIMING = { pollMs: 60_000, deliveryTimeoutMs: 10 * 60_000, purgeTimeoutMs: 90 * 60_000 } as const;
-
-const MINUTE = 60_000;
+export const DEFAULT_TIMING = { pollMs: MINUTE, deliveryTimeoutMs: 10 * MINUTE, purgeTimeoutMs: 90 * MINUTE } as const;
 const PURPOSE = "Live deletion check (#70); deleted by the check itself.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

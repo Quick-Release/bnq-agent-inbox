@@ -11,10 +11,7 @@
  * (`test/alchemy-state.test.ts`); `scripts/move-alchemy-state.mjs` wires the
  * Cloudflare API and Alchemy's stores.
  */
-import { stateStoreSecretNames } from "../state-store.ts";
-
-/** The account's Secrets Store, as in `alchemy.run.ts`. */
-const SECRETS_STORE = "default_secrets_store";
+import { SECRETS_STORE, stateStoreSecretNames } from "../state-store.ts";
 
 /** What the check reads from the account: Workers Scripts Read and Secrets Store Read. */
 export interface AccountListing {

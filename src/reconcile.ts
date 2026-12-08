@@ -8,8 +8,8 @@ import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
 import { firstMessageIdAt, inboxPrefix, messageIdFromPrefix, rawKey } from "./mail-keys.ts";
 import { decodeRawMailMetadata } from "./mail-storage.ts";
+import { HOUR_MS } from "./time.ts";
 
-const HOUR_MS = 60 * 60 * 1000;
 /** Raw mail younger than this may still be in the queue. */
 const MIN_AGE_MS = HOUR_MS;
 /**

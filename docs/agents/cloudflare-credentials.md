@@ -119,6 +119,11 @@ the stage's env and `<STAGE>` the stage name in capitals.
 
 ### Rotating it
 
+**Status: not run yet on any stage** (#65's live acceptance is pending).
+`skeleton`'s token was created by hand on 2026-12-08, before this script;
+the first rotation there is the script's live check, and it opens the first
+reminder issue.
+
 Rotate yearly, when the reminder issue comes due, and after any incident.
 `scripts/rotate-dns-read-token.mjs` does all six steps. It never prints the
 token value:

@@ -17,6 +17,8 @@
  * or in the issue.
  */
 import { HostLookupFailed, hostLookup } from "../src/host-lookup.ts";
+import { HOUR_MS } from "../src/time.ts";
+import { SECRETS_STORE } from "../state-store.ts";
 
 /** The Cloudflare API (`api.cloudflare.com`), as `fetch`. */
 export interface CloudflareApi {
@@ -72,8 +74,6 @@ export const reminderDueDate = (date: Date): string => {
 };
 
 const API = "https://api.cloudflare.com/client/v4";
-/** The account's Secrets Store, as in `alchemy.run.ts`. */
-const SECRETS_STORE = "default_secrets_store";
 
 /** Calls the Cloudflare API; a failure names the call and Cloudflare's errors, never a token. */
 const caller = (api: CloudflareApi, token: string) => async <T>(method: string, path: string, body?: unknown): Promise<T> => {
@@ -125,7 +125,7 @@ export const rotateDnsReadToken = async (request: RotationRequest, ports: Rotati
 
   // Secrets Store writes use their own token, minted first so that a failure here leaves nothing behind.
   // It expires in an hour and is revoked once the copy (or its undoing) is done.
-  const expiresOn = new Date(today.getTime() + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const expiresOn = new Date(today.getTime() + HOUR_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
   const storeWriter = await manager<{ id: string; value: string }>("POST", tokens, {
     name: `bnq-agent-inbox ${stage} dns read rotation, secrets store (${isoDate(today)})`,
     expires_on: expiresOn,

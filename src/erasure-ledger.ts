@@ -9,8 +9,8 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ControlLayer } from "./control.ts";
 import type { Env } from "./env.ts";
+import { DAY_MS } from "./time.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type ErasureKind = "message" | "inbox";
 

@@ -18,13 +18,8 @@ import { mailBackstopRule, retentionLimits } from "./retention-limits.ts";
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
 import { resolveStage } from "./stages.ts";
-import { checkStateBackend, STATE_STORE_WORKER, stateBackend } from "./state-store.ts";
+import { checkStateBackend, SECRETS_STORE, STATE_STORE_WORKER, stateBackend } from "./state-store.ts";
 
-/**
- * The account's Secrets Store (ADR 0008), found by name so no id is committed.
- * Cloudflare allows one store per account.
- */
-const SECRETS_STORE = "default_secrets_store";
 /**
  * The Secrets Store name of a stage's host-check API token (ADR 0001, amended
  * 2026-12-08): non-expiring, account-owned, DNS Read on the stage's mail zone

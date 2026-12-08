@@ -46,9 +46,9 @@ import {
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
+import { DAY_MS } from "./time.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
 // Queue consumers have a 15-minute wall time limit. By this check any
 // consumer that saw a full message before it was stubbed has finished.
@@ -801,7 +801,7 @@ const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, reche
  * in the same serial transaction), so the oldest deliveries are the lowest
  * sequences and the read stays on the sequence index, never the whole inbox.
  */
-const expiredMessages = Effect.fnUntraced(function* (cutoff: number, limit: number) {
+const messagesPastRetention = Effect.fnUntraced(function* (cutoff: number, limit: number) {
   const sql = yield* SqlClient.SqlClient;
   const delivered = yield* sql<{ id: string; aged_from: number }>`SELECT id, delivered_at AS aged_from FROM (
       SELECT id, delivered_at FROM messages WHERE delivery_sequence IS NOT NULL ORDER BY delivery_sequence LIMIT ${limit}
@@ -1191,10 +1191,10 @@ export class InboxDO extends DurableObject<Env> {
         // Mail this old has no ingest still writing to it, so no grace period.
         const recheckAt = Date.now();
         const quarantineExpiry = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
-        const expired = yield* expiredMessages(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
-        const deleted = yield* deleteMessages(expired.map(({ id }) => id), recheckAt);
+        const pastRetention = yield* messagesPastRetention(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
+        const deleted = yield* deleteMessages(pastRetention.map(({ id }) => id), recheckAt);
         if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
-        const delivered = expired.filter((message) => message.delivered).length;
+        const delivered = pastRetention.filter((message) => message.delivered).length;
         const pruning = yield* pruneInboxRecords(now, policy);
         return {
           quarantineExpiry,

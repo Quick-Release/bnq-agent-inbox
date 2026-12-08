@@ -30,10 +30,10 @@ import type { SqlError } from "effect/sql/SqlError";
 import { v7 as uuidv7 } from "uuid";
 import type { AgentActionLimits } from "./env.ts";
 import type { AgentState } from "./message-view.ts";
+import { DAY_MS } from "./time.ts";
 
 /** Expired keys and stale budget rows removed per act, at most. */
 const SWEEP_BATCH = 50;
-const DAY_MS = 86_400_000;
 
 /**
  * The act tables, created by the inbox's `1_init` migration. The change
