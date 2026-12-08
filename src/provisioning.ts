@@ -413,7 +413,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       retentionDays: row.retention_days,
     };
     if (row.status !== "deleted" || row.deleted_at === null) return view;
-    return row.purged_at === null ? { ...view, deletedAt: row.deleted_at } : { ...view, deletedAt: row.deleted_at, purgedAt: row.purged_at };
+    return { ...view, deletedAt: row.deleted_at, ...row.purged_at === null ? {} : { purgedAt: row.purged_at } };
   }
 
   /** Deleted inboxes too (ADR 0004); a half-created one is `not_found`. */

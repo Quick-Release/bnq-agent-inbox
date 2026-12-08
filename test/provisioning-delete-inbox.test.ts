@@ -58,10 +58,12 @@ const deadLetter = (inboxId: string) =>
     inboxId, localPart: "x", r2Key: `${inboxId}/m/raw.eml`, envelopeFrom: "a@example.test", envelopeTo: "x@example.test", rawSize: 1, receivedAt: Date.now(),
   }), Date.now());
 
-/** The inboxes, among these, that still have dead letters. */
-const deadLetterInboxes = async (inboxIds: ReadonlyArray<string>) =>
-  [...new Set((await env.CONTROL.prepare("SELECT body FROM dead_letters").all<{ body: string }>()).results
-    .map(({ body }) => (JSON.parse(body) as { inboxId: string }).inboxId))].filter((id) => inboxIds.includes(id)).sort((a, b) => inboxIds.indexOf(a) - inboxIds.indexOf(b));
+/** Which of the two inboxes still have dead letters. */
+const deadLetterInboxes = async ([first, second]: readonly [string, string]) => {
+  const { results } = await env.CONTROL.prepare("SELECT DISTINCT json_extract(body, '$.inboxId') AS inbox_id FROM dead_letters WHERE json_extract(body, '$.inboxId') IN (?, ?)")
+    .bind(first, second).all<{ inbox_id: string }>();
+  return [first, second].filter((id) => results.some(({ inbox_id }) => inbox_id === id));
+};
 
 const ledgerEntries = (inboxId: string) =>
   env.CONTROL.prepare("SELECT at, organization_id, kind, message_ids FROM erasure_ledger WHERE inbox_id = ? ORDER BY id").bind(inboxId)

@@ -74,8 +74,9 @@ confirms the platform behaviour they rely on.
   Quarantine expiry and the quota refresh run for paused inboxes too.
   `deleteInbox` refuses new mail, removes the inbox's grants and tombstones
   its address for good in one D1 batch, then starts the deletion Workflow
-  (one instance per inbox), which purges the R2 mail, the Durable Object and
-  the reconciliation records, then, in the one D1 batch that sets
+  (one instance per inbox), which deletes the R2 mail, asks the inbox's
+  Durable Object to delete its storage (not yet proven on the platform: #58,
+  a live check is pending) and deletes the reconciliation records, then, in the one D1 batch that sets
   `purged_at`, deletes the inbox's dead letters, clears its purpose and writes
   an `inbox` erasure-ledger entry; it sweeps R2 once more a day later.
   `getInbox` returns `purgedAt` once the purge finished (and `purpose: null`).

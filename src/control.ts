@@ -373,6 +373,8 @@ export const markInboxPurged = (inboxId: string, organizationId: string, prefix:
       // rebuilding `inboxes`, which addresses and grants reference.
       d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now}, purpose = ''
         WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
+      // Each `onlyIfChanged` reads the statement before it: the ledger entry
+      // follows the UPDATE, the audit row follows the ledger entry.
       erasureInsert(d1, { at: now, organizationId, inboxId, kind: "inbox", messageIds: [] }, true),
       auditInsert(d1, audit, true),
     ]);

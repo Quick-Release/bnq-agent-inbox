@@ -339,8 +339,8 @@ export type InboxStatusNameV1 = (typeof INBOX_STATUSES)[number];
 
 /**
  * An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox;
- * `purgedAt` only once its purge finished, the confirmation that deletion is
- * done. The purge clears the purpose: `null` from then on.
+ * `purgedAt` only once its purge has run to the end, Banquinha's
+ * confirmation. The purge clears the purpose: `null` from then on.
  */
 export interface InboxViewV1 {
   readonly inboxId: string;
