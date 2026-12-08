@@ -12,6 +12,7 @@
  * or act budget per principal. Over a limit: `429` with `Retry-After`.
  */
 import { Context, Effect, Layer, Schema } from "effect";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -25,10 +26,12 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { BadCursor, NotFound, RangeNotSatisfiable } from "./agent-failures.ts";
+import { ACT_FAILURES, parseIdempotencyKeyHeader } from "./agent-acts.ts";
+import { BadCursor, DailyBudgetExhausted, InvalidIdempotencyKey, NotFound, RangeNotSatisfiable } from "./agent-failures.ts";
 import {
   AttachmentIndex,
   callInbox,
+  ExpectedVersion,
   feed,
   FeedInput,
   getInbox,
@@ -42,6 +45,8 @@ import {
   searchMessages,
   SearchMessagesInput,
   requireGrant,
+  setState,
+  SetStateInput,
 } from "./agent-operations.ts";
 import { attachmentResponse } from "./attachment-download.ts";
 import { parseRange } from "./byte-range.ts";
@@ -134,6 +139,16 @@ class Inboxes extends HttpApiGroup.make("inboxes")
         Schema.Uint8Array.pipe(HttpApiSchema.asUint8Array({ contentType: "application/octet-stream" }), HttpApiSchema.status(206)),
       ],
       error: [NotFound, RangeNotSatisfiable, TooManyRequests],
+      }),
+    )
+    .add(
+    HttpApiEndpoint.post("setState", "/v1/inboxes/:inboxId/messages/:messageId/state", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      // A bare key or a quoted Structured Field string; parsed in the handler.
+      headers: { "idempotency-key": Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024)) },
+      payload: Schema.Struct({ state: SetStateInput.fields.state, expected_version: Schema.optionalKey(ExpectedVersion) }),
+      success: setState.output,
+      error: [...ACT_FAILURES, InvalidIdempotencyKey],
     }),
   )
   .middleware(Authorization) {}
@@ -148,6 +163,21 @@ const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
   Effect.gen(function* () {
     if (!(yield* Effect.promise(() => chargePrincipal(limiter, principal)))) return yield* new TooManyRequests({});
   });
+
+/** The decoded `Idempotency-Key`, or `400 invalid_idempotency_key`. */
+const actKey = (header: string) => {
+  const key = parseIdempotencyKeyHeader(header);
+  return key === undefined ? Effect.fail(new InvalidIdempotencyKey()) : Effect.succeed(key);
+};
+
+const setResponseHeader = (name: string, value: string) =>
+  HttpEffect.appendPreResponseHandler((_request, response) => Effect.succeed(HttpServerResponse.setHeader(response, name, value)));
+
+/** A daily budget refusal's `Retry-After` runs to UTC midnight (the wrapper's default 60 is the burst binding's). */
+const withActHeaders = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(Effect.tapError((error) =>
+    error instanceof DailyBudgetExhausted ? setResponseHeader("retry-after", String(error.retry_after_seconds)) : Effect.void
+  ));
 
 const InboxesLive = (env: Env) =>
   HttpApiBuilder.group(AgentApi, "inboxes", (handlers) =>
@@ -228,6 +258,19 @@ const InboxesLive = (env: Env) =>
           const response = yield* Effect.promise(() => attachmentResponse(env.MAIL, opened));
           if (response === null) return yield* new NotFound();
           return HttpServerResponse.raw(response);
+        }))
+      .handle("setState", ({ params, headers, payload }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(headers["idempotency-key"]);
+          const result = yield* setState.run({
+            ...params,
+            state: payload.state,
+            ...(payload.expected_version === undefined ? {} : { expectedVersion: payload.expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
         })),
   );
 

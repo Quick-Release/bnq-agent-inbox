@@ -1,6 +1,6 @@
 // Local test configuration only (spike 0002, question 13). Not deployable:
 // Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
-// Vitest injects INGESTION_LIMITS, IDENTITY_LIMITS and the Rate Limiting bindings
+// Vitest injects INGESTION_LIMITS, IDENTITY_LIMITS, AGENT_ACTION_LIMITS and the Rate Limiting bindings
 // (INBOX_RATE_LIMIT, AGENT_READ_LIMIT, AGENT_ACT_LIMIT, AUTH_FAIL_LIMIT) from the
 // same configuration as Alchemy (ingestion-limits.ts, identity-limits.ts).
 {

@@ -37,6 +37,14 @@ export interface IdentityLimits {
   readonly lastUsedWriteIntervalSeconds: number;
 }
 
+/** Agent acts (spec #36): one service-wide default for every inbox. */
+export interface AgentActionLimits {
+  /** Exact budget of applied acts per principal per inbox per UTC day; replays, no-ops and failures spend none. */
+  readonly dailyActsPerPrincipal: number;
+  /** How long a successful act's idempotency key replays it. */
+  readonly idempotencyRetentionSeconds: number;
+}
+
 export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
@@ -62,6 +70,7 @@ export interface Env {
   readonly DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
+  readonly AGENT_ACTION_LIMITS: AgentActionLimits;
   /**
    * DNS-over-HTTPS resolver (JSON API) for the host check on new addresses
    * (ADR 0001). Bound only in tests, to a fake; when absent the Worker asks

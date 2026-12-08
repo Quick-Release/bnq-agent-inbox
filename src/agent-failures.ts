@@ -12,6 +12,7 @@
  * arguments).
  */
 import { Schema } from "effect";
+import { AgentState } from "./message-view.ts";
 
 /**
  * `404 not_found`: one answer for an inbox without a read grant, an unknown
@@ -42,3 +43,62 @@ export class RangeNotSatisfiable extends Schema.Error<RangeNotSatisfiable>("bnq/
   _tag: Schema.tag("RangeNotSatisfiable"),
   code: Schema.tag("range_not_satisfiable"),
 }, { description: "Range Not Satisfiable", httpApiStatus: 416 }) {}
+
+/**
+ * `403 insufficient_scope`: the principal can read the inbox but holds no
+ * act grant on it (RFC 6750 §3.1). Not a probe leak: it can already see the
+ * inbox. Without a read grant an act is `not_found`.
+ */
+export class InsufficientScope extends Schema.Error<InsufficientScope>("bnq/agent/InsufficientScope")({
+  _tag: Schema.tag("InsufficientScope"),
+  code: Schema.tag("insufficient_scope"),
+}, { description: "Forbidden", httpApiStatus: 403 }) {}
+
+/**
+ * `400 invalid_idempotency_key`: the HTTP `Idempotency-Key` is not a bare
+ * key or a quoted Structured Field string decoding to 1–255 visible ASCII
+ * characters. (A missing header is Effect's empty `400`; MCP validates
+ * `idempotencyKey` through the tool's input schema.)
+ */
+export class InvalidIdempotencyKey extends Schema.Error<InvalidIdempotencyKey>("bnq/agent/InvalidIdempotencyKey")({
+  _tag: Schema.tag("InvalidIdempotencyKey"),
+  code: Schema.tag("invalid_idempotency_key"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}
+
+/**
+ * `409 version_mismatch`: `expected_version` is not the message's current
+ * version. Carries the current state and version so the agent can re-read
+ * and decide (RFC 9110 §15.5.10).
+ */
+export class VersionMismatch extends Schema.Error<VersionMismatch>("bnq/agent/VersionMismatch")({
+  _tag: Schema.tag("VersionMismatch"),
+  code: Schema.tag("version_mismatch"),
+  agent_state: AgentState,
+  version: Schema.Int,
+}, { description: "Conflict", httpApiStatus: 409 }) {}
+
+/** `422 idempotency_key_reused`: the key already stands for a different request (IETF idempotency draft §2.7). */
+export class IdempotencyKeyReused extends Schema.Error<IdempotencyKeyReused>("bnq/agent/IdempotencyKeyReused")({
+  _tag: Schema.tag("IdempotencyKeyReused"),
+  code: Schema.tag("idempotency_key_reused"),
+}, { description: "Unprocessable Content", httpApiStatus: 422 }) {}
+
+/**
+ * `429 rate_limited`: the per-principal act burst binding (120 per 60 s)
+ * refused the request. `Retry-After: 60`.
+ */
+export class RateLimited extends Schema.Error<RateLimited>("bnq/agent/RateLimited")({
+  _tag: Schema.tag("RateLimited"),
+  code: Schema.tag("rate_limited"),
+}, { description: "Too Many Requests", httpApiStatus: 429 }) {}
+
+/**
+ * `429 daily_budget_exhausted`: the principal has applied its exact daily
+ * act budget on this inbox. `retry_after_seconds` (and `Retry-After`) run to
+ * the next UTC midnight.
+ */
+export class DailyBudgetExhausted extends Schema.Error<DailyBudgetExhausted>("bnq/agent/DailyBudgetExhausted")({
+  _tag: Schema.tag("DailyBudgetExhausted"),
+  code: Schema.tag("daily_budget_exhausted"),
+  retry_after_seconds: Schema.Int,
+}, { description: "Too Many Requests", httpApiStatus: 429 }) {}

@@ -44,11 +44,19 @@ const structured = (value: unknown): CallToolResult => ({
   structuredContent: value as Record<string, unknown>,
 });
 
-/** A fixed error code, never argument or stored text. */
-export const toolError = (failure: AgentFailure): CallToolResult => ({
-  isError: true,
-  content: [{ type: "text", text: JSON.stringify({ error: failure.code }) }],
-});
+/**
+ * A fixed error code, never argument or stored text, plus the failure's own
+ * numeric or enum fields (a version mismatch's current state and version, a
+ * daily budget's retry interval), as the HTTP body carries them.
+ */
+export const toolError = (failure: AgentFailure): CallToolResult => {
+  const details = Object.fromEntries(Object.entries(failure).filter(([key, value]) =>
+    key !== "_tag" && key !== "code" && (typeof value === "number" || typeof value === "string")));
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify({ error: failure.code, ...details }) }],
+  };
+};
 
 const registerOperation = (server: McpServer, operation: AnyAgentOperation, principal: AgentPrincipal, env: Env) =>
   server.registerTool(
