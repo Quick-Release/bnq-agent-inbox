@@ -45,8 +45,6 @@ import {
   DecisionLabels,
   DecisionSummary,
   ExpectedVersion,
-  feed,
-  FeedInput,
   getInbox,
   getMessage,
   GetMessageInput,
@@ -59,6 +57,8 @@ import {
   listMessages,
   ListMessagesInput,
   MessageId,
+  messagesSince,
+  MessagesSinceInput,
   recordDecision,
   searchMessages,
   SearchMessagesInput,
@@ -109,8 +109,8 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("feed", "/v1/inboxes/:inboxId/feed", {
       params: { inboxId: InboxId },
-      query: { cursor: FeedInput.fields.cursor, limit: FeedInput.fields.limit },
-      success: feed.output,
+      query: { cursor: MessagesSinceInput.fields.cursor, limit: MessagesSinceInput.fields.limit },
+      success: messagesSince.output,
       error: [NotFound, BadCursor, TooManyRequests],
     }),
   )
@@ -240,6 +240,16 @@ const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
     return key === undefined ? yield* new InvalidIdempotencyKey() : key;
   });
 
+/**
+ * The fields that are set, for an operation input whose optional keys may
+ * not be `undefined` (`Schema.optionalKey`): decoded query fields that were
+ * absent are left out.
+ */
+const present = <T extends Record<string, unknown>>(fields: T) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T as undefined extends T[K] ? never : K]: T[K];
+  } & { [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined> };
+
 const setResponseHeader = (name: string, value: string) =>
   HttpEffect.appendPreResponseHandler((_request, response) => Effect.succeed(HttpServerResponse.setHeader(response, name, value)));
 
@@ -267,11 +277,7 @@ const InboxesLive = (env: Env) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* feed.run({
-            ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* messagesSince.run({ ...params, ...present(query) }, { principal, env });
         }))
       .handle("listMessages", ({ params, query }) =>
         Effect.gen(function* () {
@@ -279,30 +285,25 @@ const InboxesLive = (env: Env) =>
           yield* charge(env.AGENT_READ_LIMIT, principal);
           return yield* listMessages.run({
             ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-            ...(query.state === undefined ? {} : { state: query.state }),
-            ...(query.from === undefined ? {} : { from: query.from }),
-            ...(query.delivered_after === undefined ? {} : { deliveredAfter: query.delivered_after }),
-            ...(query.delivered_before === undefined ? {} : { deliveredBefore: query.delivered_before }),
-            ...(query.has_attachments === undefined ? {} : { hasAttachments: query.has_attachments }),
-            ...(query.message_id === undefined ? {} : { messageId: query.message_id }),
-            ...(query.label === undefined ? {} : { label: query.label }),
-            ...(query.changed_since === undefined ? {} : { changedSince: query.changed_since }),
+            ...present({
+              cursor: query.cursor,
+              limit: query.limit,
+              state: query.state,
+              from: query.from,
+              deliveredAfter: query.delivered_after,
+              deliveredBefore: query.delivered_before,
+              hasAttachments: query.has_attachments,
+              messageId: query.message_id,
+              label: query.label,
+              changedSince: query.changed_since,
+            }),
           }, { principal, env });
         }))
       .handle("searchMessages", ({ params, query }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* searchMessages.run({
-            ...params,
-            q: query.q,
-            ...(query.in === undefined ? {} : { in: query.in }),
-            ...(query.sort === undefined ? {} : { sort: query.sort }),
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* searchMessages.run({ ...params, ...present(query) }, { principal, env });
         }))
       .handle("getMessage", ({ params, query }) =>
         Effect.gen(function* () {
@@ -310,8 +311,7 @@ const InboxesLive = (env: Env) =>
           yield* charge(env.AGENT_READ_LIMIT, principal);
           return yield* getMessage.run({
             ...params,
-            ...(query.text_offset === undefined ? {} : { textOffset: query.text_offset }),
-            ...(query.text_limit === undefined ? {} : { textLimit: query.text_limit }),
+            ...present({ textOffset: query.text_offset, textLimit: query.text_limit }),
           }, { principal, env });
         }))
       .handleRaw("getAttachment", ({ params }) =>
@@ -338,7 +338,7 @@ const InboxesLive = (env: Env) =>
           const result = yield* setState.run({
             ...params,
             state: payload.state,
-            ...(payload.expected_version === undefined ? {} : { expectedVersion: payload.expected_version }),
+            ...present({ expectedVersion: payload.expected_version }),
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
@@ -365,7 +365,7 @@ const InboxesLive = (env: Env) =>
           const result = yield* recordDecision.run({
             ...params,
             ...decision,
-            ...(expected_version === undefined ? {} : { expectedVersion: expected_version }),
+            ...present({ expectedVersion: expected_version }),
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
@@ -375,11 +375,7 @@ const InboxesLive = (env: Env) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
           yield* charge(env.AGENT_READ_LIMIT, principal);
-          return yield* listDecisions.run({
-            ...params,
-            ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
-            ...(query.limit === undefined ? {} : { limit: query.limit }),
-          }, { principal, env });
+          return yield* listDecisions.run({ ...params, ...present(query) }, { principal, env });
         })),
   );
 
