@@ -85,12 +85,24 @@ export class IdempotencyKeyReused extends Schema.Error<IdempotencyKeyReused>("bn
 
 /**
  * `429 rate_limited`: the per-principal act burst binding (120 per 60 s)
- * refused the request. `Retry-After: 60`.
+ * refused the request. `retry_after_seconds` (and `Retry-After`) is the
+ * binding's window, 60.
  */
 export class RateLimited extends Schema.Error<RateLimited>("bnq/agent/RateLimited")({
   _tag: Schema.tag("RateLimited"),
   code: Schema.tag("rate_limited"),
+  retry_after_seconds: Schema.Int,
 }, { description: "Too Many Requests", httpApiStatus: 429 }) {}
+
+/**
+ * `invalid_input`: MCP tool arguments that do not match the tool's input
+ * schema. Always this one fixed error: the SDK's own message would quote the
+ * caller's values and key names. (HTTP answers bad input with Effect's empty `400`.)
+ */
+export class InvalidInput extends Schema.Error<InvalidInput>("bnq/agent/InvalidInput")({
+  _tag: Schema.tag("InvalidInput"),
+  code: Schema.tag("invalid_input"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}
 
 /**
  * `429 daily_budget_exhausted`: the principal has applied its exact daily
