@@ -5,10 +5,11 @@
  */
 import { env, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
-import { inboxStub } from "../src/inbox-do.ts";
+import { filtersDigest } from "../src/agent-cursor.ts";
+import { inboxStub, RELEVANCE_SNAPSHOT_SECONDS } from "../src/inbox-do.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, NOT_FOUND, outward, plainMail, readableInbox } from "./agent-mail-helpers.ts";
 import { acceptAndConsume } from "./mail-test-helpers.ts";
@@ -170,6 +171,43 @@ describe("sort orders and paging", () => {
     expect(seen).toEqual(ranked);
   });
 
+  it("keeps the first page's relevance order on later pages when other mail moves the scores", async () => {
+    const { inbox, reader } = await readableInbox();
+    const one = await deliverRaw(inbox.address, plainMail(inbox.address, "First", "alpha hay hay hay"));
+    const two = await deliverRaw(inbox.address, plainMail(inbox.address, "Second", `alpha alpha ${"hay ".repeat(16)}`));
+    const first = await page(await search(reader.token, inbox.id, "q=alpha&in=body&limit=1"));
+
+    // Unrelated mail changes the index statistics the ranking uses.
+    await deliverRaw(inbox.address, plainMail(inbox.address, "Unrelated", "hay ".repeat(100)));
+    const second = await page(await search(reader.token, inbox.id, `q=alpha&in=body&limit=1&cursor=${first.next_cursor}`));
+
+    expect([...first.messages, ...second.messages].map((message) => message.id).sort()).toEqual([one, two].sort());
+    expect(second.next_cursor).toBeNull();
+  });
+
+  it("refuses a relevance cursor once its ranking has expired, as bad_cursor", async () => {
+    const { inbox, reader } = await readableInbox();
+    for (let i = 0; i < 2; i++) await deliverRaw(inbox.address, plainMail(inbox.address, `Kite ${i}`, "x"));
+    const { next_cursor: cursor } = await page(await search(reader.token, inbox.id, "q=kite&limit=1"));
+    expect((await search(reader.token, inbox.id, `q=kite&limit=1&cursor=${cursor}`)).status).toBe(200);
+
+    vi.setSystemTime(Date.now() + RELEVANCE_SNAPSHOT_SECONDS * 1000 + 1000);
+    try {
+      expect(await outward(await search(reader.token, inbox.id, `q=kite&limit=1&cursor=${cursor}`))).toEqual(BAD_CURSOR);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stores no ranking for a relevance search that fits on one page", async () => {
+    const { inbox, reader } = await readableInbox();
+    await deliverRaw(inbox.address, plainMail(inbox.address, "Lark", "x"));
+    expect((await page(await search(reader.token, inbox.id, "q=lark"))).next_cursor).toBeNull();
+    const stored = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
+      state.storage.sql.exec("SELECT count(*) AS n FROM search_snapshots").one().n);
+    expect(stored).toBe(0);
+  });
+
   it("accepts limits from 1 to 50 and refuses others with an empty 400", async () => {
     const { inbox, reader } = await readableInbox();
     await deliverRaw(inbox.address, plainMail(inbox.address, "Egret", "x"));
@@ -250,14 +288,16 @@ describe("cursor rejection", () => {
       `q=stork&cursor=${inSubject}`,
       `q=stork&in=subject&cursor=${ranked}`,
       // A newest-first position with an offset, a ranked one without.
-      `q=stork&sort=newest&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "newest" }, o: 1 })}`,
-      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "relevance" } })}`,
-      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: { q: "stork", sort: "relevance" }, o: -1 })}`,
+      `q=stork&sort=newest&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "newest" }), o: 1 })}`,
+      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "relevance" }) })}`,
+      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 2, f: filtersDigest({ q: "stork", sort: "relevance" }), o: -1 })}`,
+      // A ranking the inbox never stored.
+      `q=stork&cursor=${forged({ v: 1, i: inbox.id, k: "search", s: 0, f: filtersDigest({ q: "stork", sort: "relevance" }), o: 1, r: "unknown" })}`,
     ];
     for (const query of refused) expect({ query, ...await outward(await search(reader.token, inbox.id, query)) })
       .toEqual({ query, ...BAD_CURSOR });
     // A list cursor carrying an offset is refused too.
-    const offsetList = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: {}, o: 0 });
+    const offsetList = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: filtersDigest({}), o: 0 });
     const listResponse = await exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inbox.id}/messages?cursor=${offsetList}`, {
       headers: { authorization: `Bearer ${reader.token}`, "cf-connecting-ip": freshIp() },
     }));
@@ -298,14 +338,16 @@ describe("authorization and visibility", () => {
     expect(await foundIds(await search(reader.token, inbox.id, "q=held"))).toEqual([held]);
   });
 
-  it("skips mail removed from the inbox but still in the index", async () => {
+  it("drops removed mail from the index with its message", async () => {
     const { inbox, reader } = await readableInbox();
     const kept = await deliverRaw(inbox.address, plainMail(inbox.address, "Plover kept", "x"));
     const removed = await deliverRaw(inbox.address, plainMail(inbox.address, "Plover removed", "x"));
-    // Retention, simulated: the message row goes; its FTS row stays until a cleanup exists.
-    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+    // Retention, simulated: the message row goes, and its indexed text with it.
+    const indexed = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       state.storage.sql.exec("DELETE FROM messages WHERE id = ?", removed);
+      return state.storage.sql.exec("SELECT subject FROM messages_fts").toArray().map(({ subject }) => subject);
     });
+    expect(indexed).toEqual(["Plover kept"]);
     expect(await foundIds(await search(reader.token, inbox.id, "q=plover"))).toEqual([kept]);
     expect(await foundIds(await search(reader.token, inbox.id, "q=plover&sort=newest"))).toEqual([kept]);
   });
@@ -320,7 +362,8 @@ describe("search_messages over MCP", () => {
       const http = await page(await search(reader.token, inbox.id, `q=tern&in=subject,body&sort=${sort}&limit=2`));
       const first = await toolResult(await mcpFetch(callTool("search_messages",
         { inboxId: inbox.id, q: "tern", in: "subject,body", sort, limit: 2 }, { lane, token: reader.token })));
-      expect(first).toEqual(http);
+      // Each ranked first page stores its own ranking, so only its cursor differs.
+      expect(first).toEqual(sort === "newest" ? http : { ...http, next_cursor: expect.any(String) });
       const second = await toolResult(await mcpFetch(callTool("search_messages",
         { inboxId: inbox.id, q: "tern", in: "subject,body", sort, limit: 2, cursor: http.next_cursor }, { lane, token: reader.token })));
       expect(second).toEqual(await page(await search(reader.token, inbox.id,

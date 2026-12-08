@@ -8,10 +8,12 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
-import { inboxStub } from "../src/inbox-do.ts";
+import { filtersDigest } from "../src/agent-cursor.ts";
+import { inboxStub, SUMMARY_PREVIEW_CHARS } from "../src/inbox-do.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, mailWithAttachments, NOT_FOUND, outward, plainMail, readableInbox, SENDER } from "./agent-mail-helpers.ts";
 import { callTool, LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
+import { labelsHttp } from "./agent-act-helpers.ts";
 
 interface Page {
   readonly messages: ReadonlyArray<{ readonly id: string } & Record<string, unknown>>;
@@ -48,6 +50,7 @@ describe("listing delivered messages over HTTP", () => {
       auth: {
         verdict: "dmarc_pass",
         author_address: SENDER,
+        author_address_flags: [],
         author_domain: "outside.test",
         dmarc: { result: "pass", policy: "reject" },
         dkim: [{ result: "pass", domain: "outside.test" }],
@@ -64,6 +67,25 @@ describe("listing delivered messages over HTTP", () => {
       },
     });
     expect(Date.parse(body.messages[0]!["delivered_at"] as string)).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it("bounds the subject and sender previews of a huge header, and flags the cut", async () => {
+    const { inbox, reader } = await readableInbox(["read"], ["outside.test"]);
+    const subject = Array.from({ length: 460 }, () => "a".repeat(900)).join("\r\n ");
+    const sender = `"${"n".repeat(5000)}" <${SENDER}>`;
+    const raw = plainMail(inbox.address, subject, "x").replace(`From: <${SENDER}>`, `From: ${sender}`);
+    await deliverRaw(inbox.address, raw);
+
+    const page = await (await listMessages(reader.token, inbox.id)).json() as {
+      messages: Array<{ untrusted: { subject: { value: string; flags: string[] }; from: { name: string; flags: string[] } } }>;
+    };
+
+    const { untrusted } = page.messages[0]!;
+    expect(untrusted.subject.value).toMatch(/^a{900} a+$/);
+    expect(untrusted.subject.value.length).toBeLessThanOrEqual(SUMMARY_PREVIEW_CHARS);
+    expect(untrusted.subject.flags).toEqual(["truncated"]);
+    expect(untrusted.from.name.length).toBeLessThanOrEqual(SUMMARY_PREVIEW_CHARS);
+    expect(untrusted.from.flags).toContain("truncated");
   });
 
   it("pages by delivery sequence with an opaque cursor; new mail does not shift later pages", async () => {
@@ -122,6 +144,18 @@ describe("filters", () => {
       .toEqual([]);
   });
 
+  it("narrows by a folded Message-ID as the message read shows it", async () => {
+    const { inbox, reader } = await readableInbox();
+    const wanted = await deliverRaw(inbox.address, plainMail(inbox.address, "Folded", "x", { messageId: "<invoice@outside.test>\r\n (billing)" }));
+    const shown = await exports.default.fetch(new Request(`https://${HOST}/v1/inboxes/${inbox.id}/messages/${wanted}`, {
+      headers: { authorization: `Bearer ${reader.token}`, "cf-connecting-ip": freshIp() },
+    }));
+    const { untrusted } = await shown.json() as { untrusted: { message_id: { value: string } } };
+
+    expect(await listedIds(await listMessages(reader.token, inbox.id, `?message_id=${encodeURIComponent(untrusted.message_id.value)}`)))
+      .toEqual([wanted]);
+  });
+
   it("narrows by attachment presence", async () => {
     const { inbox, reader } = await readableInbox();
     const plain = await deliverRaw(inbox.address, plainMail(inbox.address, "Plain", "x"));
@@ -177,6 +211,37 @@ describe("filters", () => {
       .json() as Page;
     expect(second).toEqual({ messages: [expect.objectContaining({ id: corp[0] })], next_cursor: null });
   });
+
+  it("accepts back the cursor it issued for every filter at its longest", async () => {
+    const domain = [63, 63, 63, 60].map((n) => "d".repeat(n)).join(".");
+    const from = `p@${domain}`;
+    const messageId = `<${"m".repeat(974)}@mail.test>`;
+    const label = "l".repeat(64);
+    const { inbox, reader } = await readableInbox(["read", "act"], [domain]);
+    for (const subject of ["First copy", "Second copy"]) {
+      const id = await deliverRaw(inbox.address, plainMail(inbox.address, subject, "x", { from, messageId }));
+      expect((await labelsHttp({ token: reader.token, inboxId: inbox.id, messageId: id, add: [label] })).status).toBe(200);
+    }
+    const query = "?" + new URLSearchParams({
+      from, message_id: messageId, label, changed_since: "0", limit: "1", state: "new", has_attachments: "false",
+      delivered_after: "2020-01-01T00:00:00Z", delivered_before: "2100-01-01T00:00:00Z",
+    }).toString();
+
+    const first = await (await listMessages(reader.token, inbox.id, query)).json() as Page;
+
+    expect(first.next_cursor).not.toBeNull();
+    expect((await listMessages(reader.token, inbox.id, `${query}&cursor=${first.next_cursor}`)).status).toBe(200);
+  });
+
+  it("checks a cursor and counts the read even when the sender filter can match no author", async () => {
+    const { inbox, reader } = await readableInbox();
+    expect(await listedIds(await listMessages(reader.token, inbox.id, "?from=not%20an%20address"))).toEqual([]);
+    expect(await outward(await listMessages(reader.token, inbox.id, "?from=not%20an%20address&cursor=AAAA"))).toEqual(BAD_CURSOR);
+
+    const counters = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
+      state.storage.sql.exec("SELECT operation, reads FROM read_counters").toArray());
+    expect(counters).toEqual([{ operation: "list_messages", reads: 1 }]);
+  });
 });
 
 const BAD_CURSOR = { status: 400, type: "application/json", body: '{"_tag":"BadCursor","code":"bad_cursor"}' };
@@ -202,10 +267,10 @@ describe("cursor rejection", () => {
     const refused = [
       "not base64!",
       "AAAA",
-      forged({ v: 1, i: inbox.id, k: "list", s: "2", f: {} }),
-      forged({ v: 2, i: inbox.id, k: "list", s: 2, f: {} }),
-      forged({ v: 1, i: inbox.id, k: "feed", s: 2, f: {} }),
-      forged({ v: 1, i: inbox.id, k: "list", s: -1, f: {} }),
+      forged({ v: 1, i: inbox.id, k: "list", s: "2", f: filtersDigest({}) }),
+      forged({ v: 2, i: inbox.id, k: "list", s: 2, f: filtersDigest({}) }),
+      forged({ v: 1, i: inbox.id, k: "feed", s: 2, f: filtersDigest({}) }),
+      forged({ v: 1, i: inbox.id, k: "list", s: -1, f: filtersDigest({}) }),
       forged([1, 2]),
       elsewhere,
     ].map((cursor) => `?cursor=${encodeURIComponent(cursor)}`);
@@ -220,7 +285,7 @@ describe("cursor rejection", () => {
     const { inbox, reader } = await readableInbox();
     const ids: string[] = [];
     for (let i = 0; i < 3; i++) ids.push(await deliverRaw(inbox.address, plainMail(inbox.address, `M${i}`, "x")));
-    const cursor = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: {} });
+    const cursor = forged({ v: 1, i: inbox.id, k: "list", s: 2, f: filtersDigest({}) });
     expect(await listedIds(await listMessages(reader.token, inbox.id, `?cursor=${cursor}`))).toEqual([ids[0]]);
   });
 });

@@ -37,7 +37,7 @@ import {
   type MessageStateBody,
   type PlanRefusal,
 } from "./inbox-acts.ts";
-import type { AgentState } from "./message-view.ts";
+import { type AgentState, messageIdText } from "./message-view.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
 
@@ -120,7 +120,9 @@ const migrations = SqliteMigrator.fromRecord({
       -- Shared agent state (spec #36): every delivery and every release starts
       -- at 'new', version 0; only effective agent changes move them.
       agent_state TEXT NOT NULL DEFAULT 'new' CHECK (agent_state IN ('new', 'processed', 'ignored', 'needs_human')),
-      version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
+      version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+      -- The Message-ID as agents see it (messageIdText in message-view.ts): what the list filter matches.
+      message_id_shown TEXT
     )`;
     yield* sql`CREATE INDEX messages_dup_key ON messages(dup_key)`;
     yield* sql`CREATE INDEX messages_quarantine_arrival ON messages(received_at, id) WHERE state = 'quarantined'`;
@@ -137,7 +139,7 @@ const migrations = SqliteMigrator.fromRecord({
       GENERATED ALWAYS AS (substr(author_mailbox, instr(author_mailbox, '@') + 1)) VIRTUAL`;
     yield* sql`CREATE INDEX messages_delivered_author ON messages(author_mailbox, delivery_sequence) WHERE state = 'delivered'`;
     yield* sql`CREATE INDEX messages_delivered_author_domain ON messages(author_domain, delivery_sequence) WHERE state = 'delivered'`;
-    yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id, delivery_sequence) WHERE state = 'delivered'`;
+    yield* sql`CREATE INDEX messages_delivered_message_id ON messages(message_id_shown, delivery_sequence) WHERE state = 'delivered'`;
     // Banquinha's needs_human count (getInboxStatus) reads only this index, however large the inbox.
     yield* sql`CREATE INDEX messages_delivered_needs_human ON messages(id) WHERE state = 'delivered' AND agent_state = 'needs_human'`;
     yield* sql`CREATE TABLE attachments (
@@ -226,6 +228,21 @@ const migrations = SqliteMigrator.fromRecord({
       subject, body, author_address, author_name, attachment_filenames,
       tokenize = 'unicode61 remove_diacritics 2'
     )`;
+    // A relevance search's ranking, fixed on its first page so later pages
+    // neither repeat nor skip a match when new mail moves the scores. Only
+    // delivery sequences (no mail data); kept RELEVANCE_SNAPSHOT_SECONDS and
+    // swept in bounded batches whenever a new one is stored.
+    yield* sql`CREATE TABLE search_snapshots (
+      id TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL,
+      sequences TEXT NOT NULL CHECK (json_valid(sequences))
+    )`;
+    yield* sql`CREATE INDEX search_snapshots_expiry ON search_snapshots(expires_at)`;
+    // Indexed text is mail data: it goes with its delivered message (retention).
+    yield* sql`CREATE TRIGGER unindex_removed_message AFTER DELETE ON messages WHEN OLD.state = 'delivered'
+      BEGIN
+        DELETE FROM messages_fts WHERE rowid = OLD.delivery_sequence;
+      END`;
     yield* sql`CREATE TABLE sender_policy (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       mode TEXT NOT NULL CHECK (mode IN ('allowlist', 'any_authenticated'))
@@ -438,11 +455,25 @@ export interface DeliveredMessage extends MessageHeaders {
 /** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
 export type DeliveredSummary = Pick<DeliveredMessage,
   | "id" | "delivery_sequence" | "delivered_at" | "agent_state" | "version" | "duplicate_of" | "raw_size" | "unparsed_code"
-  | "author_mailbox" | "authentication_verdict" | "auth_record" | "subject" | "from_header" | "labels"
+  | "author_mailbox" | "authentication_verdict" | "auth_record" | "labels"
 > & {
+  /** The raw `Subject` and `From` header, each cut to its first `SUMMARY_PREVIEW_CHARS` characters. */
+  readonly subject: string | null;
+  readonly from_header: string | null;
+  /** True when the header was longer than the preview. */
+  readonly subject_cut: boolean;
+  readonly from_header_cut: boolean;
   readonly attachment_count: number;
   readonly has_risky_attachment: boolean;
 };
+
+/**
+ * Most characters of the raw `Subject` and `From` a summary carries. A
+ * header can be stored at hundreds of KiB, and a page holds up to 100
+ * summaries: this keeps every page far below the 32 MiB RPC limit. The full
+ * value is in the message read.
+ */
+export const SUMMARY_PREVIEW_CHARS = 1024;
 
 /** A page of the delivered-mail list, newest delivery first (spec #36). Every filter set must match. */
 export interface ListQuery {
@@ -454,8 +485,10 @@ export interface ListQuery {
   readonly authorMailbox?: string | undefined;
   /** Normalised authenticated author domain. */
   readonly authorDomain?: string | undefined;
-  /** The stored `Message-ID` value, exactly. */
+  /** The `Message-ID` exactly as a message read shows it (`untrusted.message_id.value`). */
   readonly messageId?: string | undefined;
+  /** The filters can match no message (a `from` that names no author): an empty page, still counted. */
+  readonly matchesNothing?: boolean | undefined;
   /** Epoch ms, exclusive. */
   readonly deliveredAfter?: number | undefined;
   /** Epoch ms, exclusive. */
@@ -500,6 +533,12 @@ export interface ListPage {
 /** How many of the best-ranked matches a relevance search pages through. */
 export const RELEVANCE_WINDOW = 200;
 
+/** How long a relevance search's stored ranking (and so its cursor) lasts. */
+export const RELEVANCE_SNAPSHOT_SECONDS = 3600;
+
+/** Expired rankings removed per new one, at most. */
+const SNAPSHOT_SWEEP_BATCH = 20;
+
 /** A page of search results; `match` comes from `search-query.ts`, never from the caller as is. */
 export type SearchQuery = {
   readonly match: string;
@@ -512,8 +551,8 @@ export type SearchQuery = {
   }
   | {
     readonly sort: "relevance";
-    /** The delivery high-water mark when the first page was read; absent on the first page. */
-    readonly maxSequence?: number | undefined;
+    /** The ranking stored with the first page (`search_snapshots`); absent on the first page. */
+    readonly snapshot?: string | undefined;
     /** Ranked matches already returned. */
     readonly offset?: number | undefined;
   }
@@ -522,7 +561,7 @@ export type SearchQuery = {
 export interface SearchPage {
   readonly messages: ReadonlyArray<DeliveredSummary>;
   /** Where the next page starts; null on the last page (or at the end of the relevance window). */
-  readonly next: { readonly sequence: number; readonly offset?: number } | null;
+  readonly next: { readonly sequence: number; readonly offset?: number; readonly snapshot?: string } | null;
 }
 
 export interface QuarantineCursor {
@@ -710,7 +749,9 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
 });
 
 /** A `DeliveredSummary` row as SQLite returns it, from `summaryColumns` over `messages m`. */
-type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels"> & {
+type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels" | "subject_cut" | "from_header_cut"> & {
+  readonly subject_cut: 0 | 1;
+  readonly from_header_cut: 0 | 1;
   readonly auth_record: string;
   /** JSON array of `LabelRecord`, by name. */
   readonly labels: string;
@@ -720,7 +761,10 @@ type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" 
 /** The columns of a `DeliveredSummary`, selected from `messages m`; shared by list and search. */
 const summaryColumns = (sql: SqlClient.SqlClient) =>
   sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
-    m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record, m.subject, m.from_header,
+    m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record,
+    substr(m.subject, 1, ${SUMMARY_PREVIEW_CHARS}) AS subject, length(m.subject) > ${SUMMARY_PREVIEW_CHARS} AS subject_cut,
+    substr(m.from_header, 1, ${SUMMARY_PREVIEW_CHARS}) AS from_header,
+    length(m.from_header) > ${SUMMARY_PREVIEW_CHARS} AS from_header_cut,
     (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachment_count,
     EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.risky = 1) AS has_risky_attachment,
     (SELECT json_group_array(json_object('name', l.label, 'added_by', l.added_by, 'added_at', l.added_at))
@@ -730,6 +774,8 @@ const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
   ...row,
   auth_record: JSON.parse(row.auth_record) as AuthRecord,
   has_risky_attachment: row.has_risky_attachment === 1,
+  subject_cut: row.subject_cut === 1,
+  from_header_cut: row.from_header_cut === 1,
   // json_group_array keeps the subquery's order in practice; sort to rely on nothing.
   labels: (JSON.parse(row.labels) as LabelRecord[]).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
 });
@@ -1030,6 +1076,7 @@ export class InboxDO extends DurableObject<Env> {
               envelope_from: input.envelopeFrom,
               envelope_to: input.envelopeTo,
               ...input.headers,
+              message_id_shown: messageIdText(input.headers.message_id)?.value ?? null,
               headers_truncated: JSON.stringify(input.headersTruncated),
               raw_size: input.rawSize,
               received_at: input.receivedAt,
@@ -1243,7 +1290,7 @@ export class InboxDO extends DurableObject<Env> {
         if (query.agentState !== undefined) conditions.push(sql`m.agent_state = ${query.agentState}`);
         if (query.authorMailbox !== undefined) conditions.push(sql`m.author_mailbox = ${query.authorMailbox}`);
         if (query.authorDomain !== undefined) conditions.push(sql`m.author_domain = ${query.authorDomain}`);
-        if (query.messageId !== undefined) conditions.push(sql`m.message_id = ${query.messageId}`);
+        if (query.messageId !== undefined) conditions.push(sql`m.message_id_shown = ${query.messageId}`);
         if (query.deliveredAfter !== undefined) conditions.push(sql`m.delivered_at > ${query.deliveredAfter}`);
         if (query.deliveredBefore !== undefined) conditions.push(sql`m.delivered_at < ${query.deliveredBefore}`);
         if (query.hasAttachments !== undefined) {
@@ -1255,7 +1302,9 @@ export class InboxDO extends DurableObject<Env> {
         }
         const changes = query.changedSince !== undefined;
         if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
-        const rows = changes
+        const rows = query.matchesNothing === true
+          ? []
+          : changes
           ? yield* selectSummaries(conditions, "ASC", query.limit + 1, "version")
           : yield* selectSummaries(conditions, "DESC", query.limit + 1);
         yield* countRead(reader, Date.now());
@@ -1329,11 +1378,13 @@ export class InboxDO extends DurableObject<Env> {
    * One attachment of a delivered message, with its storage key, for an
    * agent's download, and the bytes `range` selects of it. A download that
    * will be served is counted and recorded as the reader's attachment access
-   * in the same transaction. Null when the message is unknown or quarantined
-   * or has no attachment at `index`, without accounting.
+   * once R2 is confirmed to still hold its bytes, in a second transaction
+   * that checks the message again (no R2 call inside a transaction). Null
+   * when the message is unknown or quarantined, has no attachment at
+   * `index`, or its bytes are gone, without accounting.
    */
-  openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
-    return this.#run(Effect.gen(function* () {
+  async openAttachment(messageId: string, index: number, range: RangeRequest, reader: AgentReader): Promise<OpenedAttachment | null> {
+    const opened = await this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const attachment = yield* deliveredAttachment(messageId, index);
@@ -1343,14 +1394,22 @@ export class InboxDO extends DurableObject<Env> {
           : range.kind === "single"
           ? resolveRange(range.range, attachment.size) ?? "unsatisfiable"
           : "unsatisfiable";
-        if (served !== "unsatisfiable") {
-          const now = Date.now();
-          yield* countRead(reader, now);
-          yield* recordAccess(messageId, reader.principalId, "attachment", now);
-        }
         return { attachment, range: served };
       }));
     }));
+    if (opened === null || opened.range === "unsatisfiable") return opened;
+    if ((await this.env.MAIL.head(opened.attachment.r2_key)) === null) return null;
+    const counted = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        if ((yield* deliveredAttachment(messageId, index)) === null) return false;
+        const now = Date.now();
+        yield* countRead(reader, now);
+        yield* recordAccess(messageId, reader.principalId, "attachment", now);
+        return true;
+      }));
+    }));
+    return counted ? opened : null;
   }
 
   /**
@@ -1464,17 +1523,20 @@ export class InboxDO extends DurableObject<Env> {
    * One page of delivered mail matching an FTS5 expression built by
    * `search-query.ts` (never the caller's text), and its read accounting, in
    * one transaction. `newest`: keyset on the FTS rowid (the delivery
-   * sequence), `limit + 1` probe. `relevance`: bm25 rank, offset paging
-   * inside the first `RELEVANCE_WINDOW` matches delivered up to
-   * `maxSequence`, so later mail never shifts the pages (scores may still
-   * move slightly). No totals: counting costs a row per match.
+   * sequence), `limit + 1` probe. `relevance`: the first page ranks the best
+   * `RELEVANCE_WINDOW` matches by bm25 once; when more than a page matched,
+   * it stores that order (`search_snapshots`) and later pages read it by
+   * offset, so neither new mail nor moved scores repeat or skip a match. Mail
+   * removed since leaves its place empty. Null when the stored ranking has
+   * expired (not counted). No totals: counting costs a row per match.
    */
-  searchMessages(query: SearchQuery, reader: AgentReader): Promise<SearchPage> {
+  searchMessages(query: SearchQuery, reader: AgentReader): Promise<SearchPage | null> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const join = sql`messages_fts JOIN messages m ON m.delivery_sequence = messages_fts.rowid`;
         const match = sql`messages_fts MATCH ${query.match} AND m.state = 'delivered'`;
+        const now = Date.now();
         let page: SearchPage;
         if (query.sort === "newest") {
           const before = query.beforeSequence === undefined ? sql`` : sql`AND messages_fts.rowid < ${query.beforeSequence}`;
@@ -1487,19 +1549,39 @@ export class InboxDO extends DurableObject<Env> {
             next: rows.length > query.limit ? { sequence: messages[messages.length - 1]!.delivery_sequence } : null,
           };
         } else {
-          const maxSequence = query.maxSequence ?? (yield* readDeliveryCounter).last_value;
+          let ranking: ReadonlyArray<number>;
+          let snapshot = query.snapshot;
+          if (snapshot === undefined) {
+            const ranked = yield* sql<{ sequence: number }>`
+              SELECT messages_fts.rowid AS sequence FROM ${join} WHERE ${match}
+              ORDER BY messages_fts.rank, messages_fts.rowid DESC LIMIT ${RELEVANCE_WINDOW}`;
+            ranking = ranked.map(({ sequence }) => sequence);
+            if (ranking.length > query.limit) {
+              yield* sql`DELETE FROM search_snapshots WHERE id IN (
+                SELECT id FROM search_snapshots WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${SNAPSHOT_SWEEP_BATCH})`;
+              snapshot = crypto.randomUUID();
+              yield* sql`INSERT INTO search_snapshots (id, expires_at, sequences)
+                VALUES (${snapshot}, ${now + RELEVANCE_SNAPSHOT_SECONDS * 1000}, ${JSON.stringify(ranking)})`;
+            }
+          } else {
+            const [stored] = yield* sql<{ sequences: string }>`
+              SELECT sequences FROM search_snapshots WHERE id = ${snapshot} AND expires_at > ${now}`;
+            if (stored === undefined) return null;
+            ranking = JSON.parse(stored.sequences) as number[];
+          }
           const offset = query.offset ?? 0;
-          const limit = Math.max(0, Math.min(query.limit, RELEVANCE_WINDOW - offset));
-          const rows = limit === 0 ? [] : yield* sql<SummaryRow>`
-            SELECT ${summaryColumns(sql)} FROM ${join} WHERE ${match} AND messages_fts.rowid <= ${maxSequence}
-            ORDER BY messages_fts.rank, messages_fts.rowid DESC LIMIT ${limit + 1} OFFSET ${offset}`;
-          const more = rows.length > limit && offset + limit < RELEVANCE_WINDOW;
+          const wanted = ranking.slice(offset, offset + query.limit);
+          const rows = wanted.length === 0 ? [] : yield* selectSummaries(
+            [sql`m.state = 'delivered'`, sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
+            "ASC", wanted.length);
+          const bySequence = new Map(rows.map((row) => [row.delivery_sequence, row]));
+          const end = offset + wanted.length;
           page = {
-            messages: rows.slice(0, limit).map(toDeliveredSummary),
-            next: more ? { sequence: maxSequence, offset: offset + limit } : null,
+            messages: wanted.flatMap((sequence) => bySequence.get(sequence) ?? []),
+            next: snapshot !== undefined && end < ranking.length ? { sequence: 0, offset: end, snapshot } : null,
           };
         }
-        yield* countRead(reader, Date.now());
+        yield* countRead(reader, now);
         return page;
       }));
     }));

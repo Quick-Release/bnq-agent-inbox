@@ -9,6 +9,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
+import { filtersDigest } from "../src/agent-cursor.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
 import { deliverRaw, NOT_FOUND, outward, plainMail, readableInbox, SENDER } from "./agent-mail-helpers.ts";
@@ -249,9 +250,9 @@ describe("cursor binding", () => {
     const list = ((await (await get(reader.token, `/v1/inboxes/${inbox.id}/messages?limit=1`)).json()) as { next_cursor: string }).next_cursor;
 
     const refused = ["not base64!", "AAAA", elsewhere, list,
-      forged({ v: 1, i: inbox.id, k: "feed", s: -1, f: {} }),
-      forged({ v: 1, i: inbox.id, k: "feed", s: 1, f: { state: "new" } }),
-      forged({ v: 2, i: inbox.id, k: "feed", s: 1, f: {} })];
+      forged({ v: 1, i: inbox.id, k: "feed", s: -1, f: filtersDigest({}) }),
+      forged({ v: 1, i: inbox.id, k: "feed", s: 1, f: filtersDigest({ state: "new" }) }),
+      forged({ v: 2, i: inbox.id, k: "feed", s: 1, f: filtersDigest({}) })];
     for (const cursor of refused) {
       expect({ cursor, ...await outward(await feed(reader.token, inbox.id, `?cursor=${encodeURIComponent(cursor)}`)) })
         .toEqual({ cursor, ...BAD_CURSOR });
@@ -260,7 +261,7 @@ describe("cursor binding", () => {
     const position = (await feedPage(await feed(reader.token, inbox.id, "?limit=1"))).cursor;
     expect(await outward(await get(reader.token, `/v1/inboxes/${inbox.id}/messages?cursor=${position}`))).toEqual(BAD_CURSOR);
     // A forged but well-formed position is accepted: it names nothing the agent could not ask for.
-    expect((await feedPage(await feed(reader.token, inbox.id, `?cursor=${forged({ v: 1, i: inbox.id, k: "feed", s: 2, f: {} })}`)))
+    expect((await feedPage(await feed(reader.token, inbox.id, `?cursor=${forged({ v: 1, i: inbox.id, k: "feed", s: 2, f: filtersDigest({}) })}`)))
       .messages).toHaveLength(1);
   });
 });

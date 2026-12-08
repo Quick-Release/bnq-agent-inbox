@@ -26,7 +26,7 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { ACT_FAILURES, parseIdempotencyKeyHeader } from "./agent-acts.ts";
+import { ACT_FAILURES, parseIdempotencyKeyHeader, requireActGrant } from "./agent-acts.ts";
 import {
   BadCursor,
   DailyBudgetExhausted,
@@ -227,15 +227,16 @@ const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
   });
 
 /**
- * An act request's decoded `Idempotency-Key`. The read grant is checked first
- * (`404`), so the error depends on the caller's access before the bytes it
- * sent; then a malformed key is `400 invalid_idempotency_key`. (A missing or
- * over-long header fails the endpoint's schema first, like any bad input.)
- * The act operation repeats the full check (charge, then scope).
+ * An act request's decoded `Idempotency-Key`. The grant is checked first
+ * (`404` without read, `403` without act), so the error depends on the
+ * caller's access before the bytes it sent; then a malformed key is `400
+ * invalid_idempotency_key`. (A missing or over-long header fails the
+ * endpoint's schema first, like any bad input.) The act operation repeats
+ * the full check (charge, then scope).
  */
 const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
   Effect.gen(function* () {
-    yield* requireGrant(principal, inboxId, "read");
+    yield* requireActGrant(principal, inboxId);
     const key = parseIdempotencyKeyHeader(header);
     return key === undefined ? yield* new InvalidIdempotencyKey() : key;
   });

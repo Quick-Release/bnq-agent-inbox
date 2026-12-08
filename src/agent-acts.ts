@@ -15,7 +15,7 @@ import {
   RateLimited,
   VersionMismatch,
 } from "./agent-failures.ts";
-import { chargePrincipal } from "./agent-gate.ts";
+import { chargePrincipal, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
@@ -78,7 +78,15 @@ export const fingerprint = async (operation: string, messageId: string, input: u
  */
 export const authorizeAct = (principal: AgentPrincipal, env: Env, inboxId: string) =>
   Effect.gen(function* () {
-    if (!(yield* Effect.promise(() => chargePrincipal(env.AGENT_ACT_LIMIT, principal)))) return yield* new RateLimited();
+    if (!(yield* Effect.promise(() => chargePrincipal(env.AGENT_ACT_LIMIT, principal)))) {
+      return yield* new RateLimited({ retry_after_seconds: RETRY_AFTER_SECONDS });
+    }
+    yield* requireActGrant(principal, inboxId);
+  });
+
+/** The grant check alone: no read grant is `not_found`, read without act is `insufficient_scope`. */
+export const requireActGrant = (principal: AgentPrincipal, inboxId: string) =>
+  Effect.gen(function* () {
     const grant = principal.grants.find((candidate) => candidate.inboxId === inboxId);
     if (grant === undefined || !grant.scopes.includes("read")) return yield* new NotFound();
     if (!grant.scopes.includes("act")) return yield* new InsufficientScope();

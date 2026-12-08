@@ -53,6 +53,13 @@ const historyOf = async (token: string, inboxId: string, messageId: string, quer
   return await response.json() as History;
 };
 
+/** A `data` object `depth` containers deep (the object itself is depth 1). */
+const nestedData = (depth: number) => {
+  let value: unknown = "leaf";
+  for (let level = 1; level < depth; level++) value = level % 2 === 0 ? { next: value } : [value];
+  return { section: value };
+};
+
 const auditOf = (inboxId: string) =>
   runInDurableObject(env.INBOX.getByName(inboxId), (_instance, state) =>
     state.storage.sql.exec("SELECT operation, outcome, change_sequence, details FROM act_audit ORDER BY id").toArray());
@@ -215,6 +222,24 @@ describe("corrections", () => {
     expect(remaining).toBe(0);
     expect((await historyHttp(actor.token, inbox.id, messageId)).status).toBe(404);
   });
+
+  it("erases the decision text kept for replay with its message, keeping the key reserved", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const other = await deliver(inbox.address, "Another");
+    const call = { token: actor.token, inboxId: inbox.id, key: "decision-then-erased" };
+    await recorded(await decisionHttp({ ...call, messageId, body: { summary: "Fixture decision content", data: { note: "kept data" } } }));
+
+    const replayCopies = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM messages WHERE id = ?", messageId);
+      return state.storage.sql.exec("SELECT response FROM idempotency_keys").toArray().map(({ response }) => String(response));
+    });
+
+    expect(replayCopies.join()).not.toContain("Fixture decision content");
+    expect(replayCopies.join()).not.toContain("kept data");
+    expect((await decisionHttp({ ...call, messageId, body: { summary: "Fixture decision content" } })).status).toBe(404);
+    // The key still stands for the erased request until it expires.
+    expect((await decisionHttp({ ...call, messageId: other, body: { summary: "Fixture decision content" } })).status).toBe(422);
+  });
 });
 
 describe("version preconditions", () => {
@@ -335,6 +360,10 @@ describe("decision content", () => {
       { summary: "x", data: [1, 2] },
       { summary: "x", data: "text" },
       { summary: "x", data: { big: "x".repeat(16 * 1024) } },
+      // Keys that clean to one spelling would leave only one value to readers.
+      { summary: "x", data: { "café": "first", "cafe\u0301": "second" } },
+      { summary: "x", data: { outer: [{ "a\u200b": 1, a: 2 }] } },
+      { summary: "x", data: nestedData(33) },
       { summary: "x", state: "archived" },
       { summary: "x", labels: { add: ["Upper"] } },
       { summary: "x", labels: { add: ["same"], remove: ["same"] } },
@@ -349,6 +378,9 @@ describe("decision content", () => {
     await recorded(await decisionHttp({
       token: actor.token, inboxId: inbox.id, messageId, body: { summary: "é".repeat(2048), data: { big: "x".repeat(16 * 1024 - 10) } },
     }));
+    await recorded(await decisionHttp({ token: actor.token, inboxId: inbox.id, messageId, body: { summary: "x", data: nestedData(32) } }));
+    // Keys that differ only in letter case stay distinct.
+    await recorded(await decisionHttp({ token: actor.token, inboxId: inbox.id, messageId, body: { summary: "x", data: { a: 1, A: 2 } } }));
   });
 });
 

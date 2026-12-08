@@ -6,11 +6,11 @@
  * (spike 0006, question 5):
  *
  * 1. sweep at most `SWEEP_BATCH` expired idempotency keys and old budget rows;
- * 2. idempotency lookup by (principal, key): a different fingerprint is
- *    `idempotency_key_reused`; the same one replays the stored success if the
- *    message is still delivered (else `not_found`);
- * 3. the message must be delivered (`not_found`), and match `expectedVersion`
- *    when given (`version_mismatch`, with the current state and version);
+ * 2. the message must be delivered (`not_found`, whatever the key stood for);
+ * 3. idempotency lookup by (principal, key): a different fingerprint is
+ *    `idempotency_key_reused`; the same one replays the stored success. Then
+ *    the message must match `expectedVersion` when given (`version_mismatch`,
+ *    with the current state and version);
  * 4. the operation's `ActMutation` plans the change. No change (a no-op)
  *    succeeds at the current version and spends no daily unit;
  * 5. an effective change checks the exact daily budget per (principal, inbox,
@@ -48,16 +48,25 @@ export const createActTables = Effect.gen(function* () {
   )`;
   yield* sql`INSERT INTO change_counter (id, last_value) VALUES (1, 0)`;
   // Successful acts, for replay within the retention window. The inbox is implicit.
+  // `response` can quote mail data (a decision's text), so it follows message
+  // retention: the trigger erases it with the message (ADR 0009). The
+  // fingerprint and expiry stay, so the key still stands for its request.
   yield* sql`CREATE TABLE idempotency_keys (
     principal_id TEXT NOT NULL,
     idem_key TEXT NOT NULL CHECK (length(idem_key) BETWEEN 1 AND 255),
     fingerprint TEXT NOT NULL,
-    response TEXT NOT NULL CHECK (json_valid(response)),
+    message_id TEXT NOT NULL,
+    response TEXT CHECK (response IS NULL OR json_valid(response)),
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     PRIMARY KEY (principal_id, idem_key)
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX idempotency_keys_expiry ON idempotency_keys(expires_at)`;
+  yield* sql`CREATE INDEX idempotency_keys_message ON idempotency_keys(message_id)`;
+  yield* sql`CREATE TRIGGER erase_replay_content AFTER DELETE ON messages
+    BEGIN
+      UPDATE idempotency_keys SET response = NULL WHERE message_id = OLD.id;
+    END`;
   // Applied acts per principal and UTC day ('YYYY-MM-DD'): the exact daily budget.
   yield* sql`CREATE TABLE act_budget (
     principal_id TEXT NOT NULL,
@@ -75,7 +84,8 @@ export const createActTables = Effect.gen(function* () {
     principal_id TEXT NOT NULL,
     key_id TEXT NOT NULL,
     operation TEXT NOT NULL,
-    message_id TEXT NOT NULL,
+    -- NULL when no delivered message matched: the caller's text never lands here.
+    message_id TEXT,
     outcome TEXT NOT NULL CHECK (outcome IN
       ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted',
        'label_limit_exceeded', 'invalid_supersedes')),
@@ -205,26 +215,28 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const now = Date.now();
+    yield* sweep(now);
+    const [message] = yield* sql<CurrentMessage>`
+      SELECT agent_state, version FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
+    // The audit names only a message that exists: never the caller's text for one that does not.
+    const target = message === undefined ? null : request.messageId;
     const audit = (outcome: string, changeSequence: number | null = null, details: AuditDetails | null = null) =>
       sql`INSERT INTO act_audit (at, principal_id, key_id, operation, message_id, outcome, change_sequence, details)
-        VALUES (${now}, ${request.principalId}, ${request.keyId}, ${mutation.operation}, ${request.messageId}, ${outcome},
+        VALUES (${now}, ${request.principalId}, ${request.keyId}, ${mutation.operation}, ${target}, ${outcome},
           ${changeSequence}, ${details === null ? null : JSON.stringify(details)})`;
     const fail = <F extends ActFailure | R>(failure: F) => audit(failure.failure).pipe(Effect.as(failure));
 
-    yield* sweep(now);
+    // Visibility first: a gone message is `not_found` whatever its key stood for.
+    if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
+    // The message is delivered, so its replay content was never erased: `response` is set.
     const [stored] = yield* sql<{ fingerprint: string; response: string }>`
       SELECT fingerprint, response FROM idempotency_keys
       WHERE principal_id = ${request.principalId} AND idem_key = ${request.idempotencyKey} AND expires_at > ${now}`;
-    const [message] = yield* sql<CurrentMessage>`
-      SELECT agent_state, version FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
-
     if (stored !== undefined) {
       if (stored.fingerprint !== request.fingerprint) return yield* fail({ ok: false, failure: "idempotency_key_reused" } as const);
-      if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
       yield* audit("replayed");
       return { ok: true, replayed: true, body: JSON.parse(stored.response) as A } as ActOutcome<A, R>;
     }
-    if (message === undefined) return yield* fail({ ok: false, failure: "not_found" } as const);
     if (request.expectedVersion !== undefined && request.expectedVersion !== message.version) {
       return yield* fail({ ok: false, failure: "version_mismatch", current: { agent_state: message.agent_state, version: message.version } } as const);
     }
@@ -248,11 +260,11 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
     const body = yield* plan.respond;
     // The lookup ignored any expired row for this key, but the sweep may not
     // have reached it yet (it is bounded): an expired key never blocks a new request.
-    yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-      VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${JSON.stringify(body)},
-        ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
-      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, response = excluded.response,
-        created_at = excluded.created_at, expires_at = excluded.expires_at
+    yield* sql`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+      VALUES (${request.principalId}, ${request.idempotencyKey}, ${request.fingerprint}, ${request.messageId},
+        ${JSON.stringify(body)}, ${now}, ${now + request.limits.idempotencyRetentionSeconds * 1000})
+      ON CONFLICT (principal_id, idem_key) DO UPDATE SET fingerprint = excluded.fingerprint, message_id = excluded.message_id,
+        response = excluded.response, created_at = excluded.created_at, expires_at = excluded.expires_at
       WHERE idempotency_keys.expires_at <= ${now}`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
     return { ok: true, replayed: false, body } as ActOutcome<A, R>;
@@ -377,6 +389,12 @@ export const labelsMutation = (messageId: string, edit: LabelEdit, actor: Actor)
 /** Most UTF-8 bytes in a decision's `summary`, and in its `data` object serialised as JSON. */
 export const MAX_SUMMARY_BYTES = 4096;
 export const MAX_DATA_BYTES = 16384;
+/**
+ * Most nested objects and arrays in `data`, the root object included. Far
+ * below SQLite's JSON depth limit (1,000), which also applies to the replay
+ * copy that wraps `data` in the act's answer.
+ */
+export const MAX_DATA_DEPTH = 32;
 
 /** A decision row's columns as `DecisionRow` reads them. */
 const DECISION_COLUMNS = "id, principal_id, key_id, recorded_at, change_sequence AS version, supersedes, summary, data, applied";

@@ -6,19 +6,32 @@
  *
  * In order, before the SDK sees the request:
  * 1. the shared gate (`agent-gate.ts`): same `401`/`429` bytes as `/v1`;
- * 2. a bounded body read: over `MAX_REQUEST_BYTES` is `413`;
- * 3. a JSON-RPC batch (array body) is `400`: the 2025 lane would otherwise
+ * 2. the SDK's own hostname (`AGENT_HOSTNAME`) and browser `Origin` checks,
+ *    run here so a refused request costs no read unit (the SDK repeats them);
+ * 3. a bounded body read: over `MAX_REQUEST_BYTES` is `413`;
+ * 4. a JSON-RPC batch (array body) is `400`: the 2025 lane would otherwise
  *    run every call in it for one charge (spike 0006);
- * 4. one charge to the read binding per accepted POST.
+ * 5. one charge to the read binding per accepted POST.
  *
- * The SDK then enforces the hostname (`AGENT_HOSTNAME`), refuses any browser
- * `Origin`, and sends no CORS headers. Tool-list change notifications are off,
- * so `subscriptions/listen` closes at once instead of holding a request open.
+ * The SDK sends no CORS headers. Tool-list change notifications are off, so
+ * `subscriptions/listen` closes at once instead of holding a request open.
+ *
+ * Tool arguments are decoded here, not by the SDK, whose validation message
+ * quotes the caller's values: any mismatch is the fixed `invalid_input`.
  */
-import { McpServer, ProtocolError, ProtocolErrorCode, type AuthInfo, type CallToolResult } from "@modelcontextprotocol/server";
+import {
+  hostHeaderValidationResponse,
+  McpServer,
+  originValidationResponse,
+  ProtocolError,
+  ProtocolErrorCode,
+  type AuthInfo,
+  type CallToolResult,
+} from "@modelcontextprotocol/server";
 import { createMcpHandler, type StatelessMcpHandler } from "agents/mcp/server";
 import { Effect, Exit, Schema } from "effect";
 import { authenticateRequest, bearerCredential, chargePrincipal, gateFailureResponse, tooManyRequestsResponse } from "./agent-gate.ts";
+import { InvalidInput } from "./agent-failures.ts";
 import { AGENT_OPERATIONS, type AgentFailure, type AnyAgentOperation } from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
@@ -37,6 +50,16 @@ const SERVER_INFO = { name: "bnq-agent-inbox", version: "1.0.0" };
  */
 export const toMcpSchema = <S extends Schema.Decoder<unknown>>(schema: S) =>
   Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema));
+
+/**
+ * The input schema as the SDK sees it: the same JSON Schema in `tools/list`,
+ * but a `validate` that accepts anything, so the SDK never builds its
+ * diagnostic text. The handler decodes the arguments itself.
+ */
+const advertisedInput = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  const standard = toMcpSchema(schema);
+  return { "~standard": { ...standard["~standard"], validate: (value: unknown) => ({ value }) } } as typeof standard;
+};
 
 /** Structured content and the same JSON as one text block, for older clients. */
 const structured = (value: unknown): CallToolResult => ({
@@ -63,12 +86,14 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
     operation.name,
     {
       description: operation.description,
-      inputSchema: toMcpSchema(operation.input),
+      inputSchema: advertisedInput(operation.input),
       outputSchema: toMcpSchema(operation.output),
       annotations: { ...operation.annotations },
     },
-    async (input: unknown) => {
-      const exit = await Effect.runPromiseExit(operation.run(input, { principal, env }));
+    async (args: unknown) => {
+      const decoded = decodeInput(operation)(args);
+      if (Exit.isFailure(decoded)) return toolError(new InvalidInput());
+      const exit = await Effect.runPromiseExit(operation.run(decoded.value, { principal, env }));
       if (Exit.isSuccess(exit)) return structured(exit.value);
       const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
       if (failure !== undefined) return toolError(failure.error as AgentFailure);
@@ -77,23 +102,48 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
     },
   );
 
-type StoredHandler = (request: unknown, ctx: unknown) => Promise<CallToolResult>;
+const decoders = new WeakMap<AnyAgentOperation, (input: unknown) => Exit.Exit<unknown, unknown>>();
+
+/** The operation's input decoder (`Exit`), built once per operation. */
+const decodeInput = (operation: AnyAgentOperation) => {
+  let decode = decoders.get(operation);
+  if (decode === undefined) {
+    decode = Schema.decodeUnknownExit(operation.input) as (input: unknown) => Exit.Exit<unknown, unknown>;
+    decoders.set(operation, decode);
+  }
+  return decode;
+};
+
+type StoredHandler = (request: unknown, ctx: unknown) => Promise<unknown>;
+
+/** The SDK's handler for `method`. `_getRequestHandler` is its protected accessor for wrapping; the tool tests catch an upgrade that moves it. */
+const takeHandler = (server: McpServer, method: "tools/call" | "tools/list") => {
+  const protocol = server.server as unknown as { _getRequestHandler(method: string): StoredHandler | undefined };
+  const handler = protocol._getRequestHandler(method);
+  if (handler === undefined) throw new Error(`MCP server has no ${method} handler`);
+  server.server.removeRequestHandler(method);
+  return handler;
+};
 
 /**
- * The SDK answers an unknown tool with `Tool <name> not found`, echoing the
- * caller's text. Wrap its `tools/call` handler so any name this principal was
- * not given (unknown, or an act tool without an act grant) gets one fixed
- * error instead. `_getRequestHandler` is the SDK's protected accessor for
- * this kind of wrapping; the tool tests catch an upgrade that moves it.
+ * Every operation is registered, act tools too, so a known act tool called
+ * without an act grant answers what HTTP does (`insufficient_scope`, or
+ * `not_found` without a read grant). Two wraps around the SDK's handlers:
+ * - `tools/list` shows only `listed` (act tools only to a principal with an
+ *   act grant somewhere);
+ * - `tools/call` answers a name that is no tool at all with one fixed error:
+ *   the SDK's `Tool <name> not found` would echo the caller's text.
  */
-const refuseUnknownTools = (server: McpServer, names: ReadonlySet<string>) => {
-  const protocol = server.server as unknown as { _getRequestHandler(method: string): StoredHandler | undefined };
-  const callTool = protocol._getRequestHandler("tools/call");
-  if (callTool === undefined) throw new Error("MCP server has no tools/call handler");
-  server.server.removeRequestHandler("tools/call");
+const wrapToolHandlers = (server: McpServer, known: ReadonlySet<string>, listed: ReadonlySet<string>) => {
+  const callTool = takeHandler(server, "tools/call");
   server.server.setRequestHandler("tools/call", (request, ctx) => {
-    if (!names.has(request.params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
-    return callTool(request, ctx);
+    if (!known.has(request.params.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Unknown tool");
+    return callTool(request, ctx) as Promise<CallToolResult>;
+  });
+  const listTools = takeHandler(server, "tools/list");
+  server.server.setRequestHandler("tools/list", async (request, ctx) => {
+    const result = await listTools(request, ctx) as { tools: ReadonlyArray<{ name: string }> };
+    return { ...result, tools: result.tools.filter((tool) => listed.has(tool.name)) } as never;
   });
 };
 
@@ -109,9 +159,9 @@ const makeHandler = (env: Env) =>
       const principal = principalOf(authInfo);
       const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
       const canAct = principal.grants.some((grant) => grant.scopes.includes("act"));
-      const tools = AGENT_OPERATIONS.filter((operation) => operation.scope !== "act" || canAct);
-      for (const operation of tools) registerOperation(server, operation, principal, env);
-      refuseUnknownTools(server, new Set(tools.map((operation) => operation.name)));
+      for (const operation of AGENT_OPERATIONS) registerOperation(server, operation, principal, env);
+      const listed = AGENT_OPERATIONS.filter((operation) => operation.scope !== "act" || canAct);
+      wrapToolHandlers(server, new Set(AGENT_OPERATIONS.map(({ name }) => name)), new Set(listed.map(({ name }) => name)));
       return server;
     },
     {
@@ -181,6 +231,8 @@ export const handleMcpFetch = async (request: Request, env: Env, ctx: ExecutionC
   const gate = await authenticateRequest({ authorization, clientIp: request.headers.get("cf-connecting-ip") }, env, ctx);
   if (!gate.ok) return gateFailureResponse(gate.failure);
   const { principal } = gate;
+  const refused = hostHeaderValidationResponse(request, [env.AGENT_HOSTNAME]) ?? originValidationResponse(request, []);
+  if (refused !== undefined) return refused;
 
   let forwarded = request;
   if (request.method === "POST") {

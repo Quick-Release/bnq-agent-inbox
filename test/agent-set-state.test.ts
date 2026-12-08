@@ -199,6 +199,22 @@ describe("the order of an act's checks", () => {
       }
     }
   });
+
+  it("answers 403 to a read-only principal whatever Idempotency-Key it sends, on every act endpoint", async () => {
+    const { inbox, actor, messageId } = await actableInbox(["read"]);
+    const call = { token: actor.token, inboxId: inbox.id, messageId };
+    for (const key of ["has space", '"unterminated', "fine-key"]) {
+      for (const request of [
+        stateRequest({ ...call, state: "processed", key }),
+        labelsRequest({ ...call, add: ["x"], key }),
+        decisionRequest({ ...call, body: { summary: "s" }, key }),
+      ]) {
+        const response = await exports.default.fetch(request);
+        expect({ key, url: request.url, status: response.status, body: await response.text() })
+          .toEqual({ key, url: request.url, status: 403, body: '{"_tag":"InsufficientScope","code":"insufficient_scope"}' });
+      }
+    }
+  });
 });
 
 const withLimits = (dailyActsPerPrincipal: number, overrides: Partial<typeof env> = {}) =>
@@ -302,7 +318,7 @@ describe("the act burst binding", () => {
 
     expect(refused.status).toBe(429);
     expect(refused.headers.get("retry-after")).toBe("60");
-    expect(await refused.text()).toBe('{"_tag":"RateLimited","code":"rate_limited"}');
+    expect(await refused.text()).toBe('{"_tag":"RateLimited","code":"rate_limited","retry_after_seconds":60}');
     expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "processed", version: 1 });
   });
 });
@@ -366,6 +382,24 @@ describe("the MCP set_state tool", () => {
     expect(await toolErrorOf(await setStateMcp({ token: actor.token, inboxId: readOnly.id, messageId: id, state: "processed" })))
       .toEqual({ error: "insufficient_scope" });
     expect(inbox.id).not.toBe(readOnly.id);
+  });
+
+  it("refuses a well-formed call from a principal with no act grant anywhere with insufficient_scope", async () => {
+    const { inbox, actor, messageId } = await actableInbox(["read"]);
+
+    const response = await setStateMcp({ token: actor.token, inboxId: inbox.id, messageId, state: "processed" });
+
+    expect(await toolErrorOf(response)).toEqual({ error: "insufficient_scope" });
+    expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "new", version: 0 });
+  });
+
+  it("reports the burst binding's retry interval", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const spent = withLimits(2_000, { AGENT_ACT_LIMIT: { limit: async () => ({ success: false }) } });
+
+    const response = await sendWith(setStateMcpRequest({ token: actor.token, inboxId: inbox.id, messageId, state: "processed" }), spent);
+
+    expect(await toolErrorOf(response)).toEqual({ error: "rate_limited", retry_after_seconds: 60 });
   });
 
   it("reports the daily budget's retry interval", async () => {
@@ -455,6 +489,18 @@ describe("replays under current authorization and visibility", () => {
     expect((await setStateHttp(call)).status).toBe(404);
   });
 
+  it("answers 404, not 422, to a changed request under the key once the message is gone", async () => {
+    const { inbox, actor, messageId } = await actableInbox();
+    const call = { token: actor.token, inboxId: inbox.id, messageId, key: "prior-state-change" };
+    expect((await setStateHttp({ ...call, state: "processed" })).status).toBe(200);
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM messages WHERE id = ?", messageId);
+    });
+
+    expect((await setStateHttp({ ...call, state: "processed" })).status).toBe(404);
+    expect((await setStateHttp({ ...call, state: "ignored" })).status).toBe(404);
+  });
+
   it("refuses acts on a deleting inbox", async () => {
     const { inbox, actor, messageId } = await actableInbox();
     await inboxStub(env, inbox.id).markDeleting();
@@ -488,8 +534,8 @@ describe("idempotency retention", () => {
     expect((await setStateHttp(call)).status).toBe(200);
     await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       for (let i = 0; i < 60; i++) {
-        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `older-${i}`);
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', 'm', '{}', 0, 1)`, `older-${i}`);
       }
     });
     vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1_000);
@@ -507,8 +553,8 @@ describe("idempotency retention", () => {
     const { inbox, actor, messageId } = await actableInbox();
     await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
       for (let i = 0; i < 120; i++) {
-        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, response, created_at, expires_at)
-          VALUES ('someone', ?, 'f', '{}', 0, 1)`, `expired-${i}`);
+        state.storage.sql.exec(`INSERT INTO idempotency_keys (principal_id, idem_key, fingerprint, message_id, response, created_at, expires_at)
+          VALUES ('someone', ?, 'f', 'm', '{}', 0, 1)`, `expired-${i}`);
       }
     });
     const remaining = () => runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
@@ -548,7 +594,8 @@ describe("the act audit", () => {
       { outcome: "idempotency_key_reused", change_sequence: null, message_id: messageId },
       { outcome: "no_op", change_sequence: null, message_id: messageId },
       { outcome: "version_mismatch", change_sequence: null, message_id: messageId },
-      { outcome: "not_found", change_sequence: null, message_id: "unknown-message" },
+      // No message matched: the caller's id text stays out of the audit.
+      { outcome: "not_found", change_sequence: null, message_id: null },
       { outcome: "applied", change_sequence: 2, message_id: messageId },
       { outcome: "daily_budget_exhausted", change_sequence: null, message_id: messageId },
     ].map((row) => ({ ...row, operation: "set_state", principal_id: actor.principalId, key_id: actor.keyId })));

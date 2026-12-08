@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import * as OpenApi from "effect/http-api/OpenApi";
 import { AgentApi } from "../src/agent-api.ts";
 import { inboxStub } from "../src/inbox-do.ts";
+import { attachmentKey } from "../src/mail-keys.ts";
 import { agent, freshIp, HOST, ok } from "./agent-test-helpers.ts";
 import { callTool, LANES, mcpFetch, readRpc, rpc, toolResult } from "./mcp-test-helpers.ts";
 import { attachmentPart, deliverRaw, multipartMail, NOT_FOUND, outward, readableInbox, SENDER } from "./agent-mail-helpers.ts";
@@ -199,6 +200,17 @@ describe("download accounting", () => {
     expect(access).toEqual([{ message_id: id, principal_id: reader.principalId, kind: "attachment", first_at: first.first_at, last_at: access[0]!.last_at }]);
     expect(first.first_at).toBeGreaterThanOrEqual(before);
     expect(access[0]!.last_at).toBeGreaterThanOrEqual(first.last_at);
+  });
+
+  it("answers 404 without counting or recording access when storage no longer holds the bytes", async () => {
+    const { inbox, reader } = await readableInbox();
+    const id = await deliverAttachments(inbox.address, [{ filename: "a.bin", type: "application/octet-stream", content: binaryContent(100) }]);
+    await env.MAIL.delete(attachmentKey(inbox.id, id, 0));
+
+    expect(await outward(await download(reader.token, inbox.id, id, 0))).toEqual(NOT_FOUND);
+    expect(await outward(await download(reader.token, inbox.id, id, 0, { range: "bytes=0-9" }))).toEqual(NOT_FOUND);
+
+    expect(await accounting(inbox.id)).toEqual({ counters: [], access: [] });
   });
 });
 

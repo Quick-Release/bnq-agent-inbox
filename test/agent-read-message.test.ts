@@ -61,6 +61,7 @@ describe("reading one delivered message over HTTP", () => {
       auth: {
         verdict: "dmarc_pass",
         author_address: SENDER,
+        author_address_flags: [],
         author_domain: "outside.test",
         dmarc: { result: "pass", policy: "reject" },
         dkim: [{ result: "pass", domain: "outside.test" }],
@@ -222,6 +223,39 @@ describe("clean-up on read", () => {
         declared_type: { value: "application/octet-stream", flags: [] },
       },
     }]);
+  });
+});
+
+describe("clean-up of addresses and references", () => {
+  it("cleans and flags the authenticated sender address as the From address is", async () => {
+    const { inbox, reader } = await readableInbox(["read"], ["outside.test"]);
+    const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Hidden character", "x", { from: "sender\u200b@outside.test" }));
+
+    const message = await (await getMessage(reader.token, inbox.id, id)).json() as {
+      auth: Record<string, unknown>;
+      untrusted: { from: { address: string } };
+    };
+
+    expect(message.untrusted.from.address).toBe(SENDER);
+    expect(message.auth).toMatchObject({
+      author_address: SENDER,
+      author_address_flags: ["invisible_stripped"],
+      author_domain: "outside.test",
+    });
+  });
+
+  it("flags each References entry its clean-up changed", async () => {
+    const { inbox, reader } = await readableInbox();
+    const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Reference", "x", {
+      headers: ["References: <ord\u200ber@outside.test>\r\n <plain@outside.test>"],
+    }));
+
+    const message = await (await getMessage(reader.token, inbox.id, id)).json() as { untrusted: { references: unknown } };
+
+    expect(message.untrusted.references).toEqual([
+      { value: "<order@outside.test>", flags: ["invisible_stripped"] },
+      { value: "<plain@outside.test>", flags: [] },
+    ]);
   });
 });
 
