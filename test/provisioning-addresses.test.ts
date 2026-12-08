@@ -88,6 +88,14 @@ describe("reserved names", () => {
     }
   });
 
+  it("reserves the agent API's planned host name, agent-inbox (agent-inbox.bnq.pt)", async () => {
+    for (const localPart of ["agent-inbox", "agentinbox", "agent.inbox", "AGENT-INBOX"]) {
+      expect(await orgA.isAddressAvailable(localPart), localPart).toEqual(notAvailable("reserved"));
+      expect(await orgA.createInbox(localPart), localPart).toEqual(unavailableFor("reserved"));
+    }
+    expect(await addressCount("agent-inbox")).toBe(0);
+  });
+
   it("compares with reserved names only, so similar customer names stay open", async () => {
     expect(inboxIdOf(await orgA.createInbox("agent-one"))).toBeTruthy();
     expect(await orgB.isAddressAvailable("agent.one")).toEqual(available);

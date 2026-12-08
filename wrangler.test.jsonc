@@ -26,6 +26,7 @@
   ],
   "vars": {
     "MAIL_DOMAIN": "example.test",
+    "AGENT_HOSTNAME": "agents.example.test",
     "DEAD_LETTER_QUEUE": "ingest-dlq",
     "LOCAL_TEST": "1"
   }
