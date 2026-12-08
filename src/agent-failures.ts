@@ -22,3 +22,12 @@ export class NotFound extends Schema.Error<NotFound>("bnq/agent/NotFound")({
   _tag: Schema.tag("NotFound"),
   code: Schema.tag("not_found"),
 }, { description: "Not Found", httpApiStatus: 404 }) {}
+
+/**
+ * `400 bad_cursor`: a page cursor that is malformed, or was issued for
+ * another inbox, another kind of query or other filters (`agent-cursor.ts`).
+ */
+export class BadCursor extends Schema.Error<BadCursor>("bnq/agent/BadCursor")({
+  _tag: Schema.tag("BadCursor"),
+  code: Schema.tag("bad_cursor"),
+}, { description: "Bad Request", httpApiStatus: 400 }) {}
