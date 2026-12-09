@@ -195,5 +195,5 @@ An event that may compromise the service's data or systems: an alert, a Cloudfla
 _Avoid_: Breach (until established), outage
 
 **Personal data breach**:
-A **security incident** established to have destroyed, lost, altered or disclosed personal data, or given someone access to it. When the data is an **organization**'s, the **Provider** notifies that **organization**.
+A **security incident** established to have led to the accidental or unlawful destruction, loss or alteration of personal data, or to its unauthorised disclosure or access. When the data is an **organization**'s, the **Provider** notifies that **organization**.
 _Avoid_: Security incident (for the established case), data leak
