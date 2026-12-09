@@ -61,10 +61,10 @@ How to deploy, as done that day:
    `CLOUDFLARE_ACCOUNT_ID` come from Sigillo `dev`). Without `--yes` a
    non-interactive deploy stops at the plan and changes nothing. A fresh
    stack took 19.6 s.
-4. Alchemy state is local (`.alchemy/`, ignored by git) until it is moved
-   to the Cloudflare State Store (below, "Alchemy state"). The stack binds
-   its one secret (`DNS_READ_TOKEN`) from Secrets Store by reference, so the
-   state holds no secret value.
+4. Alchemy state lives in the Cloudflare State Store (below, "Alchemy
+   state"), so any checkout or worktree can deploy without copying state in.
+   The stack binds its one secret (`DNS_READ_TOKEN`) from Secrets Store by
+   reference, so the state holds no secret value.
 
 ## Stages and deploy tokens (ADR 0012, #63)
 
@@ -153,12 +153,14 @@ gitignored) to Alchemy's Cloudflare State Store, encrypted, in our account.
   comes first. Losing the key makes the stored state unreadable. Never delete
   either secret, and never run `alchemy state bootstrap --force` against this
   store.
-- **Switch.** Local state is the default until the move.
-  `BNQ_AGENT_INBOX_STATE=cloudflare` selects the store, and any other value is
-  refused. Do not deploy with the switch on before the move. A missing store
-  is created empty, and Alchemy then plans the whole stack as new. Only
-  `skeleton` may deploy from local state: any other stage (`production`)
-  refuses to run without the switch (`checkStateBackend` in `state-store.ts`).
+- **Switch.** Since the move (2026-12-09) the store is the default.
+  `BNQ_AGENT_INBOX_STATE=local` falls back to local state, for `skeleton`
+  only, when the store is down; any other value is refused, and any other
+  stage (`production`) refuses local state (`checkStateBackend` in
+  `state-store.ts`). The fallback needs a current `.alchemy/state`: there is
+  none on disk after the move, and Alchemy plans the whole stack as new
+  without one, so never deploy with `--yes` on a plan that creates what
+  exists.
 - **Permissions.** The first use creates the Worker and the two secrets, so
   it needs Workers Scripts Write and Secrets Store Write. The `skeleton`
   deploy token has both. Later deploys only read the secrets: production's
@@ -218,7 +220,28 @@ deployed resources may have moved on from what local state records.
 
 ### Collision check
 
-Not run yet. It is a live step (step 2 above). Record here the date, the
-account, the command, its output summary (how many Workers and secrets it
-read) and the result.
+Run 2026-12-09 at 00:43 UTC on the GETQUICK account, with `sigillo run -p
+<BNQ Agent Inbox> --env dev --command 'CLOUDFLARE_API_TOKEN=… node
+scripts/move-alchemy-state.mjs check'` and the `skeleton` deploy token. It
+read 105 Workers and 3 secrets in `default_secrets_store`. No Worker named
+`bnq-agent-inbox-alchemy-state` or sharing its secrets, and neither secret
+name existed. The only other state-store secrets were the default store's
+bare `AlchemyStateStoreToken` and `AlchemyStateStoreEncryptionKey`, which are
+no collision. Result: **no collision.**
+
+### The move (2026-12-09)
+
+Done as in "Moving the state" above, from a worktree holding a copy of the
+canonical `.alchemy/state` (backed up to scratch first):
+
+- The dry run counted 17 records and the stack output of
+  `bnq-agent-inbox/skeleton`, the only stack and stage in local state.
+- `move --stage skeleton --yes` created the store (its Worker and two
+  secrets) and copied and read back all 17 records and the output.
+- From a fresh worktree with its own `npm ci` and no `.alchemy/`, the plan
+  against the store showed no changes, and the deploy with `--yes` did
+  nothing ("Done: 0 succeeded"). A fresh worktree whose `node_modules` is a
+  symlink to another checkout plans a Worker update instead: the JavaScript
+  is the same, but the source map's paths point into the other checkout.
+- The local state was archived to scratch, outside the repository.
 
