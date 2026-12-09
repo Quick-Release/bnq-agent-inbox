@@ -214,9 +214,10 @@ item links the decision ticket that settled how it is done. Steps on
       do, decided by the co-founders before launch (counsel reviews after
       it): the positions in the [counsel brief](../data-protection/counsel-brief.md)
       (research #105–#110, grillings #112–#114), the Art. 28 DPA from the
-      Commission's clauses (#111, #115) and the Art. 30 records from the
-      [processing facts sheet](../data-protection/processing-facts-sheet.md)
-      (#116).
+      Commission's clauses (#111, #115). The Art. 30 records are drafted
+      and approved (#116): [processor](../data-protection/art30-processor-record.md)
+      and [controller](../data-protection/art30-controller-record.md), generic
+      copies; fields marked ⟨DPA⟩ are confirmed when #115 closes.
 - [x] Rehearse both data-protection runbooks on `skeleton`. The
       [point-in-time restore](../runbooks/point-in-time-restore.md) (#90):
       the D1 export, restore and erasure-ledger re-application passed and

@@ -1,0 +1,103 @@
+# Art. 30(1) record: the Provider as controller
+
+The **Provider**'s record of the processing it controls itself in running
+the agent-inbox service (GDPR Art. 30(1)). Its companion is the
+[processor record](art30-processor-record.md), which covers everything done
+for organizations.
+
+**Form.** The sections follow the CNPD's controller template
+(`templatedocrgpd_resp_v1.xlsx`, v1.0, 2019-01-15), one section per sheet.
+The template is optional. Its blue columns are mandatory and its green ones
+optional.
+
+**Scope.** Only the processing the agent-inbox service gives rise to. The
+company's other processing (Banquinha's own customer accounts, billing,
+staff) is recorded outside this repository.
+
+**Generic copy.** This file names no organization or person. The records
+these activities produce (contact lists, signed DPAs, the breach log) are
+kept privately with the signed DPAs, never in this repository. This record
+is shown to the CNPD on request (Art. 30(4)).
+
+**Status.** Decided by the co-founders before launch; counsel reviews after
+launch ([go-live map](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)).
+Sources: the [processing facts sheet](processing-facts-sheet.md),
+[Decide roles, contract promises and what else go-live needs](https://github.com/Quick-Release/bnq-agent-inbox/issues/112),
+[Decide retention, erasure and access](https://github.com/Quick-Release/bnq-agent-inbox/issues/113),
+[Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)
+and [Decide the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119).
+
+**Fields that wait for the DPA.** Fields marked **⟨DPA⟩** depend on
+[The Art. 28 DPA the pilot signs](https://github.com/Quick-Release/bnq-agent-inbox/issues/115),
+which is still open.
+
+## Change history (histórico de alterações)
+
+| Date | Version | Recorded by | Sections changed |
+| --- | --- | --- | --- |
+| 2026-12-09 | 1.0 | Co-founders | All |
+
+## 1. Controller (responsável)
+
+| Field | Value |
+| --- | --- |
+| Name | The company trading as GETQUICK, under its registered name (the **Provider**) |
+| NIPC, address, e-mail, phone | In the filled copy. Contact e-mail is a GETQUICK address outside `bnq.pt` |
+| Data protection officer | **None designated.** Art. 37(1) assessment: the Provider is not a public body; its core activities are not regular and systematic monitoring of data subjects on a large scale, nor large-scale processing of Art. 9 or Art. 10 data. Mail that may hold such data is processed for organizations, as processor, at the sender's choice, and is never monitored or profiled. Revisit when the service reaches large-scale, regular monitoring. No filing with the CNPD is required (only a designated DPO's contacts would be filed, Art. 37(7)). |
+
+## 2. Representative (se representante)
+
+Not applicable. The Provider is established in the EU (Art. 27).
+
+## 3. Joint controllers (se corresponsável)
+
+None.
+
+## 4. Processing (tratamentos)
+
+| # | Purpose | Data (category: data, retention) | Data subjects | Lawful basis |
+| --- | --- | --- | --- | --- |
+| T01 | **Security of the agent API**: block a client IP after repeated failed authentication | Traffic data: client IP address and a failure count, **60 seconds**, in the Worker isolate's memory only, never written to storage | Callers of the agent API (the organizations' agent operators, or anyone presenting a bad token) | Art. 6(1)(f), service security. Balancing test: not written yet; the go-live spec adds it as `docs/data-protection/legitimate-interest-assessment.md` (decision A3 in [Decide roles, contract promises and what else go-live needs](https://github.com/Quick-Release/bnq-agent-inbox/issues/112)) |
+| T02 | **Contract and contact management**: the contact points each organization gives in its DPA's Annex I (DPA contact, breach contact) and the signed DPAs | Identification and contact: name, position, e-mail, phone; the signature. Contacts: while the DPA applies (replaced when the organization changes them). Signed DPAs: **the DPA's term plus 5 years** | The organizations' representatives and contact persons | Art. 6(1)(f): performing the DPA with the organization and reaching it about a breach |
+| T03 | **Incident and breach records**: the breach log of every incident assessed, and the second-track notice to the CNPD for a breach of the Provider's own data | What happened, detected and established times, decision and reason, who was notified, when and with what, follow-ups. Personal data only as needed to describe the incident (contact persons notified, an affected IP or account). **The term of the DPA the entry concerns plus 5 years**; an entry about the Provider's own data alone, 5 years after the incident is closed | As the incident concerns: contact persons, data subjects of T01 and T02 | Art. 6(1)(c): Art. 33(5) for the Provider's own data. Art. 6(1)(f) for incidents affecting organizations' data, to show the notices were given |
+| T04 | **Abuse handling**: reports of misuse of the service sent to the Provider, and their follow-up | Identification and contact: the reporter's name and contact; the report and anything it contains, **1 year** from the report | People who report misuse, and people the report names | Art. 6(1)(f): stopping misuse of the service |
+
+None of the template's other data categories (billing, family, financial,
+location, browsing, profiles) and no Art. 9 or Art. 10 data are processed
+as controller.
+
+**Excluded, and why.** These are processed for organizations and belong in
+the [processor record](art30-processor-record.md):
+
+- **Cloudflare's logs and analytics** (Workers Logs with the client IP and
+  envelope addresses, Workers Issues, Email Routing analytics, zone HTTP
+  analytics, Security Events). They are the organization's data, processed
+  under its instruction to run and secure the service (decision E1 in
+  [Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)).
+  The Provider has no privacy notice and no Art. 21 route for them.
+- **The control audit** and the acting user's id in allowlist changes. Which
+  role covers the rows kept after an organization's termination is
+  ⟨DPA⟩ (Clause 10(d)).
+- **Address tombstones** kept forever. Whether they are framed as the
+  Provider's own controller data after an inbox is deleted is ⟨DPA⟩. If they
+  are, they join this record as T05 with misdelivery prevention as the
+  purpose.
+
+## 5. Recipients and international transfers (destinatários e transf intern)
+
+| # | Recipient | Country | Data | Recipient category | Transfer basis | Processing |
+| --- | --- | --- | --- | --- | --- | --- |
+| C001 | Cloudflare, Inc. | United States, and wherever its network processes the request | Client IP (T01) | Processor outside the EU (Cloudflare DPA v6.4) | DPF (Art. 45), with automatic fallback to the SCCs, Module Two (Art. 46(2)(c)) | T01 |
+| C002 | The tools that hold the private store of signed DPAs, contacts, the breach log and abuse reports | ⟨DPA⟩ | T02, T03, T04 | Processor | ⟨DPA⟩ | T02, T03, T04 |
+| C003 | CNPD | Portugal | Breach notice content | Supervisory authority | — | T03 |
+| C004 | The affected organizations | EU | Breach notice content about their own data | Controllers (the notice's addressees) | — | T03 |
+
+## 6. Security measures (medidas de segurança)
+
+| # | Type | Concrete measures | Retention | Processing |
+| --- | --- | --- | --- | --- |
+| M01 | Data minimisation | The IP block list lives in isolate memory only, for 60 seconds, and is never logged by our code (ADR 0011) | 60 seconds | T01 |
+| M02 | Separation from the public repository | Signed DPAs, contact lists, the breach log and abuse reports are kept privately, never in this public repository; only the runbook and templates are in it | — | T02, T03, T04 |
+| M03 | Logical access control | Access to the private store limited to the two co-founders ⟨DPA⟩ | — | T02, T03, T04 |
+| M04 | Incident response | The breach-notice runbook: two tracks, the CNPD within 72 hours for the Provider's own data unless unlikely to result in a risk, people affected told if the risk is high (Arts. 33–34) | — | T03 |
+| M05 | Shared measures | The service's measures in the processor record's [section 6](art30-processor-record.md#6-security-measures-medidas-de-segurança) apply to T01 | — | T01 |
