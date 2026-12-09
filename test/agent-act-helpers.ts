@@ -1,5 +1,5 @@
 /** Setup for the act suites (spec #36): an inbox delivering mail, principals with grants, and act calls on both doors. */
-import { createExecutionContext, env } from "cloudflare:test";
+import { createExecutionContext, type env } from "cloudflare:test";
 import worker from "../src/index.ts";
 import { exports } from "cloudflare:workers";
 import { expect } from "vitest";

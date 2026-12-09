@@ -370,7 +370,7 @@ const results = (authservId: string, version: number, infos: ReadonlyArray<ResIn
     const codes = RESULT_CODES[info.method];
     const label = info.methodVersion === undefined ? info.method : `${info.method}/${info.methodVersion}`;
     const unknownPtype = [...info.props.keys()].some((k) => !PTYPES.has(k.slice(0, k.indexOf("."))));
-    if (!codes || !codes.has(info.result) || (info.methodVersion !== undefined && info.methodVersion !== "1") || unknownPtype) {
+    if (!codes?.has(info.result) || (info.methodVersion !== undefined && info.methodVersion !== "1") || unknownPtype) {
       ignored.push(label);
       continue;
     }

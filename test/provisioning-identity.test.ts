@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { ProvisioningContextV1 } from "../src/contract/provisioning.ts";
 import { inboxIdOf } from "./mail-test-helpers.ts";
-import { contextFor, forbidden, invalidInput, notFound, orgA, orgB, organization, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
+import { contextFor, forbidden, invalidInput, notFound, orgA, orgB, type organization, TEST_PURPOSE } from "./provisioning-test-helpers.ts";
 
 /**
  * Identity of Banquinha's calls (ADR 0004, grilling 2026-12-03): props name

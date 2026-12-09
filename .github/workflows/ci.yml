@@ -1,4 +1,4 @@
-# Checks every push and pull request; never deploys (ADR 0012). No secret and
+# Checks every push and pull request (typecheck, lint, tests); never deploys (ADR 0012). No secret and
 # no Cloudflare credential: tests run locally in workerd (wrangler.test.jsonc).
 # The production deploy guard (#63) checks, through `gh`, that every check run
 # named `check` passed for the commit it deploys (it matches the job name
@@ -30,6 +30,8 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Lint
+        run: npm run lint
       # Its own step so a contract drift fails by name; `npm test` reruns it (seconds).
       - name: Contract file and hash (ADR 0004)
         run: npx vitest run test/provisioning-contract.test.ts

@@ -23,11 +23,12 @@ describe("the CI workflow", () => {
     expect(withoutComments).toMatch(/^jobs:\n {2}check:\n(?: {4}.*\n)*? {4}name: check$/m);
   });
 
-  it("installs, typechecks, checks the contract hash and runs the tests", () => {
+  it("installs, typechecks, lints, checks the contract hash and runs the tests", () => {
     const runs = [...withoutComments.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1]);
     expect(runs).toEqual(expect.arrayContaining([
       "npm ci",
       "npm run typecheck",
+      "npm run lint",
       "npx vitest run test/provisioning-contract.test.ts",
       "npm test",
     ]));

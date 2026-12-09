@@ -1,6 +1,5 @@
-import { createExecutionContext, createScheduledController, env, runInDurableObject } from "cloudflare:test";
+import { createExecutionContext, env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Env, IngestionLimits } from "../src/env.ts";
 import worker from "../src/index.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import { ProvisioningEntrypoint } from "../src/provisioning.ts";

@@ -78,7 +78,7 @@ export const normaliseAllowlistEntry = (raw: string): string | undefined => {
   if (/[\s\u0000-\u001f\u007f-\u009f]/.test(entry)) return undefined;
   if (entry.startsWith("@") || !entry.includes("@")) return normaliseDomain(entry.replace(/^@/, ""));
   const mailbox = splitAddress(entry);
-  if (!mailbox || !mailbox.local.split(".").every((atom) => /^[a-z0-9!#$%&'*+/=?^_`{|}~\u00a0-\u{10ffff}-]+$/u.test(atom))) {
+  if (!mailbox?.local.split(".").every((atom) => /^[a-z0-9!#$%&'*+/=?^_`{|}~\u00a0-\u{10ffff}-]+$/u.test(atom))) {
     return undefined;
   }
   return `${mailbox.local}@${mailbox.domain}`;
