@@ -1,0 +1,189 @@
+# Runbook: point-in-time restore
+
+Cloudflare keeps 30 days of point-in-time recovery for D1 (Time Travel) and
+for each Durable Object, and neither can be turned off. A restore brings back
+whatever was erased or purged since the restore point. The erasure ledger
+(`erasure_ledger` in D1, ADR 0010) lists every erasure and every inbox purge
+by id, for 60 days, so a restore can be followed by removing the same data
+again. These rules come from ADR 0010:
+
+1. **Export the ledger before any D1 restore.** The ledger lives in D1, so a
+   D1 restore rolls it back too.
+2. **Re-apply the ledger after any D1 or Durable Object restore.**
+3. **Never restore the Durable Object of a purged inbox.**
+
+A restore is a last resort, for our own bugs. A D1 restore also loses every
+later control-plane change (inboxes, principals, credentials, grants, audit
+rows), whatever the ledger says.
+
+**Not rehearsed yet.** Nobody has run these steps on `skeleton`; rehearsing
+them is a go-live check ([docs/research/README.md](../research/README.md#before-go-live)).
+Run every command on `skeleton` first.
+
+## Before you start
+
+- Names: `<stage>` is `skeleton` or `production`. The D1 database is
+  `bnq-agent-inbox-<stage>-control` (EU jurisdiction).
+- Mint a narrow, expiring token as in
+  [cloudflare-credentials.md](../agents/cloudflare-credentials.md): for a D1
+  restore, `--account "D1 Read" --account "D1 Write"`, a few hours at most.
+  Set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from Sigillo in the
+  shell you run Wrangler from. Revoke the token when done.
+- Work in a new, empty directory outside the repository (it is public), and
+  run the commands below from it; delete it when the restore is finished:
+  the exports hold organization, inbox and message ids.
+- The scheduled run keeps running during the restore; nothing here pauses
+  it.
+
+## D1 restore
+
+1. **Record where you are**, so the restore itself can be undone:
+
+   ```sh
+   npx wrangler d1 time-travel info bnq-agent-inbox-<stage>-control
+   ```
+
+   Keep the bookmark it prints.
+
+2. **Export the ledger** (rule 1):
+
+   ```sh
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
+     --command "SELECT at, organization_id, inbox_id, kind, message_ids FROM erasure_ledger ORDER BY id" \
+     > ledger-export.json
+   ```
+
+   Check the file holds the newest entries you expect before going on.
+
+3. **Restore** to the chosen time (RFC 3339, within the last 30 days):
+
+   ```sh
+   npx wrangler d1 time-travel restore bnq-agent-inbox-<stage>-control --timestamp=<RFC 3339 time>
+   ```
+
+4. **Put the lost ledger entries back.** Every exported entry at or after the
+   restore point (`at` is in milliseconds) is missing now. Generate the
+   inserts and run them:
+
+   ```sh
+   SINCE=<restore point in epoch milliseconds>
+   jq -r --argjson since "$SINCE" '.[0].results[] | select(.at >= $since)
+     | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027);"' \
+     ledger-export.json > ledger-reapply.sql
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --file ledger-reapply.sql
+   ```
+
+   (`\u0027` is a single quote, kept out of the shell's quoting.) The values
+   are ids, entry kinds and JSON arrays of UUIDs, so none holds a quote;
+   read `ledger-reapply.sql` before running it anyway.
+
+5. **Re-apply each `inbox` entry** from step 4 (rule 2), straight after the
+   restore. The inbox's Durable Object and R2 objects were not restored, but
+   its D1 rows were. Look at each one:
+
+   ```sql
+   SELECT id, status, deleted_at, purged_at FROM inboxes WHERE id = '<inboxId>';
+   ```
+
+   - **`purged_at` is set:** nothing to do.
+   - **`status = 'deleted'` and `purged_at` is null:** do not wait for the
+     scheduled run. Its deletion-resume job starts a new Workflow run only
+     when the inbox's instance errored or was terminated (or no longer
+     exists); a completed one, or one sleeping before its late R2 sweep,
+     counts as started, so the inbox would stay
+     unpurged and log `inbox.deletion-overdue` on every run. Run the purge's
+     D1 step by hand (the same statements as `markInboxPurged` in
+     `src/control.ts`), with `<now>` the current time in epoch milliseconds:
+
+     ```sql
+     DELETE FROM reconciliation_attempts WHERE r2_key >= '<inboxId>/' AND r2_key < '<inboxId>0';
+     DELETE FROM dead_letters WHERE json_extract(body, '$.inboxId') = '<inboxId>';
+     UPDATE inboxes SET purged_at = <now>, purpose = ''
+       WHERE id = '<inboxId>' AND status = 'deleted' AND purged_at IS NULL;
+     ```
+
+     No new ledger entry is needed: step 4 restored it. These statements
+     write no control-audit row, unlike the Workflow; record the re-apply in
+     the incident notes instead.
+   - **The inbox is not deleted** (the restore point is before its
+     `deleteInbox`): run `deleteInbox`'s D1 statements (`src/control.ts`)
+     with `<deletedAt>` the ledger entry's `at`, then the three statements
+     above:
+
+     ```sql
+     UPDATE inboxes SET status = 'deleted', deleted_at = <deletedAt>, catch_up_from = NULL
+       WHERE id = '<inboxId>' AND status != 'deleted';
+     UPDATE addresses SET tombstoned_at = <deletedAt> WHERE inbox_id = '<inboxId>' AND tombstoned_at IS NULL;
+     DELETE FROM grants WHERE inbox_id = '<inboxId>';
+     ```
+
+     Calling `deleteInbox` again would not do: while the Workflow instance
+     with the inbox's id exists, no new purge runs.
+
+     Until these statements run, the restored inbox is active and its
+     address accepts mail again. That mail reaches R2, but the purged Durable
+     Object refuses it, so it becomes orphaned raw mail that only the
+     orphaned raw mail step of the scheduled run deletes (after its 14 days);
+     no Workflow run sweeps the prefix again. Keep the gap short.
+
+6. **`message` entries need nothing in D1:** messages live in their inbox's
+   Durable Object, which a D1 restore does not touch. Step 4 kept their ids
+   in the ledger for any later Durable Object restore.
+
+7. **Let the scheduled run catch up.** Control audit rows, dead letters,
+   ledger entries past their periods, and principals and credentials due for
+   anonymisation all come back with the restore; the next runs remove them
+   again, because every period is measured from a stored time.
+
+8. Check `getInbox` (through Banquinha) shows `purgedAt` for every inbox from
+   step 5, revoke the token, delete `ledger-export.json` and
+   `ledger-reapply.sql`.
+
+## Durable Object restore
+
+**There is no restore entry point in the code.** A Durable Object restore
+uses the storage API from inside the object
+(`ctx.storage.getBookmarkForTime()` and
+`ctx.storage.onNextSessionRestoreBookmark()`), and `InboxDO` exposes no such
+method. Restoring an inbox means a reviewed change that adds one, deployed
+for the purpose. That change and the restore must follow these rules:
+
+1. **Never restore the Durable Object of a purged inbox** (rule 3). Before
+   anything else:
+
+   ```sql
+   SELECT status, purged_at FROM inboxes WHERE id = '<inboxId>';
+   SELECT at FROM erasure_ledger WHERE inbox_id = '<inboxId>' AND kind = 'inbox';
+   ```
+
+   Stop if the inbox is deleted, purged, or has an `inbox` ledger entry.
+   Whether a restore to a bookmark from before the purge can even bring the
+   data back is part of what the live deletion check (#70) looks at; do not
+   find out on production.
+
+2. **Re-apply the inbox's `message` entries** written at or after the
+   restore point (rule 2):
+
+   ```sql
+   SELECT at, message_ids FROM erasure_ledger
+     WHERE inbox_id = '<inboxId>' AND kind = 'message' AND at >= <restore point in epoch milliseconds>
+     ORDER BY at;
+   ```
+
+   Erase those ids again through the provisioning method
+   `eraseMessages({ inboxId, messageIds })`, at most 500 ids per call, with
+   a context of an owner or admin of the inbox's organization, not
+   impersonating; this is a call Banquinha makes, as there is no operator
+   path. Ids already gone are counted as `skipped`. Each call writes a new
+   ledger entry, which is harmless.
+
+3. **R2 is not restored** (it has no versioning), so a restored message whose
+   raw mail was deleted has a row and no content (what agents see for it is
+   untested). Step 2 or retention removes the row.
+
+4. **Mail past its retention period comes back** too; the inbox's next
+   maintenance call deletes it again.
+
+If both D1 and a Durable Object are restored, do D1 first (all of the
+section above), then the Durable Object, reading the ledger from the
+restored and re-applied D1.

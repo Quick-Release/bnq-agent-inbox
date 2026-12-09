@@ -11,6 +11,8 @@ chat, a file in the repo, or a command line.
 | **BNQ Agent Inbox** (`<SIGILLO_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The GETQUICK **token manager**: an account-owned token whose only job is to mint other tokens. Copy of the original below. |
 | BNQ Agent Inbox | `ops`, `dev` | `CLOUDFLARE_ACCOUNT_ID` | `<CLOUDFLARE_ACCOUNT_ID>` (Quick-Release account; `bnq.pt`, `banquinha.pt`, `quickcloud.dev` live here) |
 | BNQ Agent Inbox | `dev` | `MAIL_ZONE_ID` | Zone id of `quickcloud.dev` (the test mail domain), read by `alchemy.run.ts` and the token scripts |
+| BNQ Agent Inbox | `dev` | `ALERT_EMAIL` | The `skeleton` stage's alert address, read by `alchemy.run.ts` (required since #63) |
+| BNQ Agent Inbox | production env (not created yet) | `MAIL_ZONE_ID`, `ALERT_EMAIL` | The same for `production` (`bnq.pt`) |
 | GQ Platform (`<SIGILLO_PLATFORM_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The original token manager, shared by GETQUICK projects (see `<another GETQUICK repository>`) |
 
 If the token manager is rotated, update both copies.
@@ -41,9 +43,11 @@ If the token manager is rotated, update both copies.
   `CLOUDFLARE_ACCOUNT_ID` (both in Sigillo); no id is hard-coded.
 - Alchemy reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the
   environment when run with `CI=1 … --no-input --yes` (without `--yes` it
-  stops at the plan). The skeleton token
-  (`scripts/mint-skeleton-token.mjs`) lists the account permissions a full
-  stack deploy needs (Workers Scripts, D1, R2, Queues, Email Sending).
+  stops at the plan). Deploy tokens come from the per-stage scripts
+  `scripts/mint-skeleton-token.mjs` and `scripts/mint-production-token.mjs`,
+  which wrap `mint-token.mjs` with the stage's permission groups from
+  `stages.ts` (`DEPLOY_TOKENS`). Production's never has DNS Write
+  (ADR 0012; `docs/features/14-infrastructure.md`).
 - Deleting an Email Sending subdomain leaves its `_dmarc.<subdomain>` record;
   delete it by hand and compare DNS with a snapshot.
 
@@ -62,18 +66,99 @@ sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> -
 The token's id goes to stderr; keep it (for example as `MY_TASK_CLOUDFLARE_API_TOKEN_ID`)
 so you can revoke the token afterwards.
 
-The runtime DNS-read token (the exception above) uses `--no-expiry` instead of
-`--hours`. The script then takes only `--zone` and `--zone-group "DNS Read"`:
+The runtime DNS-read token (the exception above) is minted with `--no-expiry`
+instead of `--hours`; see the next section.
+
+## DNS-read token lifecycle (ADR 0008)
+
+Each stage has one DNS-read token. Its value, id and creation date live in
+that stage's Sigillo env as three secrets with the same stem (`<STAGE>` is
+the stage name in capitals):
+
+| Sigillo secret | What it holds |
+| --- | --- |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN` | The value. Also copied to Secrets Store under the same name. |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_ID` | The token id, used to revoke it. |
+| `BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_CREATED_ON` | The date it was minted (`YYYY-MM-DD`). |
+
+The stage's env also holds `CLOUDFLARE_ACCOUNT_ID` and `MAIL_ZONE_ID`. For
+`skeleton`, that env is `dev`.
+
+### Creating the token for a new stage
+
+Do this once, before the stage's first deploy. The deploy fails while the
+Secrets Store secret is missing. Below, `<P>` is the Sigillo project, `<E>`
+the stage's env and `<STAGE>` the stage name in capitals.
+
+1. Mint the token and save its value in Sigillo. The id is printed on stderr:
+
+   ```sh
+   sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <P> --env ops --raw \
+     | node scripts/mint-token.mjs --name "<stage> dns read" --no-expiry \
+         --zone <the stage's MAIL_ZONE_ID> --zone-group "DNS Read" \
+     | sigillo secrets set BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN -p <P> --env <E>
+   ```
+
+2. Record the id and today's date beside it:
+   `sigillo secrets set BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN_ID -p <P> --env <E>`
+   (paste the id from step 1), then the same for `…_CREATED_ON`.
+3. Copy the value to Secrets Store, using a token minted for the task with
+   `--account "Secrets Store Read" --account "Secrets Store Write"` (revoke it
+   afterwards):
+
+   ```sh
+   sigillo secrets get BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN -p <P> --env <E> --raw \
+     | CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… node scripts/put-store-secret.mjs BNQ_AGENT_INBOX_<STAGE>_DNS_READ_TOKEN
+   ```
+
+4. Deploy the stage, then create one inbox. If the token can't read the zone,
+   the create is refused and the `host_lookup_failed` error event is logged.
+5. Open the first reminder:
+   `gh issue create --title "Rotate the <stage> DNS-read token by <date + 11 months>"`.
+   From then on, each rotation opens the next one.
+
+### Rotating it
+
+**Status: not run yet on any stage** (#65's live acceptance is pending).
+`skeleton`'s token was created by hand on 2026-12-08, before this script;
+the first rotation there is the script's live check, and it opens the first
+reminder issue.
+
+Rotate yearly, when the reminder issue comes due, and after any incident.
+`scripts/rotate-dns-read-token.mjs` does all six steps. It never prints the
+token value:
 
 ```sh
-sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
-  | node scripts/mint-token.mjs --name "skeleton dns read" --no-expiry \
-      --zone <MAIL_ZONE_ID> --zone-group "DNS Read" \
-  | sigillo secrets set BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+node scripts/rotate-dns-read-token.mjs --stage skeleton --check-host quickcloud.dev \
+  --sigillo-project <P> --sigillo-env dev        # prints the plan only
+node scripts/rotate-dns-read-token.mjs … --yes   # rotates
 ```
 
-Then copy it to Secrets Store with `scripts/put-store-secret.mjs` under the
-same name before deploying. The deploy fails if the secret is missing.
+1. Mint the new token, with no expiry.
+2. Save it in Sigillo and copy it to Secrets Store. For the copy, the script
+   mints its own Secrets Store token, which expires in an hour, and revokes
+   it at the end.
+3. Check one address lookup with the new token, through the host check's
+   own code (`src/host-lookup.ts`). The lookup must find `--check-host`, so
+   pass a name the mail zone has a record at, such as the mail domain. It
+   retries while the new token propagates.
+4. Wait a minute, so the Worker reads the new value, then revoke the old
+   token by its recorded id.
+5. Record the new id and today's date.
+6. Open the reminder issue, due in 11 months.
+
+If step 2 or 3 fails, the script puts the old value back in Sigillo and
+Secrets Store and revokes the new token, so nothing changes. If any part of
+that undo fails, the error lists what is left to do by hand. If step 4, 5 or
+6 fails, the new token stays in use, and again the error lists the steps that
+are left to do by hand.
+
+After rotating:
+
+- Create one inbox on the stage. This confirms that the deployed Worker
+  reads the new token from Secrets Store; step 3 tested the token itself,
+  not the Worker's binding.
+- Close the previous reminder issue.
 
 ## Runtime secrets (ADR 0008)
 
@@ -81,6 +166,13 @@ Runtime secrets live in the account's Secrets Store (`default_secrets_store`,
 id `<SECRETS_STORE_ID>`), copied from Sigillo with
 `scripts/put-store-secret.mjs` (needs `Secrets Store Read`/`Write`). The Worker
 binds them by reference; never pass a secret value to Alchemy.
+
+The Alchemy state store (ADR 0012) keeps two secrets of its own in the same
+store, `AlchemyStateStoreToken_bnq_agent_inbox_alchemy_state` and
+`AlchemyStateStoreEncryptionKey_bnq_agent_inbox_alchemy_state`. Alchemy
+creates them and no copy exists in Sigillo. Never delete, replace or rotate
+them by hand: without the key, the state cannot be read
+(`docs/features/14-infrastructure.md`, "Alchemy state").
 
 Use a minted token by injecting it, for example with Wrangler:
 

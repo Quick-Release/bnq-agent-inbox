@@ -54,7 +54,20 @@ import {
   type InboxRefInputV1,
   type InboxStatusV1,
   type IsAddressAvailableInputV1,
+  type InboxActivityPageV1,
+  type ActorRole,
+  type AuditValueV1,
+  type ControlAuditEntryV1,
+  type ControlAuditPageV1,
+  type ListControlAuditInputV1,
+  type GetInboxUsageInputV1,
+  type InboxUsageV1,
+  type ListInboxActivityInputV1,
   type ListQuarantineInputV1,
+  type FindMessagesInputV1,
+  type FoundMessagesPageV1,
+  type EraseMessagesInputV1,
+  type ErasedMessagesV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
   type ProvisioningContextV1,
@@ -67,12 +80,15 @@ import {
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
 import {
-  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listInboxes, markInboxProvisioned, pauseInbox,
-  publishInboxQuota, recordAudit, resumeInbox, updateInboxPurpose, type AuditRow, type InboxRow,
+  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listControlAudit, listInboxes, markInboxProvisioned,
+  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
-import type { Env } from "./env.ts";
+import type { Env, RetentionLimits } from "./env.ts";
+import { recordErasure } from "./erasure-ledger.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
+import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
+import { log, loggedError } from "./log.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -89,11 +105,17 @@ import {
   PrincipalRefInputV1 as PrincipalRefInput,
   RotateCredentialInputV1 as RotateCredentialInput,
   decodeStrict,
+  ERASE_BATCH,
   InboxRefInputV1 as InboxRefInput,
   IsAddressAvailableInputV1 as IsAddressAvailableInput,
+  ListInboxActivityInputV1 as ListInboxActivityInput,
+  ListControlAuditInputV1 as ListControlAuditInput,
+  GetInboxUsageInputV1 as GetInboxUsageInput,
   ListInboxesInputV1 as ListInboxesInput,
   UpdateInboxInputV1 as UpdateInboxInput,
   ListQuarantineInputV1 as ListQuarantineInput,
+  FindMessagesInputV1 as FindMessagesInput,
+  EraseMessagesInputV1 as EraseMessagesInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
@@ -103,6 +125,7 @@ import { cleanPurpose, purposeLength } from "./purpose.ts";
 import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 import { newToken, tokenHash } from "./token.ts";
+import { DAY_MS } from "./time.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
 /** The default page of every listing: inboxes, principals, credentials and grants. */
@@ -126,6 +149,10 @@ const CREATE_ABANDONED = fail("invalid_state", "this create was abandoned and it
 
 const INVALID_PURPOSE = fail("invalid_input", "purpose must be 1 to 500 characters after clean-up");
 
+/** A retention period within the configured bounds (ADR 0010), or the failure to return. */
+const checkRetentionDays = (days: number, bounds: RetentionLimits["mailRetentionDays"]): Failure | undefined =>
+  days < bounds.min || days > bounds.max ? fail("invalid_input", `retentionDays must be ${bounds.min} to ${bounds.max}`) : undefined;
+
 const ADDRESS_MESSAGES: Record<AddressUnavailableReason, string> = {
   invalid: "address is not valid",
   reserved: "address is reserved",
@@ -138,14 +165,13 @@ const CREDENTIAL_NOT_FOUND = fail("not_found", "credential not found");
 const CREDENTIAL_NOT_LIVE = fail("invalid_state", "credential is not live");
 const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum number of live credentials");
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 
 /** What a method tells the audit about its call; set as the call learns it. */
 interface AuditNote {
   target?: { readonly type: string; readonly id: string };
-  details?: Record<string, unknown>;
+  details?: Record<string, AuditValueV1>;
   /** Set when the method wrote its own audit row in the batch of its change. */
   recorded?: boolean;
 }
@@ -207,7 +233,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       try {
         await Effect.runPromise(recordAudit(row).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
       } catch (error) {
-        console.error(JSON.stringify({ event: "control_audit_failed", method, outcome: row.outcome, error: String(error) }));
+        log("error", "control_audit_failed", { method, outcome: row.outcome, error: loggedError(error) });
       }
     }
     return result;
@@ -226,8 +252,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = { invalid: "context" };
       return fail("invalid_input", "invalid provisioning context");
     }
-    if (PROVISIONING_METHODS[method] === "write" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
-      return fail("forbidden", ctx.impersonating ? "impersonated sessions cannot make changes" : "role cannot make changes");
+    const access = PROVISIONING_METHODS[method];
+    if (access !== "read" && (!WRITE_ROLES.has(ctx.actorRole) || ctx.impersonating)) {
+      const what = access === "write" ? "make changes" : "look up messages";
+      return fail("forbidden", ctx.impersonating ? `impersonated sessions cannot ${what}` : `role cannot ${what}`);
     }
     const input = decodeInput(rawInput);
     if (input === undefined) {
@@ -237,7 +265,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     try {
       return await run({ ctx, input, note, auditRow });
     } catch (error) {
-      console.error(JSON.stringify({ event: "provisioning_failed", method, error: String(error) }));
+      log("error", "provisioning_failed", { method, error: loggedError(error) });
       return fail("unavailable", "temporarily unavailable; retry");
     }
   }
@@ -261,6 +289,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       ? {
         stub: inboxStub(this.env, inboxId),
         quotaRevision: owner.quota_revision,
+        retentionDays: owner.retention_days,
         status: owner.status,
         deleted: owner.status === "deleted",
       }
@@ -281,7 +310,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       return await hostLookup(this.env).isHost(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
     } catch (error) {
       if (!(error instanceof HostLookupFailed)) throw error;
-      console.error(JSON.stringify({ event: "host_lookup_failed", method, error: error.message }));
+      log("error", "host_lookup_failed", { method, error: loggedError(error) });
       return LOOKUP_FAILED;
     }
   }
@@ -296,7 +325,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   createInbox(ctx: ProvisioningContextV1, input: CreateInboxInputV1): Promise<ProvisioningResult<CreatedInboxV1>> {
     return this.#call("createInbox", ctx, input, decodeStrict(CreateInboxInput), async ({ ctx, input, note, auditRow }) => {
       const localPart = input.localPart.toLowerCase();
-      note.details = { localPart, policyMode: input.policyMode ?? "allowlist", purposeLength: purposeLength(input.purpose) };
+      const { mailRetentionDays } = this.env.RETENTION_LIMITS;
+      const retentionDays = input.retentionDays ?? mailRetentionDays.default;
+      note.details = { localPart, policyMode: input.policyMode ?? "allowlist", retentionDays, purposeLength: purposeLength(input.purpose) };
 
       // A retry gets the first call's inbox whatever its input (contract), so
       // the lookup comes before the purpose is checked.
@@ -309,6 +340,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const purpose = cleanPurpose(input.purpose);
       if (purpose === undefined) return INVALID_PURPOSE;
       note.details = { ...note.details, purposeLength: purposeLength(purpose) };
+      const badRetention = checkRetentionDays(retentionDays, mailRetentionDays);
+      if (badRetention) return badRetention;
 
       const verdict = await this.#addressVerdict("createInbox", localPart);
       if ("ok" in verdict) return verdict;
@@ -319,6 +352,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         organizationId: ctx.organizationId,
         localPart,
         purpose,
+        retentionDays,
         requestId: ctx.requestId,
         now: Date.now(),
         limits: { inboxes: inboxesPerOrganization, createsPerDay: inboxCreatesPerDay, dayMs: DAY_MS },
@@ -372,11 +406,14 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     const view = {
       inboxId: row.id,
       address: `${row.local_part}@${this.env.MAIL_DOMAIN}`,
+      // The purge empties the purpose (`''` in D1); Banquinha sees `""`.
       purpose: row.purpose,
       status: row.status,
       createdAt: row.created_at,
+      retentionDays: row.retention_days,
     };
-    return row.status === "deleted" && row.deleted_at !== null ? { ...view, deletedAt: row.deleted_at } : view;
+    if (row.status !== "deleted" || row.deleted_at === null) return view;
+    return { ...view, deletedAt: row.deleted_at, ...row.purged_at === null ? {} : { purgedAt: row.purged_at } };
   }
 
   /** Deleted inboxes too (ADR 0004); a half-created one is `not_found`. */
@@ -407,23 +444,32 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
-  /** Changes only the purpose; the audit holds the old and new lengths, never the text. */
+  /**
+   * Changes the purpose and, when given, the retention period; the audit holds
+   * the old and new purpose lengths, never the text, and the old and new period.
+   */
   updateInbox(ctx: ProvisioningContextV1, input: UpdateInboxInputV1): Promise<ProvisioningResult<InboxResultV1>> {
     return this.#call("updateInbox", ctx, input, decodeStrict(UpdateInboxInput), async ({ ctx, input, note, auditRow }) => {
       note.target = { type: "inbox", id: input.inboxId };
       const purpose = cleanPurpose(input.purpose);
-      note.details = { purposeLength: purposeLength(input.purpose) };
+      note.details = { purposeLength: purposeLength(input.purpose), ...input.retentionDays === undefined ? {} : { retentionDays: input.retentionDays } };
       if (purpose === undefined) return INVALID_PURPOSE;
+      if (input.retentionDays !== undefined) {
+        const badRetention = checkRetentionDays(input.retentionDays, this.env.RETENTION_LIMITS.mailRetentionDays);
+        if (badRetention) return badRetention;
+      }
       const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
       if (!row) {
         delete note.details;
         return NOT_FOUND;
       }
-      note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose) };
+      const retentionChange = input.retentionDays === undefined ? {} : { previousRetentionDays: row.retention_days, retentionDays: input.retentionDays };
+      note.details = { previousPurposeLength: purposeLength(row.purpose), purposeLength: purposeLength(purpose), ...retentionChange };
       if (row.status === "deleted") return INBOX_DELETED;
-      if (!await this.#control(updateInboxPurpose(row.id, purpose, auditRow("ok", Date.now())))) return INBOX_DELETED;
+      const stored = await this.#control(updateInbox(row.id, { purpose, retentionDays: input.retentionDays }, auditRow("ok", Date.now())));
+      if (stored === undefined) return INBOX_DELETED;
       note.recorded = true;
-      return { ok: true, inbox: this.#inboxView({ ...row, purpose }) };
+      return { ok: true, inbox: this.#inboxView({ ...row, purpose, retention_days: stored }) };
     });
   }
 
@@ -467,6 +513,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
       const { delivered, quarantine, overQuota, lastDeliveredAt, needsHuman } = await inbox.stub.status();
+      const { retentionDays } = inbox;
       const { messages, bytes } = this.env.INGESTION_LIMITS.quarantineBudget;
       return {
         ok: true,
@@ -475,7 +522,100 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         overQuota,
         lastDeliveredAt,
         needsHuman,
+        storageQuotaBytes: this.env.INGESTION_LIMITS.storageQuota.bytes,
+        retentionDays,
       };
+    });
+  }
+
+  /** The act audit, newest first: who did what to which message, never free text (ADR 0009). */
+  listInboxActivity(ctx: ProvisioningContextV1, input: ListInboxActivityInputV1): Promise<ProvisioningResult<InboxActivityPageV1>> {
+    return this.#call("listInboxActivity", ctx, input, decodeStrict(ListInboxActivityInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const limit = input.limit ?? DEFAULT_PAGE;
+      note.details = { limit };
+      return { ok: true, ...await inbox.stub.listActivity({ ...input, limit }) };
+    });
+  }
+
+  /** Counts only: reads from the read counters, applied acts from the act audit. */
+  getInboxUsage(ctx: ProvisioningContextV1, input: GetInboxUsageInputV1): Promise<ProvisioningResult<InboxUsageV1>> {
+    return this.#call("getInboxUsage", ctx, input, decodeStrict(GetInboxUsageInput), async ({ ctx, input, note }) => {
+      note.target = { type: "inbox", id: input.inboxId };
+      note.details = { from: input.from, to: input.to };
+      const range = usageRange(input.from, input.to);
+      if (!range) return fail("invalid_input", `from and to must be real UTC days, in order, at most ${MAX_USAGE_DAYS} days`);
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      return { ok: true, ...await inbox.stub.usage(range) };
+    });
+  }
+
+  /** The organization's own control-audit rows, newest first; this call's own row is written after it answers. */
+  listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>> {
+    return this.#call("listControlAudit", ctx, input, decodeStrict(ListControlAuditInput), async ({ ctx, input, note }) => {
+      const limit = input.limit ?? DEFAULT_PAGE;
+      note.details = { limit };
+      const rows = await this.#control(listControlAudit(ctx.organizationId, {
+        limit, cursor: input.cursor, method: input.method, targetId: input.targetId,
+      }));
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        ok: true,
+        entries: page.map(controlAuditView),
+        nextCursor: rows.length > limit && last ? { at: last.at, id: last.id } : null,
+      };
+    });
+  }
+
+  /**
+   * One sender's messages, metadata only (ADR 0010): never a subject, body or
+   * address, so Banquinha still sees no delivered mail. The audit holds counts.
+   */
+  findMessages(ctx: ProvisioningContextV1, input: FindMessagesInputV1): Promise<ProvisioningResult<FoundMessagesPageV1>> {
+    return this.#call("findMessages", ctx, input, decodeStrict(FindMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const limit = input.limit ?? DEFAULT_PAGE;
+      const page = await inbox.stub.findMessages(input.sender, limit, input.cursor);
+      note.details = { limit, found: page.messages.length };
+      return { ok: true, ...page };
+    });
+  }
+
+  /**
+   * Erases by ids or by sender, at most `ERASE_BATCH` per call (ADR 0010),
+   * then records the erased ids in the erasure ledger. A failed ledger write
+   * answers `unavailable`: the repeated call erases nothing more, writes the
+   * ids the Durable Object still holds as unrecorded and returns their
+   * readers. The audit holds
+   * counts, never the sender.
+   */
+  eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>> {
+    return this.#call("eraseMessages", ctx, input, decodeStrict(EraseMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      const [target, targetDetails] = "messageIds" in input
+        ? [{ messageIds: input.messageIds }, { by: "ids", requested: input.messageIds.length }] as const
+        : [{ sender: input.sender }, { by: "sender" }] as const;
+      note.details = targetDetails;
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const { erased, skipped, more, readers, unrecorded, quota } =
+        await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
+      note.details = { ...targetDetails, erased, skipped, readers: readers.length, more };
+      if (unrecorded.length > 0) {
+        await this.#control(recordErasure({
+          at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId, kind: "message", messageIds: unrecorded,
+        }));
+        await inbox.stub.erasuresRecorded(unrecorded);
+      }
+      await publishInboxQuota(this.env.CONTROL, input.inboxId, inbox.quotaRevision, quota);
+      return { ok: true, erased, skipped, readers, more };
     });
   }
 
@@ -544,7 +684,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         try {
           await startInboxDeletion(this.env, row.id);
         } catch (error) {
-          console.error(JSON.stringify({ event: "inbox_deletion_start_failed", inboxId: row.id, error: String(error) }));
+          log("error", "inbox_deletion_start_failed", { inboxId: row.id, error: loggedError(error) });
         }
       }
       return { ok: true, inboxId: row.id, deletedAt: deleted.deleted_at! };
@@ -892,6 +1032,22 @@ const grantView = (row: Grants.GrantRow): GrantV1 => ({
   scopes: [...Grants.scopeList(row.scopes)] satisfies Array<GrantScopeV1>,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+});
+
+const controlAuditView = (row: ControlAuditRow): ControlAuditEntryV1 => ({
+  at: row.at,
+  actorUserId: row.actor_user_id,
+  actorRole: row.actor_role as ActorRole | null,
+  impersonating: row.impersonating === null ? null : row.impersonating === 1,
+  caller: row.caller,
+  requestId: row.request_id,
+  traceId: row.trace_id,
+  correlationId: row.correlation_id,
+  method: row.method,
+  targetType: row.target_type,
+  targetId: row.target_id,
+  outcome: row.outcome as ControlAuditEntryV1["outcome"],
+  details: row.details === null ? null : JSON.parse(row.details) as ControlAuditEntryV1["details"],
 });
 
 const policyActor = (ctx: ProvisioningContextV1): PolicyActor => ({

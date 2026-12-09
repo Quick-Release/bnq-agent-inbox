@@ -13,7 +13,8 @@ import type { AttachmentRecord } from "./attachments.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
-import type { Env, IngestionLimits } from "./env.ts";
+import type { Env, IngestionLimits, ServicePeriodsDays } from "./env.ts";
+import { log, loggedError, type InboxPruningCounts, type RetentionCounts } from "./log.ts";
 import { prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -21,6 +22,7 @@ import {
   createActTables,
   decisionMutation,
   labelsMutation,
+  pruneActBudget,
   readDecisions,
   readLabels,
   runAct,
@@ -38,8 +40,14 @@ import {
   type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
+import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
+import {
+  clearAuditLabels, erasableMessages, findBySender, readersOf,
+  type ErasureTarget, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+} from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
+import { DAY_MS } from "./time.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
 const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
@@ -289,6 +297,53 @@ interface MessageHeaders {
   readonly auto_submitted: string | null;
   readonly list_id: string | null;
   readonly content_type: string | null;
+}
+
+/**
+ * What a sender-policy change keeps as its acting user once that id is past
+ * its period (ADR 0010): the change itself still explains its releases.
+ */
+export const REMOVED_ACTING_USER = "removed";
+
+/** What the scheduled run tells an inbox's maintenance call: config, and the inbox's own retention period. */
+export interface MaintenancePolicy {
+  readonly retentionDays: number;
+  readonly messagesPerRun: number;
+  readonly quarantineExpirySeconds: number;
+  readonly storageQuota: IngestionLimits["storageQuota"];
+  /** The service-wide periods of the inbox's own records (ADR 0010). */
+  readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActingUser">;
+  /** At most this many rows pruned per table. */
+  readonly rowsPerRun: number;
+}
+
+export interface MaintenanceResult {
+  /** Full quarantined messages stubbed on expiry. */
+  readonly quarantineExpiry: number;
+  readonly retention: RetentionCounts;
+  readonly pruning: InboxPruningCounts;
+  readonly quota: QuotaState;
+}
+
+/**
+ * Key-value storage, not a table: migrations run only in `initialise()`
+ * (ADR 0005), so a new numbered migration would never reach an inbox that
+ * already exists, while key-value storage needs none.
+ */
+const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
+/** The readers of the unrecorded ids: their access records went with the messages. */
+const UNRECORDED_READERS_KEY = "erasure.unrecorded-readers";
+
+export interface ErasureResult {
+  readonly erased: number;
+  /** Given ids that named no message. */
+  readonly skipped: number;
+  /** A by-sender erasure left messages from that sender. */
+  readonly more: boolean;
+  readonly readers: ReadonlyArray<MessageReader>;
+  /** Erased ids not yet confirmed in the erasure ledger, this call's included. */
+  readonly unrecorded: ReadonlyArray<string>;
+  readonly quota: QuotaState;
 }
 
 export interface IngestInput {
@@ -704,6 +759,101 @@ const makeQuarantineRoom = Effect.fnUntraced(function* (
   return true;
 });
 
+/**
+ * Deletes messages: the one path that removes a message, which any later
+ * deletion (such as erasure) should also take. The row's cascades and triggers take everything derived from it:
+ * attachments, labels, decisions, access records, the search row, replay
+ * content and, for delivered mail, the usage counters and the feed's
+ * retention floor. Its R2 prefix goes to the cleanup records for this
+ * object's alarm. Call inside a transaction, then schedule the alarm when
+ * anything was deleted.
+ */
+const deleteMessages = Effect.fnUntraced(function* (ids: ReadonlyArray<string>, recheckAt: number) {
+  const sql = yield* SqlClient.SqlClient;
+  if (ids.length === 0) return 0;
+  const deleted = yield* sql<{ id: string; r2_key: string }>`DELETE FROM messages
+    WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) RETURNING id, r2_key`;
+  for (const { id, r2_key } of deleted) {
+    // A stub's prefix may still be waiting for its own cleanup.
+    yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
+      VALUES (${prefixFromRawKey(r2_key)}, ${id}, ${recheckAt}) ON CONFLICT (prefix) DO NOTHING`;
+  }
+  return deleted.length;
+});
+
+/** Stubs one batch of expired quarantine, oldest first; returns how many. */
+const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, recheckAt: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
+    WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
+    ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
+  let stubbed = 0;
+  for (const { id } of candidates) {
+    // The cleanup record is keyed by the message's own id, so a replayed
+    // queue pointer for it also finds and finishes the cleanup.
+    const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
+    if (prefix !== undefined) stubbed++;
+  }
+  return stubbed;
+});
+
+/**
+ * The oldest messages past the retention cutoff, at most `limit`: delivered
+ * mail by delivery time (a release is a delivery) and quarantine stubs by
+ * arrival. Delivery sequences and delivery times rise together (both are set
+ * in the same serial transaction), so the oldest deliveries are the lowest
+ * sequences and the read stays on the sequence index, never the whole inbox.
+ */
+const messagesPastRetention = Effect.fnUntraced(function* (cutoff: number, limit: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const delivered = yield* sql<{ id: string; aged_from: number }>`SELECT id, delivered_at AS aged_from FROM (
+      SELECT id, delivered_at FROM messages WHERE delivery_sequence IS NOT NULL ORDER BY delivery_sequence LIMIT ${limit}
+    ) WHERE delivered_at < ${cutoff}`;
+  const stubs = yield* sql<{ id: string; aged_from: number }>`SELECT id, received_at AS aged_from FROM messages
+    WHERE state = 'quarantined' AND body_dropped = 1 AND received_at < ${cutoff}
+    ORDER BY received_at, id LIMIT ${limit}`;
+  return [...delivered.map((row) => ({ ...row, delivered: true })), ...stubs.map((row) => ({ ...row, delivered: false }))]
+    .sort((a, b) => a.aged_from - b.aged_from || (a.id < b.id ? -1 : 1))
+    .slice(0, limit);
+});
+
+/**
+ * The inbox's own records past their service-wide periods (ADR 0010), at most
+ * `rowsPerRun` per table: act audit rows by act time, read counters by UTC
+ * day, expired idempotency keys and daily act-budget rows, and the acting user's id in old
+ * sender-policy changes is replaced by `REMOVED_ACTING_USER`.
+ */
+const pruneInboxRecords = Effect.fnUntraced(function* (now: number, policy: MaintenancePolicy) {
+  const sql = yield* SqlClient.SqlClient;
+  const { periodsDays, rowsPerRun } = policy;
+  const actAudit = yield* sql<{ id: number }>`DELETE FROM act_audit WHERE id IN (
+      SELECT id FROM act_audit WHERE at < ${now - periodsDays.actAudit * DAY_MS} ORDER BY at, id LIMIT ${rowsPerRun})
+    RETURNING id`;
+  const readCounters = yield* sql<{ day: string }>`DELETE FROM read_counters WHERE (day, principal_id, operation) IN (
+      SELECT day, principal_id, operation FROM read_counters WHERE day < ${utcDay(now - periodsDays.readCounters * DAY_MS)}
+      ORDER BY day LIMIT ${rowsPerRun})
+    RETURNING day`;
+  // The act pipeline sweeps keys too, but only when an act comes.
+  const idempotencyKeys = yield* sql<{ idem_key: string }>`DELETE FROM idempotency_keys WHERE (principal_id, idem_key) IN (
+      SELECT principal_id, idem_key FROM idempotency_keys WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${rowsPerRun})
+    RETURNING idem_key`;
+  // The act pipeline sweeps budget rows too, but only when an act comes.
+  const actBudget = yield* pruneActBudget(now, rowsPerRun);
+  // Ids rise with change time, so the oldest changes come first; the table is small.
+  const policyChangeActingUsers = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET actor_user_id = ${REMOVED_ACTING_USER}
+    WHERE id IN (SELECT id FROM sender_policy_changes
+      WHERE changed_at < ${now - periodsDays.policyChangeActingUser * DAY_MS} AND actor_user_id <> ${REMOVED_ACTING_USER}
+      ORDER BY id LIMIT ${rowsPerRun})
+    RETURNING id`;
+  return {
+    actAudit: actAudit.length,
+    readCounters: readCounters.length,
+    idempotencyKeys: idempotencyKeys.length,
+    actBudget,
+    policyChangeActingUsers: policyChangeActingUsers.length,
+  };
+});
+
 const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubKey?: string) {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup WHERE ingest_id = ${ingestId}`;
@@ -875,11 +1025,16 @@ export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
 export class InboxDO extends DurableObject<Env> {
   // Only the SQL client: migrations run in `initialise()`, so a stray call to
   // an id that was never provisioned (or was purged) creates no schema.
-  private readonly runtime;
+  // Rebuilt by `purge()`, the only state this object keeps in memory.
+  private runtime;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.runtime = ManagedRuntime.make(SqliteClient.layer({ storage: ctx.storage }));
+    this.runtime = InboxDO.#sqlRuntime(ctx);
+  }
+
+  static #sqlRuntime(ctx: DurableObjectState) {
+    return ManagedRuntime.make(SqliteClient.layer({ storage: ctx.storage }));
   }
 
   /** Refuse to serve unless this object lives in the EU jurisdiction (ADR 0002). */
@@ -948,19 +1103,28 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * Deletes all of this object's storage (alarm included, from compatibility
-   * date 2026-02-24), then resets the object, so the call that purges fails.
+   * date 2026-02-24) and resolves once the deletion is confirmed on disk.
    * A purged or never-provisioned object has nothing to purge, except tables
    * an `initialise()` left when it failed before writing the marker (an
    * abandoned create). Safe to retry.
+   *
+   * Never `ctx.abort()` here: on the platform a reset straight after
+   * `deleteAll()` discarded the unconfirmed deletion, so every purge found
+   * the storage back and the deletion Workflow never finished (#58).
    */
   async purge(): Promise<void> {
     this.#assertEu();
     const state = this.#state();
     if (state === "not_provisioned" && !this.#hasTables()) return;
     if (state === "provisioned") throw refusal("inbox_not_deleting", "inbox must be marked deleting before purge");
-    await this.ctx.storage.deleteAll();
-    // The SQL client and this instance outlive the storage; start afresh.
-    this.ctx.abort("inbox purged");
+    await this.ctx.blockConcurrencyWhile(async () => {
+      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.sync();
+      // The SQL client outlives the storage; start it afresh.
+      const stale = this.runtime;
+      this.runtime = InboxDO.#sqlRuntime(this.ctx);
+      await stale.dispose();
+    });
   }
 
   getSenderPolicy() {
@@ -1011,33 +1175,39 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /**
-   * Stubs one batch of expired quarantine, oldest first, and returns how many.
+   * The scheduled run's one call per active or paused inbox (ADR 0010), in
+   * one transaction: stubs one batch of expired quarantine, then deletes the
+   * oldest messages past the retention period, delivered mail and stubs
+   * together, at most `messagesPerRun`, then prunes the inbox's own records
+   * past their service-wide periods (act audit, read counters, idempotency
+   * keys, policy-change acting users), at most `rowsPerRun` each. Returns the
+   * counts and the quota state for the caller to publish (ADR 0005).
+   *
    * R2 content is deleted by this object's cleanup alarm, through the same
-   * cleanup records as eviction (#12), not by the scheduled run: the budget is
-   * freed when the stub is written, and the scheduled run keeps its
-   * subrequests for the other jobs.
+   * cleanup records as eviction (#12), not by the scheduled run: usage drops
+   * when the rows go, and the scheduled run keeps its subrequests for the
+   * other jobs.
    */
-  expireQuarantine(now: number, expirySeconds: number): Promise<number> {
+  maintain(now: number, policy: MaintenancePolicy): Promise<MaintenanceResult> {
     const storage = this.ctx.storage;
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        // Age is measured against the scheduled time; the cleanup time is real time.
-        const cutoff = now - expirySeconds * 1000;
-        const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
-          WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
-          ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
+        // Ages are measured against the scheduled time; the cleanup time is real time.
         // Mail this old has no ingest still writing to it, so no grace period.
         const recheckAt = Date.now();
-        let stubbed = 0;
-        for (const { id } of candidates) {
-          // The cleanup record is keyed by the message's own id, so a replayed
-          // queue pointer for it also finds and finishes the cleanup.
-          const prefix = yield* stubQuarantinedMessage(id, { ingestId: id, recheckAt }, false);
-          if (prefix !== undefined) stubbed++;
-        }
-        if (stubbed > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
-        return stubbed;
+        const quarantineExpiry = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
+        const pastRetention = yield* messagesPastRetention(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
+        const deleted = yield* deleteMessages(pastRetention.map(({ id }) => id), recheckAt);
+        if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const delivered = pastRetention.filter((message) => message.delivered).length;
+        const pruning = yield* pruneInboxRecords(now, policy);
+        return {
+          quarantineExpiry,
+          retention: { delivered, stubs: deleted - delivered },
+          pruning,
+          quota: yield* refreshQuotaState(policy.storageQuota),
+        };
       }));
     }));
   }
@@ -1062,6 +1232,14 @@ export class InboxDO extends DurableObject<Env> {
             if (existing) return {
               stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota),
               cleanupPrefixes: yield* readCleanupPrefixes(input.id, existing.body_dropped ? input.r2Key : undefined),
+            };
+            // A cleanup record without a row is a deleted message (retention or
+            // erasure) whose R2 content is still waiting for the alarm: a replayed
+            // pointer must not store it again, and can finish the cleanup itself.
+            const prefix = prefixFromRawKey(input.r2Key);
+            const [deleted] = yield* sql`SELECT 1 FROM quarantine_cleanup WHERE prefix = ${prefix}`;
+            if (deleted) return {
+              stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota), cleanupPrefixes: [prefix],
             };
             const policy = yield* readSenderPolicy;
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
@@ -1152,7 +1330,7 @@ export class InboxDO extends DurableObject<Env> {
         deleted.push(prefix);
       } catch (error) {
         // Push only this prefix back, so one failing prefix cannot block the rest.
-        console.error(JSON.stringify({ event: "quarantine.cleanup-failed", prefix, error: String(error) }));
+        log("error", "quarantine.cleanup-failed", { prefix, error: loggedError(error) });
         failed.push(prefix);
       }
     }
@@ -1186,7 +1364,9 @@ export class InboxDO extends DurableObject<Env> {
         const batch = JSON.stringify(ids.slice(offset, offset + batchSize));
         const rows = yield* sql<{ id: string }>`
           SELECT candidate.value AS id FROM json_each(${batch}) AS candidate
-          WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = candidate.value)`;
+          WHERE NOT EXISTS (SELECT 1 FROM messages WHERE id = candidate.value)
+            -- Deleted, its R2 content waiting for the cleanup alarm: not missing.
+            AND NOT EXISTS (SELECT 1 FROM quarantine_cleanup WHERE substr(prefix, -length(candidate.value) - 1) = candidate.value || '/')`;
         for (const { id } of rows) missing.push(id);
       }
       return missing;
@@ -1480,6 +1660,65 @@ export class InboxDO extends DurableObject<Env> {
         };
       }));
     }));
+  }
+
+  /** The act audit, newest first, for Banquinha (`inbox-audit.ts`). */
+  listActivity(query: ActivityQuery) {
+    return this.#run(readActivity(query));
+  }
+
+  /** Read counts and applied acts per UTC day and principal, for Banquinha (`inbox-audit.ts`). */
+  usage(range: UsageRange) {
+    return this.#run(readUsage(range));
+  }
+
+  /** One sender's messages, metadata only, for an access request (`inbox-erasure.ts`). */
+  findMessages(sender: string, limit: number, cursor?: FoundMessageCursor): Promise<FoundMessagesPage> {
+    return this.#run(findBySender(sender, limit, cursor));
+  }
+
+  /**
+   * Erases at most `batch` messages (ADR 0010) in one transaction: captures
+   * their readers, clears label names in their act-audit rows, then deletes
+   * them through `deleteMessages`; the cleanup alarm deletes their R2 content.
+   *
+   * The erased ids and their readers are also kept here until
+   * `erasuresRecorded` confirms the ledger holds them, and `unrecorded` and
+   * `readers` return every id and reader so kept: a repeated by-sender call
+   * resolves to no ids, and the access records are gone, so without this a
+   * failed ledger write would lose both for good.
+   */
+  eraseMessages(target: ErasureTarget, batch: number, quota: IngestionLimits["storageQuota"]): Promise<ErasureResult> {
+    const storage = this.ctx.storage;
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const recheckAt = Date.now();
+        const { ids, skipped, more } = yield* erasableMessages(target, batch);
+        const newReaders = yield* readersOf(ids);
+        yield* clearAuditLabels(ids);
+        const erased = yield* deleteMessages(ids, recheckAt);
+        if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
+        const readers = [...storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [], ...newReaders];
+        if (ids.length > 0) storage.kv.put(UNRECORDED_ERASURES_KEY, unrecorded);
+        if (newReaders.length > 0) storage.kv.put(UNRECORDED_READERS_KEY, readers);
+        return { erased, skipped, more, readers, unrecorded, quota: yield* refreshQuotaState(quota) };
+      }));
+    }));
+  }
+
+  /** The erasure ledger now holds these ids. */
+  erasuresRecorded(ids: ReadonlyArray<string>): void {
+    this.#assertProvisioned();
+    const recorded = new Set(ids);
+    const left = (this.ctx.storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? []).filter((id) => !recorded.has(id));
+    if (left.length > 0) this.ctx.storage.kv.put(UNRECORDED_ERASURES_KEY, left);
+    else this.ctx.storage.kv.delete(UNRECORDED_ERASURES_KEY);
+    const readersLeft = (this.ctx.storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [])
+      .filter(({ messageId }) => !recorded.has(messageId));
+    if (readersLeft.length > 0) this.ctx.storage.kv.put(UNRECORDED_READERS_KEY, readersLeft);
+    else this.ctx.storage.kv.delete(UNRECORDED_READERS_KEY);
   }
 
   /**

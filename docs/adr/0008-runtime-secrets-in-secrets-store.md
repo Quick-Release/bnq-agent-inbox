@@ -72,5 +72,13 @@ A throwaway Worker deployed with Alchemy bound a probe secret by reference
   during a signing-key rollover).
 - Local tests need placeholder values (Alchemy and Miniflare have a local
   Secrets Store).
-- Alchemy state still lives on one machine; a remote state store is a
-  separate decision, needed when CI or a second operator deploys.
+- Alchemy state moves to the encrypted Cloudflare state store
+  ([ADR 0012](0012-operator-deploys-and-remote-state.md)); it still holds no
+  secret value of ours.
+- **DNS-read token lifecycle** (Operations grilling, 2026-12-08): an operator
+  creates it before a stage's first deploy and records its token id and
+  creation date in Sigillo beside it. One rotation script mints the new
+  token, copies it to Secrets Store, checks one address lookup, then revokes
+  the old one; each rotation opens a GitHub issue due in 11 months. A revoked
+  or broken token is seen at once: `host_lookup_failed` is an error-level
+  event, and Issues alerts (ADR 0011).

@@ -79,6 +79,12 @@ export interface CreateInboxInputV1 {
   readonly localPart: string;
   readonly purpose: string;
   readonly policyMode?: PolicyModeV1;
+  /**
+   * How many days the inbox keeps delivered mail, from delivery, and
+   * quarantine stubs, from arrival: whole days, 90 when left out; outside
+   * 7 to 730 is `invalid_input`.
+   */
+  readonly retentionDays?: number;
 }
 
 export interface InboxCursorV1 {
@@ -95,11 +101,16 @@ export interface ListInboxesInputV1 {
   readonly includeDeleted?: boolean;
 }
 
-/** Changes only the purpose (same rules as at create); the address never changes. */
+/**
+ * Changes the purpose (same rules as at create) and, when given, the retention
+ * period (same bounds as at create; a shorter period applies to stored mail at
+ * the next scheduled run). The address never changes.
+ */
 export interface UpdateInboxInputV1 {
   readonly schemaVersion: 1;
   readonly inboxId: string;
   readonly purpose: string;
+  readonly retentionDays?: number;
 }
 
 /** The name is lower-cased before any check, as `createInbox` does. */
@@ -239,13 +250,101 @@ export type ListGrantsInputV1 =
   | { readonly schemaVersion: 1; readonly principalId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 }
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly limit?: number; readonly cursor?: GrantCursorV1 };
 
+/** A row's place in an audit listing, newest first: its time, then its id. */
+export interface AuditCursorV1 {
+  readonly at: number;
+  readonly id: number;
+}
+
+export const ACT_OUTCOMES = [
+  "applied",
+  "no_op",
+  "replayed",
+  "not_found",
+  "version_mismatch",
+  "idempotency_key_reused",
+  "daily_budget_exhausted",
+  "label_limit_exceeded",
+  "invalid_supersedes",
+] as const;
+/** What became of one agent act: `applied` changed the message; every other outcome changed nothing. */
+export type ActOutcomeV1 = (typeof ACT_OUTCOMES)[number];
+
+export interface ListInboxActivityInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: AuditCursorV1;
+  /** Only this principal's acts. */
+  readonly principalId?: string;
+  /** Only acts with this outcome. */
+  readonly outcome?: ActOutcomeV1;
+}
+
+/**
+ * UTC days as `YYYY-MM-DD`, both included: at most 31 days, `from` not after
+ * `to`; otherwise `invalid_input`.
+ */
+export interface GetInboxUsageInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface ListControlAuditInputV1 {
+  readonly schemaVersion: 1;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: AuditCursorV1;
+  /** Only rows of this method, such as `createInbox` or a scheduled run's `purgeInbox`. */
+  readonly method?: string;
+  /** Only rows about this target: an inbox, principal or credential id, or `principalId/inboxId` for a grant. */
+  readonly targetId?: string;
+}
+
+/** A found message's place in a `findMessages` listing, oldest first: its arrival, then its id. */
+export interface FoundMessageCursorV1 {
+  readonly receivedAt: number;
+  readonly messageId: string;
+}
+
+/**
+ * `sender` is one address, matched without regard to case against each
+ * message's envelope sender and its `From:` author address; at most 320
+ * characters, with an `@` that has something other than white space on each
+ * side (else `invalid_input`).
+ */
+export interface FindMessagesInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly sender: string;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: FoundMessageCursorV1;
+}
+
+/**
+ * Exactly one of `messageIds` (1 to 500 ids) or `sender` (as in
+ * `findMessages`; at most 500 of its messages per call, oldest first).
+ */
+export type EraseMessagesInputV1 =
+  | { readonly schemaVersion: 1; readonly inboxId: string; readonly messageIds: ReadonlyArray<string> }
+  | { readonly schemaVersion: 1; readonly inboxId: string; readonly sender: string };
+
 // Outputs
 
 export const INBOX_STATUSES = ["active", "paused", "deleted"] as const;
 /** Inbox status: `active` accepts mail, `paused` refuses new mail, `deleted` is gone and its address is a tombstone. */
 export type InboxStatusNameV1 = (typeof INBOX_STATUSES)[number];
 
-/** An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox. */
+/**
+ * An inbox as the dashboard shows it. `deletedAt` only on a deleted inbox;
+ * `purgedAt` only once its purge has run to the end, Banquinha's
+ * confirmation. The purge clears the purpose: `""` from then on (kept a
+ * string, a compatible change under ADR 0004; `purgedAt` says why it is empty).
+ */
 export interface InboxViewV1 {
   readonly inboxId: string;
   readonly address: string;
@@ -253,6 +352,9 @@ export interface InboxViewV1 {
   readonly status: InboxStatusNameV1;
   readonly createdAt: number;
   readonly deletedAt?: number;
+  readonly purgedAt?: number;
+  /** The retention period in days. */
+  readonly retentionDays: number;
 }
 
 export interface CreatedInboxV1 {
@@ -332,6 +434,10 @@ export interface InboxStatusV1 {
    * agent API.
    */
   readonly needsHuman: number;
+  /** The storage quota on delivered mail, in bytes. */
+  readonly storageQuotaBytes: number;
+  /** The retention period in days. */
+  readonly retentionDays: number;
 }
 
 /** An agent principal (ADR 0006). A deleted one is kept for the audit, with `deletedAt` set. */
@@ -395,6 +501,154 @@ export interface GrantResultV1 {
 export interface GrantListV1 {
   readonly grants: ReadonlyArray<GrantV1>;
   readonly nextCursor: GrantCursorV1 | null;
+}
+
+export const AGENT_STATES = ["new", "processed", "ignored", "needs_human"] as const;
+/** The shared state agents give a delivered message (ADR 0009). */
+export type AgentStateV1 = (typeof AGENT_STATES)[number];
+
+/** What an applied or no-op `set_state` recorded. */
+export interface SetStateDetailsV1 {
+  readonly from: AgentStateV1;
+  readonly to: AgentStateV1;
+}
+
+/** Label names an act added and removed; erasing the message empties both. */
+export interface LabelDetailsV1 {
+  readonly labelsAdded: ReadonlyArray<string>;
+  readonly labelsRemoved: ReadonlyArray<string>;
+}
+
+/** A decision's ids and its edits; never its summary or data (ADR 0009). */
+export interface DecisionDetailsV1 extends LabelDetailsV1 {
+  readonly decisionId: string;
+  readonly supersedes: string | null;
+  readonly stateFrom: AgentStateV1 | null;
+  readonly stateTo: AgentStateV1 | null;
+}
+
+interface InboxActivityFieldsV1 {
+  readonly at: number;
+  readonly principalId: string;
+  readonly keyId: string;
+  /** `null` when no delivered message matched the act. */
+  readonly messageId: string | null;
+  readonly outcome: ActOutcomeV1;
+  /** The inbox-wide change sequence an applied act took; `null` otherwise. */
+  readonly changeSequence: number | null;
+}
+
+/**
+ * One agent act on an inbox, from the act audit: no free text (ADR 0009).
+ * `details` is set for `applied` and `no_op`, `null` for every other outcome.
+ * `labels` covers every label edit, on HTTP and MCP alike.
+ */
+export type InboxActivityV1 = InboxActivityFieldsV1 & (
+  | { readonly operation: "set_state"; readonly details: SetStateDetailsV1 | null }
+  | { readonly operation: "labels"; readonly details: LabelDetailsV1 | null }
+  | { readonly operation: "record_decision"; readonly details: DecisionDetailsV1 | null }
+);
+
+export interface InboxActivityPageV1 {
+  readonly activity: ReadonlyArray<InboxActivityV1>;
+  readonly nextCursor: AuditCursorV1 | null;
+}
+
+/** Successful agent reads of one operation (such as `get_message`) by one principal on one UTC day. */
+export interface ReadUsageV1 {
+  readonly day: string;
+  readonly principalId: string;
+  readonly operation: string;
+  readonly reads: number;
+}
+
+/** Applied agent acts by one principal on one UTC day. */
+export interface ActUsageV1 {
+  readonly day: string;
+  readonly principalId: string;
+  readonly applied: number;
+}
+
+/** Only days and principals with a count appear; ordered by day, then principal (then operation). */
+export interface InboxUsageV1 {
+  readonly reads: ReadonlyArray<ReadUsageV1>;
+  readonly acts: ReadonlyArray<ActUsageV1>;
+}
+
+/** One value in a control-audit row's details: flat, never a nested object. */
+export type AuditValueV1 = string | number | boolean | null | ReadonlyArray<string>;
+
+/**
+ * One control-audit row of the organization. Calls through this entrypoint
+ * fill the actor fields; rows of background work (`caller` such as
+ * `scheduled`) leave them `null`. `details` never holds mail or secrets.
+ */
+export interface ControlAuditEntryV1 {
+  readonly at: number;
+  readonly actorUserId: string | null;
+  readonly actorRole: ActorRole | null;
+  readonly impersonating: boolean | null;
+  readonly caller: string;
+  readonly requestId: string | null;
+  readonly traceId: string | null;
+  readonly correlationId: string | null;
+  readonly method: string;
+  readonly targetType: string | null;
+  readonly targetId: string | null;
+  readonly outcome: "ok" | ErrorCode;
+  readonly details: { readonly [key: string]: AuditValueV1 } | null;
+}
+
+export interface ControlAuditPageV1 {
+  readonly entries: ReadonlyArray<ControlAuditEntryV1>;
+  readonly nextCursor: AuditCursorV1 | null;
+}
+
+export const FOUND_MESSAGE_KINDS = ["delivered", "quarantined", "stub"] as const;
+/** `quarantined` holds its content; a `stub` is a quarantined message whose content was dropped. */
+export type FoundMessageKindV1 = (typeof FOUND_MESSAGE_KINDS)[number];
+
+/** One message of an inbox as `findMessages` shows it: metadata only, never a subject, body or address. */
+export interface FoundMessageV1 {
+  readonly messageId: string;
+  readonly receivedAt: number;
+  /** When it was delivered or released; `null` while quarantined. */
+  readonly deliveredAt: number | null;
+  readonly kind: FoundMessageKindV1;
+  readonly rawSize: number;
+  /** Attachments still stored: 0 for a stub. */
+  readonly attachments: number;
+  /** The shared agent state of a delivered message; `null` otherwise. */
+  readonly state: AgentStateV1 | null;
+}
+
+export interface FoundMessagesPageV1 {
+  readonly messages: ReadonlyArray<FoundMessageV1>;
+  readonly nextCursor: FoundMessageCursorV1 | null;
+}
+
+/** One agent principal's first and last read of an erased message's body or attachments. */
+export interface MessageReaderV1 {
+  readonly messageId: string;
+  readonly principalId: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+/**
+ * What one `eraseMessages` call removed. `skipped` counts given ids that
+ * named no message (already erased, expired or never there). `more` is true
+ * when a by-sender call left messages from that sender for another call.
+ */
+export interface ErasedMessagesV1 {
+  readonly erased: number;
+  readonly skipped: number;
+  /**
+   * For telling each recipient about the erasure (GDPR Art. 19). After an
+   * `unavailable` answer, the repeated call returns the first call's readers.
+   */
+  readonly readers: ReadonlyArray<MessageReaderV1>;
+  readonly more: boolean;
 }
 
 // Method table
@@ -478,11 +732,35 @@ export interface ProvisioningMethodsV1 {
   removeGrant(ctx: ProvisioningContextV1, input: GrantRefInputV1): Promise<ProvisioningResult<{}>>;
   /** Oldest first; grants of deleted principals and on deleted inboxes never appear. */
   listGrants(ctx: ProvisioningContextV1, input: ListGrantsInputV1): Promise<ProvisioningResult<GrantListV1>>;
+  /** The inbox's act audit, newest first. `invalid_state` for a deleted inbox. */
+  listInboxActivity(ctx: ProvisioningContextV1, input: ListInboxActivityInputV1): Promise<ProvisioningResult<InboxActivityPageV1>>;
+  /** Read counts and applied acts per UTC day and principal. `invalid_state` for a deleted inbox. */
+  getInboxUsage(ctx: ProvisioningContextV1, input: GetInboxUsageInputV1): Promise<ProvisioningResult<InboxUsageV1>>;
+  /** The organization's own control-audit rows, newest first. */
+  listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
+  /**
+   * The inbox's messages from one sender, delivered, quarantined and stubs,
+   * oldest first: metadata only, for an access request. Owner or admin, never
+   * impersonating. `invalid_state` for a deleted inbox.
+   */
+  findMessages(ctx: ProvisioningContextV1, input: FindMessagesInputV1): Promise<ProvisioningResult<FoundMessagesPageV1>>;
+  /**
+   * Erases messages at once from live storage, with everything derived from
+   * them; their act-audit rows stay, with label names cleared. Owner or
+   * admin, never impersonating. Repeatable: an erased id is skipped. An
+   * `unavailable` answer may follow an applied erasure; repeat the call.
+   * `invalid_state` for a deleted inbox.
+   */
+  eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
 
-/** Reads are open to every role, impersonating or not; writes need owner or admin, never impersonating. */
+/**
+ * Reads are open to every role, impersonating or not; writes need owner or
+ * admin, never impersonating. Restricted reads change nothing but are limited
+ * as writes are, because they serve data-subject requests.
+ */
 export const PROVISIONING_METHODS = {
   createInbox: "write",
   getInbox: "read",
@@ -508,4 +786,9 @@ export const PROVISIONING_METHODS = {
   setGrant: "write",
   removeGrant: "write",
   listGrants: "read",
-} as const satisfies Record<ProvisioningMethodName, "read" | "write">;
+  listInboxActivity: "read",
+  getInboxUsage: "read",
+  listControlAudit: "read",
+  findMessages: "restricted_read",
+  eraseMessages: "write",
+} as const satisfies Record<ProvisioningMethodName, "read" | "restricted_read" | "write">;

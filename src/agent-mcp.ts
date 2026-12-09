@@ -35,7 +35,7 @@ import { InvalidInput } from "./agent-failures.ts";
 import { AGENT_OPERATIONS, type AgentFailure, type AnyAgentOperation } from "./agent-operations.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import type { Env } from "./env.ts";
-import { log } from "./log.ts";
+import { log, logApiDefect } from "./log.ts";
 
 export const MCP_PATH = "/mcp";
 
@@ -98,6 +98,7 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
       const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
       if (failure !== undefined) return toolError(failure.error as AgentFailure);
       // A defect: the SDK answers a generic internal error and never echoes it.
+      logApiDefect("mcp", exit.cause);
       throw new Error(`${operation.name} failed`);
     },
   );
@@ -171,7 +172,7 @@ const makeHandler = (env: Env) =>
       allowedOriginHostnames: [],
       corsOptions: false,
       maxRequestBodySize: MAX_REQUEST_BYTES,
-      onerror: (error) => log("mcp_error", { name: error.name }),
+      onerror: (error) => log("info", "mcp_error", { name: error.name }),
     },
   );
 
@@ -239,7 +240,7 @@ export const handleMcpFetch = async (request: Request, env: Env, ctx: ExecutionC
     const body = await readBounded(request, MAX_REQUEST_BYTES);
     if (body === undefined) return jsonRpcError(413, -32600, "Request body too large");
     if (isBatch(body)) return jsonRpcError(400, -32600, "JSON-RPC batches are not supported");
-    if (!(await chargePrincipal(env.AGENT_READ_LIMIT, principal))) return tooManyRequestsResponse();
+    if (!(await chargePrincipal(env.AGENT_READ_LIMIT, principal, "read_rate"))) return tooManyRequestsResponse();
     forwarded = new Request(request.url, { method: request.method, headers: request.headers, body });
   }
 

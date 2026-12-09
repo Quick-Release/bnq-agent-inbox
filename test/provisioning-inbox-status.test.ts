@@ -21,8 +21,8 @@ const statusOf = (testEnv: Env, inboxId: string) =>
   provisioningWith(testEnv).getInboxStatus(contextFor("org-a", { actorRole: "viewer" }), { schemaVersion: 1, inboxId });
 
 describe("getInboxStatus", () => {
-  it("is empty for a new inbox, with the quarantine budget", async () => {
-    const inboxId = inboxIdOf(await orgA.createInbox("status-new"));
+  it("is empty for a new inbox, with the quarantine budget, the storage quota and the retention period", async () => {
+    const inboxId = inboxIdOf(await orgA.createInbox("status-new", { retentionDays: 30 }));
     const { quarantineBudget } = env.INGESTION_LIMITS;
     expect(await orgA.as({ actorRole: "viewer", impersonating: true }).getInboxStatus(inboxId)).toEqual({
       ok: true,
@@ -31,6 +31,8 @@ describe("getInboxStatus", () => {
       overQuota: false,
       lastDeliveredAt: null,
       needsHuman: 0,
+      storageQuotaBytes: env.INGESTION_LIMITS.storageQuota.bytes,
+      retentionDays: 30,
     });
   });
 
@@ -54,6 +56,8 @@ describe("getInboxStatus", () => {
       overQuota: false,
       lastDeliveredAt: expect.any(Number),
       needsHuman: 0,
+      storageQuotaBytes: testEnv.INGESTION_LIMITS.storageQuota.bytes,
+      retentionDays: 90,
     });
     const lastDeliveredAt = (status as { lastDeliveredAt: number }).lastDeliveredAt;
     expect(lastDeliveredAt).toBeGreaterThanOrEqual(before);
@@ -151,7 +155,9 @@ describe("getInboxStatus", () => {
     const { org, inbox, actor, messageId } = await actableInbox();
     expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state: "needs_human" })).status).toBe(200);
     const status = await org.getInboxStatus(inbox.id);
-    expect(Object.keys(status).sort()).toEqual(["delivered", "lastDeliveredAt", "needsHuman", "ok", "overQuota", "quarantine"]);
+    expect(Object.keys(status).sort()).toEqual([
+      "delivered", "lastDeliveredAt", "needsHuman", "ok", "overQuota", "quarantine", "retentionDays", "storageQuotaBytes",
+    ]);
     const json = JSON.stringify(status);
     for (const text of [messageId, "Hello", "Body", "sender", "outside.test", actor.principalId, "needs_human"]) {
       expect(json, text).not.toContain(text);

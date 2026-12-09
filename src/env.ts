@@ -19,6 +19,44 @@ export interface IngestionLimits {
   readonly quarantineExpirySeconds: number;
 }
 
+/** Retention (ADR 0010). */
+export interface RetentionLimits {
+  /** An inbox's mail retention period: the default and the bounds `createInbox` and `updateInbox` accept. */
+  readonly mailRetentionDays: { readonly default: number; readonly min: number; readonly max: number };
+  /** At most this many messages deleted per inbox per scheduled run, oldest first. */
+  readonly messagesPerRun: number;
+  /** The bucket-wide R2 lifecycle rule deletes any object this long after upload. */
+  readonly storageBackstopDays: number;
+  /** Erasure-ledger entries are kept this long: past the platform's 30-day recovery window. */
+  readonly erasureLedgerDays: number;
+  /** A deleted inbox still unpurged this long after its delete logs `inbox.deletion-overdue` on every scheduled run. */
+  readonly purgeOverdueHours: number;
+  /** Service-wide periods, in days (ADR 0010); each is enforced by the scheduled run. */
+  readonly servicePeriodsDays: ServicePeriodsDays;
+  /** At most this many rows pruned or anonymised per table (per inbox, for an inbox's tables) per scheduled run. */
+  readonly rowsPerRun: number;
+  /** At most this many orphaned raw messages deleted per scheduled run. */
+  readonly orphansPerRun: number;
+}
+
+/** The service-wide retention periods (ADR 0010), in whole days. */
+export interface ServicePeriodsDays {
+  /** An inbox's act audit, from each act. */
+  readonly actAudit: number;
+  /** An inbox's read counters, from their UTC day. */
+  readonly readCounters: number;
+  /** The acting user's id in an inbox's sender-policy changes, from the change; the change itself stays. */
+  readonly policyChangeActingUser: number;
+  /** The control audit, from each call. */
+  readonly controlAudit: number;
+  /** Dead letters, from their arrival in the dead-letter queue. */
+  readonly deadLetters: number;
+  /** A deleted principal's or a revoked or expired credential's name, description and hash, from deletion or end. */
+  readonly endedPrincipalsAndCredentials: number;
+  /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
+  readonly orphanedRawMail: number;
+}
+
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
 export interface IdentityLimits {
   /** Inboxes not deleted, per organization. */
@@ -71,6 +109,7 @@ export interface Env {
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
+  readonly RETENTION_LIMITS: RetentionLimits;
   /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
   readonly MAIL_ZONE_ID: string;
   /**

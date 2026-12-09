@@ -61,8 +61,9 @@ is a prompt-injection channel like inbound mail (ADR 0007).
   operation (with the target message only when one matched; otherwise
   null, never the caller's text), the outcome and typed details (decision id, what it superseded,
   state from and to, labels added and removed), never a summary, `data` or a
-  token. It outlives the message; its retention period is set in the
-  data-protection step. Banquinha sees only the count of `needs_human`
+  token. It outlives the message and is kept 1 year (ADR 0010), or until
+  the inbox is purged. Erasing a message clears the label names in its
+  audit rows' details. Banquinha sees only the count of `needs_human`
   messages, never decisions.
 
 ## Consequences

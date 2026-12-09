@@ -1,7 +1,13 @@
 # Spike 0008 — Data-protection checks on the platform
 
-**Status:** planned (2026-12-08); **needs a go-ahead** before anything
-touches Cloudflare. Research order step 6 (feature 12).
+**Status:** superseded (Operations unit grilling, 2026-12-08), never run.
+Questions 1–2 were answered by spike 0007. The DPA wording assumes the worst
+case for questions 7–8 (recovery copies within 30 days), and the erasure
+ledger covers restores ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md)).
+Questions 4–6 become declared settings plus one read in the go-live checks;
+question 3 becomes a disclosure line. One question moves to the live
+deletion check: whether `$workers.event` (with the envelope sender) attaches
+to our console lines. Research order step 6 (feature 12).
 
 **Overlap with [spike 0007](0007-observability-on-the-platform.md)** (step
 10, run 2026-12-08): it already answered most of questions 1 and 2 below.

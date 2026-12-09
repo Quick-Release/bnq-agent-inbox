@@ -5,7 +5,10 @@ import * as D1Client from "@effect/sql-d1/D1Client";
 import { Data, Effect, Layer } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import type { AuditCursorV1, AuditValueV1 } from "./contract/provisioning.ts";
+import { erasureInsert } from "./erasure-ledger.ts";
 import type { QuotaState } from "./inbox-do.ts";
+import { firstMessageIdAt } from "./mail-keys.ts";
 
 export class AddressTaken extends Data.TaggedError("AddressTaken")<{ readonly localPart: string }> {}
 
@@ -64,7 +67,8 @@ export interface AuditRow {
   readonly targetType: string | null;
   readonly targetId: string | null;
   readonly outcome: string;
-  readonly details: Readonly<Record<string, unknown>> | null;
+  /** Flat, as `listControlAudit` returns it to Banquinha. */
+  readonly details: Readonly<Record<string, AuditValueV1>> | null;
 }
 
 /** With `onlyIfChanged`, the row is written only when the batch's previous statement changed one row. */
@@ -83,19 +87,67 @@ export const recordAudit = (row: AuditRow) =>
     yield* auditInsert(sql, row);
   });
 
+export interface ControlAuditRow {
+  readonly id: number;
+  readonly at: number;
+  readonly actor_user_id: string | null;
+  readonly actor_role: string | null;
+  readonly impersonating: 0 | 1 | null;
+  readonly caller: string;
+  readonly request_id: string | null;
+  readonly trace_id: string | null;
+  readonly correlation_id: string | null;
+  readonly method: string;
+  readonly target_type: string | null;
+  readonly target_id: string | null;
+  readonly outcome: string;
+  readonly details: string | null;
+}
+
+/**
+ * One page of an organization's audit rows, newest first, keyset-paged on
+ * (at, id); `limit + 1` rows tell whether more follow. Rows without an
+ * organization are never returned (operator-only, ADR 0004).
+ */
+export const listControlAudit = (
+  organizationId: string,
+  page: {
+    readonly limit: number;
+    readonly cursor?: AuditCursorV1 | undefined;
+    readonly method?: string | undefined;
+    readonly targetId?: string | undefined;
+  },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const conditions = [
+      sql`organization_id = ${organizationId}`,
+      page.cursor ? sql`(at, id) < (${page.cursor.at}, ${page.cursor.id})` : sql`1 = 1`,
+      page.method === undefined ? sql`1 = 1` : sql`method = ${page.method}`,
+      page.targetId === undefined ? sql`1 = 1` : sql`target_id = ${page.targetId}`,
+    ];
+    return yield* sql<ControlAuditRow>`
+      SELECT id, at, actor_user_id, actor_role, impersonating, caller, request_id, trace_id, correlation_id,
+        method, target_type, target_id, outcome, details
+      FROM control_audit WHERE ${sql.and(conditions)}
+      ORDER BY at DESC, id DESC LIMIT ${page.limit + 1}`;
+  });
+
 export interface InboxRow {
   readonly id: string;
   readonly organization_id: string;
   readonly local_part: string;
+  /** Empty once purged: the column is NOT NULL. */
   readonly purpose: string;
   readonly status: "active" | "paused" | "deleted";
   readonly created_at: number;
   readonly provisioned_at: number | null;
   readonly deleted_at: number | null;
   readonly purged_at: number | null;
+  readonly retention_days: number;
 }
 
-const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at";
+const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at, i.retention_days";
 
 /** The inbox an (organization, request id) created, if any, provisioned or not. */
 export const inboxByRequest = (organizationId: string, requestId: string) =>
@@ -135,6 +187,7 @@ export interface NewInbox {
   readonly organizationId: string;
   readonly localPart: string;
   readonly purpose: string;
+  readonly retentionDays: number;
   readonly requestId: string;
   readonly now: number;
   /** Inboxes not deleted, and creates in the last `dayMs`, per organization. */
@@ -161,8 +214,8 @@ export const claimInbox = (input: NewInbox) =>
     const [inserted, , existing, counts] = yield* d1
       .batch([
         d1<{ id: string }>`
-          INSERT INTO inboxes (id, organization_id, purpose, created_at, created_request_id)
-          SELECT ${input.id}, ${org}, ${input.purpose}, ${now}, ${input.requestId}
+          INSERT INTO inboxes (id, organization_id, purpose, retention_days, created_at, created_request_id)
+          SELECT ${input.id}, ${org}, ${input.purpose}, ${input.retentionDays}, ${now}, ${input.requestId}
           WHERE (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND status != 'deleted') < ${limits.inboxes}
             AND (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND created_at > ${since}) < ${limits.createsPerDay}
           ON CONFLICT (organization_id, created_request_id) DO NOTHING
@@ -199,23 +252,36 @@ export const markInboxProvisioned = (inboxId: string, now: number, audit: AuditR
     return changed.length === 1;
   });
 
-/** Sets a new purpose on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
-export const updateInboxPurpose = (inboxId: string, purpose: string, audit: AuditRow) =>
+/** Sets a new purpose and retention period on an inbox not deleted, with the audit row; false (and no row) when it is deleted. */
+/**
+ * Sets the purpose and, when given, the retention period; a left-out period
+ * keeps the stored one, read in the same statement so a concurrent change is
+ * never put back. Returns the period now stored, or `undefined` when the inbox
+ * is deleted.
+ */
+export const updateInbox = (inboxId: string, change: { readonly purpose: string; readonly retentionDays: number | undefined }, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const [changed] = yield* d1.batch([
-      d1<{ id: string }>`UPDATE inboxes SET purpose = ${purpose} WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+      d1<{ retention_days: number }>`UPDATE inboxes SET purpose = ${change.purpose},
+        retention_days = COALESCE(${change.retentionDays ?? null}, retention_days)
+        WHERE id = ${inboxId} AND status != 'deleted' RETURNING retention_days`,
       auditInsert(d1, audit, true),
     ]);
-    return changed.length === 1;
+    return changed[0]?.retention_days;
   });
 
 /** `provisioned_at` is null while the inbox is half-created (its Durable Object not yet initialised). */
 export const inboxOwner = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ organization_id: string; status: string; quota_revision: number; provisioned_at: number | null }>`
-      SELECT organization_id, status, quota_revision, provisioned_at FROM inboxes WHERE id = ${inboxId}`;
+    const rows = yield* sql<{
+      organization_id: string;
+      status: "active" | "paused" | "deleted";
+      quota_revision: number;
+      provisioned_at: number | null;
+      retention_days: number;
+    }>`SELECT organization_id, status, quota_revision, provisioned_at, retention_days FROM inboxes WHERE id = ${inboxId}`;
     return rows[0];
   });
 
@@ -279,11 +345,10 @@ export const abandonedInboxes = (before: number) =>
       WHERE provisioned_at IS NULL AND status != 'deleted' AND created_at < ${before}`;
   });
 
-/** Deleted inboxes whose deletion Workflow has not finished its purge. */
-export const unpurgedInboxIds = Effect.gen(function* () {
+/** Deleted inboxes whose deletion Workflow has not finished its purge, with when each was deleted. */
+export const unpurgedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status = 'deleted' AND purged_at IS NULL`;
-  return rows.map(({ id }) => id);
+  return yield* sql<{ id: string; deleted_at: number }>`SELECT id, deleted_at FROM inboxes WHERE status = 'deleted' AND purged_at IS NULL`;
 });
 
 /** The organization a (possibly deleted) inbox belonged to, for the deletion Workflow's audit row. */
@@ -296,20 +361,29 @@ export const inboxOrganization = (inboxId: string) =>
   });
 
 /**
- * The last control-plane step of a deletion: drops the inbox's
- * reconciliation records (keys under its R2 prefix) and sets `purged_at`,
- * with an audit row of the purge's progress. Repeatable: a second call
- * changes nothing and writes no row.
+ * The last control-plane step of a deletion (ADR 0005, ADR 0010), one batch:
+ * drops the inbox's reconciliation records (keys under its R2 prefix) and
+ * dead letters, clears its purpose and sets `purged_at`, with an `inbox`
+ * erasure-ledger entry and an audit row of the purge's progress. Repeatable:
+ * a second call changes nothing and writes no entry or row.
  */
-export const markInboxPurged = (inboxId: string, prefix: string, now: number, audit: AuditRow) =>
+export const markInboxPurged = (inboxId: string, organizationId: string, prefix: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     // Keys under `<inboxId>/` sort between the prefix and the prefix with its
     // last character ('/') bumped to the next one ('0').
     const end = `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`;
-    const [, changed] = yield* d1.batch([
+    const [, , changed] = yield* d1.batch([
       d1`DELETE FROM reconciliation_attempts WHERE r2_key >= ${prefix} AND r2_key < ${end}`,
-      d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now} WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
+      // The dead-letter consumer stores each queued pointer, which names its inbox.
+      d1`DELETE FROM dead_letters WHERE json_extract(body, '$.inboxId') = ${inboxId}`,
+      // The purpose is emptied, not nulled: relaxing its NOT NULL means
+      // rebuilding `inboxes`, which addresses and grants reference.
+      d1<{ id: string }>`UPDATE inboxes SET purged_at = ${now}, purpose = ''
+        WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
+      // Each `onlyIfChanged` reads the statement before it: the ledger entry
+      // follows the UPDATE, the audit row follows the ledger entry.
+      erasureInsert(d1, { at: now, organizationId, inboxId, kind: "inbox", messageIds: [] }, true),
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;
@@ -332,11 +406,14 @@ export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: Audit
     ]);
   });
 
-/** Provisioned inboxes not deleted: pausing stops intake only, so housekeeping still covers paused ones (ADR 0005). */
-export const liveInboxIds = Effect.gen(function* () {
+/**
+ * Provisioned inboxes not deleted, with what their maintenance call needs
+ * (ADR 0010): pausing stops intake only, so maintenance still covers paused ones (ADR 0005).
+ */
+export const maintainedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ id: string }>`SELECT id FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
-  return rows.map(({ id }) => id);
+  return yield* sql<{ id: string; retention_days: number; quota_revision: number }>`
+    SELECT id, retention_days, quota_revision FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
 });
 
 export const overQuotaInboxes = Effect.gen(function* () {
@@ -376,11 +453,52 @@ export const markReconciliationInvalidReported = (r2Key: string, now: number) =>
     return rows.length > 0;
   });
 
-/** Drops attempt records older than the sweep window: their mail is no longer swept. */
+/**
+ * Drops attempt records older than the sweep window: their mail is no longer
+ * swept. A record at the re-enqueue cap stays: it marks orphaned raw mail for
+ * the control-plane retention job, which deletes both (ADR 0010).
+ */
 export const pruneReconciliationAttempts = (before: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before}`;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE last_attempt_at < ${before} AND limit_reported = 0`;
+  });
+
+/**
+ * Raw keys the sweep gave up on at its re-enqueue cap whose mail arrived
+ * before `before`, oldest attempt first, for the orphaned raw mail step
+ * (ADR 0010). A message id is a UUIDv7 of its arrival, so the age comes from
+ * the key (`<inboxId>/<messageId>/raw.eml`, mail-keys.ts). Deleted inboxes
+ * are left out: their purge removes their mail and these records.
+ */
+export const orphanedRawKeys = (before: number, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ r2_key: string }>`SELECT a.r2_key FROM reconciliation_attempts a
+      JOIN inboxes i ON i.id = substr(a.r2_key, 1, instr(a.r2_key, '/') - 1)
+      WHERE a.limit_reported = 1 AND i.status <> 'deleted'
+        AND substr(a.r2_key, instr(a.r2_key, '/') + 1, 36) < ${firstMessageIdAt(before)}
+      ORDER BY a.last_attempt_at LIMIT ${limit}`;
+    return rows.map(({ r2_key }) => r2_key);
+  });
+
+/** Drops the sweep's records of these raw keys. */
+export const forgetReconciliationAttempts = (r2Keys: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DELETE FROM reconciliation_attempts WHERE r2_key IN (SELECT value FROM json_each(${JSON.stringify(r2Keys)}))`;
+  });
+
+/**
+ * Moves capped records to the back of the orphaned raw mail step's queue, so
+ * an inbox that keeps failing cannot hold up the others. Their attempts are
+ * used up, so the sweep's spacing no longer reads this time.
+ */
+export const deferCappedReconciliationAttempts = (r2Keys: ReadonlyArray<string>, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE reconciliation_attempts SET last_attempt_at = ${now}
+      WHERE limit_reported = 1 AND r2_key IN (SELECT value FROM json_each(${JSON.stringify(r2Keys)}))`;
   });
 
 export const markReconciliationLimitReported = (r2Key: string, limit: number) =>
@@ -403,9 +521,17 @@ export const publishInboxQuota = async (db: D1Database, inboxId: string, knownRe
   }).pipe(Effect.provide(ControlLayer(db))));
 };
 
+/**
+ * Stores a dead letter, unless it names a deleted inbox: the deletion's purge
+ * drops that inbox's dead letters once, so a late one must not bring its
+ * envelope addresses back (ADR 0005, ADR 0010). The check and the insert are
+ * one statement, so a purge cannot slip between them.
+ */
 export const recordDeadLetter = (queue: string, body: unknown, attempts: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const json = JSON.stringify(body);
     yield* sql`INSERT INTO dead_letters (queue, body, attempts, received_at)
-      VALUES (${queue}, ${JSON.stringify(body)}, ${attempts}, ${Date.now()})`;
+      SELECT ${queue}, ${json}, ${attempts}, ${Date.now()}
+      WHERE NOT EXISTS (SELECT 1 FROM inboxes WHERE id = json_extract(${json}, '$.inboxId') AND status = 'deleted')`;
   });

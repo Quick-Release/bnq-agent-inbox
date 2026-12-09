@@ -16,25 +16,18 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**The Operations unit** (features 12, 13, 14) is **ready to grill**: research
-steps 6 and 10 are both done.
-
-- **Step 6** (data protection, feature 12): [data-protection.md](data-protection.md)
-  answers what spec #36 left open (act audit 1 year, mail retention per inbox
-  with a 90-day default, erasure and lookup RPCs, Workers Logs residency) as
-  14 decisions for the grilling. [Spike 0008](../spikes/0008-data-protection-checks.md)
-  is planned and needs a go-ahead; spike 0007 already answered most of its
-  log questions. Before go-live a lawyer or DPO must confirm the note's
-  roles, transfer wording and retention periods.
-- **Step 10** (audit log and observability, feature 13): the
-  [note](audit-and-observability.md) (its seven decisions taken 2026-12-08)
-  and [spike 0007](../spikes/0007-observability-on-the-platform.md). The
-  spike's corrections go to the grilling: log the object rather than
-  stringified JSON, Monitor thresholds are per minute, queue and invocation
-  datasets for alerts, and invocation logs carry the client IP and the
-  envelope sender.
-- Also for the grilling: #57 (a provisioning failure with no log line) and
-  #58 (a hung inbox deletion).
+**The Operations unit** (features 12, 13, 14) is **implemented, not
+shipped**: tickets #61–#73 are merged into the integration branch
+`feat/operations-unit`, reviewed with `/code-review`, and nothing is deployed.
+Still to do before it ships: merge to `main`, then the live steps on
+`skeleton` (the alerts proof #72, the state move #64, the DNS-read rotation
+#65, the live deletion check #70). Grilled
+2026-12-08 ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md),
+[ADR 0011](../adr/0011-observability-logs-and-alerts.md),
+[ADR 0012](../adr/0012-operator-deploys-and-remote-state.md)), spec
+[#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60), tickets
+#61–#73. Spike 0008 is superseded. Before go-live a lawyer or DPO must confirm the points ADR 0010
+marks.
 
 The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
 [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) and tickets
@@ -65,14 +58,15 @@ together. A unit is **ready to grill** when every research step it needs is
 done. Ticket status lives on GitHub (the spec issue's sub-issues and blocking
 links); this table only links the spec.
 
-Stages: research → **ready to grill** → grilled → spec → tickets → shipped.
+Stages: research → **ready to grill** → grilled → spec → tickets →
+implemented (built on a branch, not merged or deployed) → shipped.
 
 | Unit | Features | Needs research steps | Stage | Grilled | Spec issue | Shipped |
 | --- | --- | --- | --- | --- | --- | --- |
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
-| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **ready to grill** | — | — | — |
+| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented** (`feat/operations-unit`; not merged, not deployed; live steps pending) | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
 specs build on it rather than starting over.
@@ -87,7 +81,7 @@ specs build on it rather than starting over.
 | 3 | Ingestion idempotency and memory: canonical duplicate key, 25 MiB corpus, parser limits, 4xx vs 5xx | 03 | **done** 2026-12-02 | [Research note](ingestion-idempotency-and-memory.md); [spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md); ADR 0005 amended |
 | 4 | Threat model, before API design | 11 | **done** 2026-12-02 | [Research note](threat-model-mail-security.md); [spike 0004](../spikes/0004-mail-authentication-and-abuse.md); ADRs 0001, 0005, 0006, 0007 amended |
 | 5 | Identity and the provisioning contract | 05, 01 | **done** 2026-12-03 | [Research note](identity-and-provisioning-contract.md); [spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md); ADRs 0002, 0004 updated, 0004 identity open for the grilling |
-| 6 | Data-protection decision, before any real mail is stored | 12 | **done** 2026-12-08 | [Research note](data-protection.md); [spike 0008](../spikes/0008-data-protection-checks.md) planned (needs a go-ahead) |
+| 6 | Data-protection decision, before any real mail is stored | 12 | **done** 2026-12-08 | [Research note](data-protection.md); grilled into [ADR 0010](../adr/0010-data-protection-retention-and-erasure.md); [spike 0008](../spikes/0008-data-protection-checks.md) superseded |
 | 7 | Agent read API | 06, 08 | **done** 2026-12-04 | [Research note](agent-read-api.md); [spike 0006](../spikes/0006-agent-api-on-the-platform.md); ADRs 0002, 0007 updated |
 | 8 | Agent actions and decisions | 07 | **done** 2026-12-04 | [Research note](agent-actions-and-decisions.md); spike 0006; ADR 0006 updated |
 | 9 | MCP interface | 10 | **done** 2026-12-04 | [Research note](mcp-interface.md); spike 0006; ADRs 0003, 0006 updated |
@@ -108,9 +102,9 @@ specs build on it rather than starting over.
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
-| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | researched (step 6, 2026-12-08) | Roles, retention periods, erasure and lookup RPCs, residency proposed in [data-protection.md](data-protection.md); today nothing deletes delivered mail; spike 0008 planned; no encryption key proposed for v1 |
-| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | researched (step 10 done, spike 0007) | Audit tables exist with no reader; Issues plus Monitors for alerts; Banquinha reads through new provisioning RPCs; log levels and fields to fix |
-| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | in progress | Alchemy stack, tests and secrets settled; test stage `skeleton` running on `quickcloud.dev` with `agent-inbox.quickcloud.dev` (2026-12-08); CI, remote state and production token open |
+| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, `feat/operations-unit`; not deployed) | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) not run; lawyer/DPO review open |
+| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, `feat/operations-unit`; not deployed) | Closed log events with levels; audit readers over provisioning RPCs; Issues plus six Monitors as code; dataset columns and the per-minute reading of the SLO and anomaly Monitors unconfirmed until the `skeleton` proof (#72) |
+| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, `feat/operations-unit`; not deployed) | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state built but `skeleton` not moved (#64); DNS-read token rotation script not run (#65) |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
 ## Decisions (ADRs)
@@ -126,6 +120,9 @@ specs build on it rather than starting over.
 | [0007](../adr/0007-sender-policy-and-untrusted-content.md) | Sender allowlist by default; untrusted content; quarantine and release | accepted; amended by spike 0004, the Ingestion and the Provisioning and identity grillings; nested-message flag gap noted in step 7 |
 | [0008](../adr/0008-runtime-secrets-in-secrets-store.md) | Runtime secrets in Secrets Store, bound by reference | accepted, verified by probe |
 | [0009](../adr/0009-shared-message-state-and-decision-history.md) | Shared message state and append-only decision history | accepted (Agent API unit, #45) |
+| [0010](../adr/0010-data-protection-retention-and-erasure.md) | Data protection: roles, retention, erasure, residency | accepted as design basis (Operations unit); lawyer/DPO points open |
+| [0011](../adr/0011-observability-logs-and-alerts.md) | Closed log events, platform datasets, alerts as code | accepted (Operations unit) |
+| [0012](../adr/0012-operator-deploys-and-remote-state.md) | Operator deploys with per-deploy tokens; Alchemy state in our account | accepted (Operations unit) |
 
 ## Spikes and research notes
 
@@ -138,7 +135,7 @@ specs build on it rather than starting over.
 | [Spike 0006](../spikes/0006-agent-api-on-the-platform.md) | Read latency (D1 + EU DO + R2), attachment streaming, FTS cost, act cost, `delta`; local `HttpApi` shapes, FTS builder, feed, shared gate; MCP clients (claude.ai skipped) | done, torn down |
 | [Spike 0007](../spikes/0007-observability-on-the-platform.md) | Invocation log contents (header and URL redaction), SQL API datasets for Monitors, a Monitor end to end, event sizes, a killed `email()`'s outcome, Issues from Alchemy | done, torn down |
 | [Spike 0005](../spikes/0005-identity-and-inbox-lifecycle.md) | D1 auth latency, Rate Limiting bindings, RPC errors, deletion Workflow, `deleteAll()`; local RPC exposure, shared auth for `HttpApi` and MCP, token format, resume | done, torn down |
-| [Spike 0008](../spikes/0008-data-protection-checks.md) | What invocation logs and Email Routing analytics record, deployed queue and Workflow retention, D1 Time Travel window, whether DO PITR undoes `deleteAll()` | planned, needs a go-ahead |
+| [Spike 0008](../spikes/0008-data-protection-checks.md) | What invocation logs and Email Routing analytics record, deployed queue and Workflow retention, D1 Time Travel window, whether DO PITR undoes `deleteAll()` | superseded (Operations grilling), never run |
 | [ingestion-idempotency-and-memory.md](ingestion-idempotency-and-memory.md) | Email handler contract, memory, Queues, `postal-mime`, duplicate key, 4xx vs 5xx, classification | done |
 | [identity-and-provisioning-contract.md](identity-and-provisioning-contract.md) | Caller identity over the binding (`ctx.props` vs context argument), token format and lifetime, rate limits, shared auth for `HttpApi` and MCP, inbox lifecycle and deletion, addresses and reserved names, RPC surface, control-plane audit | done (spike 0005 answered the open items) |
 | [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (spike 0004 answered the open items) |
@@ -152,10 +149,11 @@ specs build on it rather than starting over.
 
 ## Open questions not tied to a step yet
 
-- **Alchemy state location:** local on one machine today. Move to a remote
-  store when CI or a second operator deploys (ADR 0008, 14).
-- **Production deploy token:** which permissions, where stored; never
-  zone-wide DNS edit on `bnq.pt` (14).
+- **Alchemy state location:** decided in ADR 0012 and built (#64): an
+  encrypted store in our account; `skeleton` still deploys from local state
+  until the move, and every other stage refuses local state.
+- **Production deploy token:** decided in ADR 0012 and built (#63): minted
+  per deploy by `scripts/mint-production-token.mjs`, never DNS Write.
 - **Effect layers per isolate:** the skeleton builds the D1 layer per call;
   build once per isolate in the real service.
 - **`support_subaddress`** on the zone is `false`; whether enabling it changes
@@ -172,12 +170,27 @@ specs build on it rather than starting over.
       [audit-and-observability.md](audit-and-observability.md) §6.
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision before any real mail is stored: research
-      done ([data-protection.md](data-protection.md)); still to do: grill its
-      decisions, a lawyer/DPO review, the Art. 28 DPA in Banquinha's terms,
-      Art. 30 records, mail retention and the other retention jobs, the
-      inbox-deletion gaps (dead letters, `purpose`), erasure and lookup RPCs
-      with an erasure ledger, log minimisation, spike 0008.
-- [ ] Production state store and deploy token (14).
+      done, grilled into ADR 0010 (spec #60, tickets #61–#73, implemented on
+      `feat/operations-unit`); still to do: merge and deploy, the live
+      deletion check (#70), a lawyer/DPO review, the
+      Art. 28 DPA in Banquinha's terms and Art. 30 records from the
+      [processing facts sheet](../data-protection/processing-facts-sheet.md)
+      (#73).
+- [ ] Rehearse both data-protection runbooks on `skeleton`: the
+      [point-in-time restore](../runbooks/point-in-time-restore.md) (export
+      and re-apply the erasure ledger; never restore a purged inbox's
+      Durable Object) and the [access copy](../runbooks/access-copy.md) (raw
+      `.eml` copies of named ids with a minted, expiring token).
+- [ ] Production state store and deploy token (14): ADR 0012, tickets #63, #64
+      built; still to do: move `skeleton`'s state (#64, collision check
+      first) and the first production deploy from the store.
+- [ ] Alerts proof on `skeleton` (#72): Issues, the policy, the automation
+      and the six Monitors exist; a dead letter and a heartbeat gap each
+      e-mail `ALERT_EMAIL`; confirm the dataset columns and whether the SLO
+      and anomaly Monitors read per-minute values
+      ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
+- [ ] First DNS-read token rotation on `skeleton` with
+      `scripts/rotate-dns-read-token.mjs`, and its reminder issue (#65).
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs and Analytics Engine (ADR 0002); Workflows can be created in the EU (step 5).
@@ -291,3 +304,5 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | PR #54 merged (#49 closed). `skeleton` redeployed with its non-expiring DNS-read token (Secrets Store `BNQ_AGENT_INBOX_SKELETON_DNS_READ_TOKEN`, copy in Sigillo `dev`). Live, with `*.quickcloud.dev` in place: a fresh name available and its inbox created (then deleted); `send` (records only below it), `fpa`, `adagio` and `agent-inbox` refused as `reserved`. Caller Worker deleted, temporary deploy token revoked, probe key removed | (this commit) |
 | 2026-12-08 | Spike 0007 on `skeleton`: invocation logs redact `Authorization`, ID segments and `Idempotency-Key` but keep `q`, client IP and the envelope sender; the SQL API has Workers Logs plus invocation, queue, DO and email datasets; a Monitor (Alchemy `CustomAlert`) and an Issues automation (`NotificationPolicy` + `IssueAutomation`) both reached email; the empty-window heartbeat fires, but values are per minute; Issues groups stringified JSON by keys; 5.3 KB per mail, 3.6 KB per read; killed `email()` is `exceededCpu` / `exceededResources` / `deliveryFailed` at 2 s CPU. `main` redeployed, everything created deleted, tokens revoked | (this commit) |
 | 2026-12-08 | Step 6 reading: data-protection note (inventory, roles, retention, erasure, residency, 14 decisions; GDPR, EDPB, Lei 58/2019, Cloudflare DPA and docs); spike 0008 planned; feature 12 updated; next up step 10 | (this commit) |
+| 2026-12-08 | Operations unit grilled: ADRs 0010–0012, ADRs 0002–0005, 0008, 0009 amended, glossary (retention period, purge, erasure, erasure ledger), spike 0008 superseded, #57 and #58 folded in; spec #60, tickets #61–#73 | (this commit) |
+| 2026-12-08 | Operations unit implemented: spec #60, tickets #61–#73 merged into `feat/operations-unit` (not merged to `main`, not deployed; live steps #64, #65, #70, #72 pending). `/code-review` (standards + spec) fixes on `feat/ops-review-fixes`: a purged inbox keeps `purpose: string` (`""`, `purgedAt` the signal; ADR 0004 amended, with `restricted_read` recorded), `updateInbox` no longer puts back a concurrent retention change, the erasure-ledger prune capped at `rowsPerRun`, non-`skeleton` stages refuse local Alchemy state, guard docs say it matches the job name only, shared time and Secrets Store constants, per-minute Monitor readings marked unconfirmed | (this commit) |

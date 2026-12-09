@@ -65,13 +65,13 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
       const inbox = await Effect.runPromise(inboxOrganization(inboxId).pipe(Effect.provide(control)));
       if (!inbox) return;
       const now = Date.now();
-      await Effect.runPromise(markInboxPurged(inboxId, prefix, now, purgeAudit(inbox.organization_id, inboxId, now, { objectsDeleted }))
+      await Effect.runPromise(markInboxPurged(inboxId, inbox.organization_id, prefix, now, purgeAudit(inbox.organization_id, inboxId, now, { objectsDeleted }))
         .pipe(Effect.provide(control)));
     });
 
     await step.sleep("wait before the late sweep", LATE_SWEEP_DELAY);
     const lateObjectsDeleted = await this.#deletePrefix(step, "sweep mail page", prefix);
-    if (lateObjectsDeleted > 0) log("inbox.deletion-late-objects", { inboxId, objects: lateObjectsDeleted });
+    if (lateObjectsDeleted > 0) log("info", "inbox.deletion-late-objects", { inboxId, objects: lateObjectsDeleted });
     return { objectsDeleted, lateObjectsDeleted };
   }
 
@@ -87,16 +87,15 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
 }
 
 /**
- * Marks the inbox's Durable Object deleting and purges it. Marked here too,
- * not only in the Workflow's first step: a create retry that raced an
- * abandoned inbox's deletion may have initialised the object since (ADR
- * 0005). The call that purges fails, because the object resets itself; a
- * fresh stub then confirms there is nothing left (or throws, to retry).
+ * Marks the inbox's Durable Object deleting and purges it; resolves once its
+ * storage is gone, and throws, to retry, otherwise. Marked here too, not only
+ * in the Workflow's first step: a create retry that raced an abandoned
+ * inbox's deletion may have initialised the object since (ADR 0005).
  */
 export const purgeInboxObject = async (env: Env, inboxId: string): Promise<void> => {
-  await inboxStub(env, inboxId).markDeleting();
-  await inboxStub(env, inboxId).purge().catch(() => undefined);
-  await inboxStub(env, inboxId).purge();
+  const inbox = inboxStub(env, inboxId);
+  await inbox.markDeleting();
+  await inbox.purge();
 };
 
 /**

@@ -79,7 +79,8 @@ so the 4 attempts take seconds.
 
 **Safety nets:** a scheduled reconciliation sweep compares recent R2 objects
 with each active inbox's index to catch accepted mail that never got stored.
-The Operations unit owns the alert on dead-letter queue depth.
+The Operations unit owns the alert on dead-letter queue depth: a Monitor on
+the platform's dead-letter writes (ADR 0011).
 
 **Address reuse:** deleted addresses stay as tombstones in D1 and cannot be
 provisioned again, so a new owner never receives a previous owner's mail.
@@ -157,7 +158,10 @@ provisioned again, so a new owner never receives a previous owner's mail.
   idempotent. D1 reserves up to three re-enqueues per raw key, at least an
   hour apart, so a backed-up queue cannot use them all up at once, and records
   when the cap (or unusable metadata) was logged; records older than the
-  window are pruned. Failed sends release their reservation when D1 is
+  window are pruned, except those at the cap (amended 2026-12-08, #67): they
+  mark orphaned raw mail, which the control-plane retention job deletes with
+  its record 14 days after arrival unless the inbox stored the message after
+  all (ADR 0010). Failed sends release their reservation when D1 is
   available. A kill between reservation and send can consume an attempt. The
   cron runs every 15 minutes (mail is only swept after an hour).
 - **Scheduled run** (amended 2026-12-02, #14). One cron run does three jobs,
@@ -174,6 +178,12 @@ provisioned again, so a new owner never receives a previous owner's mail.
   or Workers. Check on the first
   deploy that R2 returns delimited prefixes as workerd does (the code accepts
   them with or without the trailing slash).
+  Amended 2026-12-08 (#66, ADR 0010): quarantine expiry is now the first step
+  of one maintenance call per active or paused inbox, which in the same
+  transaction deletes mail past the inbox's retention period (at most 200
+  messages per run, oldest first) and returns the quota state, which the run
+  publishes as the consumer does (revision-guarded). Still one DO call per
+  inbox, plus a D1 write only when the quota state changed.
   The sweep also retries recent dead-lettered mail. The DLQ consumer keeps
   recording to D1, and alerting on DLQ depth and `email` outcome rates is the
   Operations unit's responsibility (feature 13), including failures outside the sweep window.
@@ -214,7 +224,9 @@ provisioned again, so a new owner never receives a previous owner's mail.
      the delete.
   4. Delete the `<inboxId>/` prefix, re-listing each step and following
      `truncated` (pages were not full in spike 0005).
-  5. `deleteAll()`, then `ctx.abort()`.
+  5. `deleteAll()`, and the call returns once it is confirmed (amended
+     2026-12-08, #58: a `ctx.abort()` straight after `deleteAll()` lost the
+     unconfirmed deletion on the platform, so the purge never finished).
   6. Delete the inbox's reconciliation records; set `purged_at`.
   7. Sleep a day, sweep the prefix again, log anything found.
 
@@ -234,3 +246,19 @@ provisioned again, so a new owner never receives a previous owner's mail.
   `abandonCreate` with caller `scheduled`), and the deletion Workflow purges
   it. A later retry of that create answers `invalid_state`; if it had already
   initialised the DO, it marks it deleting and purges it again first.
+
+## Operations grilling (2026-12-08)
+
+- **The purge also deletes the inbox's `dead_letters` rows and clears its
+  purpose**, writes an erasure-ledger entry, and `getInbox` returns
+  `purgedAt`, which is Banquinha's confirmation (ADR 0010).
+- **Deadline:** purged from live storage within 2 days of `deleteInbox`. The
+  scheduled run logs `inbox.deletion-overdue` at error level for a deleted
+  inbox still without `purged_at` 6 hours after deletion; Issues alerts
+  (ADR 0011).
+- **Proof (#58):** "inbox deletion removes Durable Object data" holds only
+  once a live check on the test stage passes: mail delivered, inbox deleted,
+  then `purgedAt` set, the R2 prefix empty, the D1 rows gone and the object
+  refusing as not provisioned.
+- **Dead letters are kept 14 days**; the sweep's retries of recent dead
+  letters fit inside that.

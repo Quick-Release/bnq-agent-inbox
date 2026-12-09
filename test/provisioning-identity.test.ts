@@ -196,7 +196,7 @@ describe("control audit", () => {
       target_type: "inbox",
       target_id: inboxId,
       outcome: "ok",
-      details: JSON.stringify({ localPart: "audit-created", policyMode: "allowlist", purposeLength: TEST_PURPOSE.length }),
+      details: JSON.stringify({ localPart: "audit-created", policyMode: "allowlist", retentionDays: 90, purposeLength: TEST_PURPOSE.length }),
     });
 
     const policyCtx = contextFor("org-a");

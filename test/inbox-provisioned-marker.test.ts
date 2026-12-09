@@ -44,7 +44,9 @@ describe("inbox Durable Object provisioned marker", () => {
     await expect(inbox.changeAllowlist("add", ["sender@outside.test"], actor, quota)).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.setPolicyMode("any_authenticated", actor, quota)).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.missingMessages(["x"])).rejects.toThrow(NOT_PROVISIONED);
-    await expect(inbox.expireQuarantine(Date.now(), 1)).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.maintain(Date.now(), { retentionDays: 90, messagesPerRun: 200, quarantineExpirySeconds: 1, storageQuota: quota,
+      periodsDays: env.RETENTION_LIMITS.servicePeriodsDays, rowsPerRun: 1000 }))
+      .rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.getMessage("x")).rejects.toThrow(NOT_PROVISIONED);
     // Marking deleting or purging an object that was never provisioned has nothing to do.
     await inbox.markDeleting();
@@ -95,13 +97,15 @@ describe("inbox Durable Object provisioned marker", () => {
 
     await expect(inbox.purge()).rejects.toThrow(/inbox must be marked deleting before purge/);
     await inbox.markDeleting();
-    // purge() resets the object, so the call that purges fails; a repeat finds nothing to do.
-    await expect(inbox.purge()).rejects.toThrow();
-    const again = inboxStub(env, inboxId);
-    await again.purge();
+    // The call that purges succeeds (#58): its reply waits for the deletion to
+    // be confirmed, where a reset straight after deleteAll() lost it on the
+    // platform. A repeat, on the same stub or a fresh one, finds nothing to do.
+    await inbox.purge();
+    await inbox.purge();
+    await inboxStub(env, inboxId).purge();
 
-    await expect(again.getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
-    await expect(again.list()).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.getSenderPolicy()).rejects.toThrow(NOT_PROVISIONED);
+    await expect(inbox.list()).rejects.toThrow(NOT_PROVISIONED);
     expect(await storedState(inboxId)).toEqual({ tables: [], alarm: null });
   });
 

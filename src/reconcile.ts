@@ -5,11 +5,11 @@ import {
 } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
-import { log } from "./log.ts";
+import { log, loggedError } from "./log.ts";
 import { firstMessageIdAt, inboxPrefix, messageIdFromPrefix, rawKey } from "./mail-keys.ts";
 import { decodeRawMailMetadata } from "./mail-storage.ts";
+import { HOUR_MS } from "./time.ts";
 
-const HOUR_MS = 60 * 60 * 1000;
 /** Raw mail younger than this may still be in the queue. */
 const MIN_AGE_MS = HOUR_MS;
 /**
@@ -51,7 +51,7 @@ const reconcileMessage = async (
   const metadata = decodeRawMailMetadata(object.customMetadata, env.MAIL_DOMAIN);
   if (!metadata) {
     const first = await Effect.runPromise(markReconciliationInvalidReported(r2Key, now).pipe(Effect.provide(control)));
-    if (first) log("reconcile.invalid-metadata", { inboxId, r2Key });
+    if (first) log("error", "reconcile.invalid-metadata", { inboxId, r2Key });
     return false;
   }
   const reserved = await Effect.runPromise(
@@ -59,7 +59,7 @@ const reconcileMessage = async (
   );
   if (!reserved) {
     const report = await Effect.runPromise(markReconciliationLimitReported(r2Key, MAX_REENQUEUES).pipe(Effect.provide(control)));
-    if (report) log("reconcile.retry-limit", { inboxId, r2Key, limit: MAX_REENQUEUES });
+    if (report) log("error", "reconcile.retry-limit", { inboxId, r2Key, limit: MAX_REENQUEUES });
     return false;
   }
   try {
@@ -69,13 +69,14 @@ const reconcileMessage = async (
     try {
       await Effect.runPromise(releaseReconciliationAttempt(r2Key).pipe(Effect.provide(control)));
     } catch (releaseError) {
-      log("reconcile.release-attempt-failed", { inboxId, r2Key, error: String(releaseError) });
+      log("error", "reconcile.release-attempt-failed", { inboxId, r2Key, error: loggedError(releaseError) });
     }
     throw error;
   }
 };
 
-export const reconcileRawMail = async (now: number, env: Env): Promise<void> => {
+/** Returns how many raw messages it re-enqueued. */
+export const reconcileRawMail = async (now: number, env: Env): Promise<number> => {
   const control = ControlLayer(env.CONTROL);
   // Keep the invalid-metadata flag as long as the key can still be swept.
   await Effect.runPromise(pruneReconciliationAttempts(now - SWEEP_LOOKBACK_MS - HOUR_MS).pipe(Effect.provide(control)));
@@ -83,6 +84,7 @@ export const reconcileRawMail = async (now: number, env: Env): Promise<void> => 
   const cutoff = now - MIN_AGE_MS;
   const start = now - SWEEP_LOOKBACK_MS;
   const end = firstMessageIdAt(cutoff);
+  let total = 0;
 
   for (const inbox of inboxes) {
     const inboxId = inbox.id;
@@ -93,7 +95,7 @@ export const reconcileRawMail = async (now: number, env: Env): Promise<void> => 
       const ids = await listMessageIds(env.MAIL, inboxId, firstMessageIdAt(from), end);
       missing = ids.length === 0 ? [] : await inboxStub(env, inboxId).missingMessages(ids);
     } catch (error) {
-      log("reconcile.inbox-failed", { inboxId, error: String(error) });
+      log("error", "reconcile.inbox-failed", { inboxId, error: loggedError(error) });
       continue;
     }
     let reenqueued = 0;
@@ -104,9 +106,10 @@ export const reconcileRawMail = async (now: number, env: Env): Promise<void> => 
         if (await reconcileMessage(env, control, inboxId, r2Key, now)) reenqueued++;
       } catch (error) {
         failed++;
-        log("reconcile.message-failed", { inboxId, r2Key, error: String(error) });
+        log("error", "reconcile.message-failed", { inboxId, r2Key, error: loggedError(error) });
       }
     }
+    total += reenqueued;
     // A resume's catch-up is covered once every missing message was handled;
     // after a failure the window stays for the next run to retry.
     if (catchUpFrom !== null && failed === 0) {
@@ -115,10 +118,11 @@ export const reconcileRawMail = async (now: number, env: Env): Promise<void> => 
           from: catchUpFrom, missing: missing.length, reenqueued,
         })).pipe(Effect.provide(control)));
       } catch (error) {
-        log("reconcile.catch-up-finish-failed", { inboxId, error: String(error) });
+        log("error", "reconcile.catch-up-finish-failed", { inboxId, error: loggedError(error) });
       }
     }
   }
+  return total;
 };
 
 /** The scheduled run's control audit row for a resume's catch-up (story 51). */

@@ -30,10 +30,10 @@ import type { SqlError } from "effect/sql/SqlError";
 import { v7 as uuidv7 } from "uuid";
 import type { AgentActionLimits } from "./env.ts";
 import type { AgentState } from "./message-view.ts";
+import { DAY_MS } from "./time.ts";
 
 /** Expired keys and stale budget rows removed per act, at most. */
 const SWEEP_BATCH = 50;
-const DAY_MS = 86_400_000;
 
 /**
  * The act tables, created by the inbox's `1_init` migration. The change
@@ -76,8 +76,9 @@ export const createActTables = Effect.gen(function* () {
   ) WITHOUT ROWID`;
   yield* sql`CREATE INDEX act_budget_day ON act_budget(day)`;
   // One row per act that reached the inbox. No foreign key to messages: the
-  // audit outlives message retention (its own period is not set yet); it is
-  // deleted only with the inbox. Never a token, request body or free text.
+  // audit outlives message retention, kept a year after each act (ADR 0010:
+  // the maintenance call prunes it) or until the inbox goes. Never a token,
+  // request body or free text.
   yield* sql`CREATE TABLE act_audit (
     id INTEGER PRIMARY KEY,
     at INTEGER NOT NULL,
@@ -205,9 +206,21 @@ const sweep = Effect.fnUntraced(function* (now: number) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DELETE FROM idempotency_keys WHERE (principal_id, idem_key) IN (
     SELECT principal_id, idem_key FROM idempotency_keys WHERE expires_at <= ${now} ORDER BY expires_at LIMIT ${SWEEP_BATCH})`;
-  // Yesterday's rows are no longer read; keep them a day for inspection.
-  yield* sql`DELETE FROM act_budget WHERE (principal_id, day) IN (
-    SELECT principal_id, day FROM act_budget WHERE day < ${utcDay(now - DAY_MS)} ORDER BY day LIMIT ${SWEEP_BATCH})`;
+  yield* pruneActBudget(now, SWEEP_BATCH);
+});
+
+/**
+ * Deletes at most `limit` daily budget rows older than yesterday, oldest
+ * first; returns how many. Yesterday's rows are no longer read; they are kept
+ * a day for inspection. Each act runs it, and so does the scheduled
+ * maintenance, for an inbox that sees no further acts (ADR 0010).
+ */
+export const pruneActBudget = Effect.fnUntraced(function* (now: number, limit: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ day: string }>`DELETE FROM act_budget WHERE (principal_id, day) IN (
+    SELECT principal_id, day FROM act_budget WHERE day < ${utcDay(now - DAY_MS)} ORDER BY day LIMIT ${limit})
+    RETURNING day`;
+  return rows.length;
 });
 
 /** Runs one act; call inside `sql.withTransaction`. */
