@@ -14,6 +14,10 @@ _Avoid_: Client, customer, tenant, account
 The one company that runs the service and signs with each **organization**: GETQUICK, under its registered name. It processes the **organization**'s mail on its behalf and never for purposes of its own.
 _Avoid_: Quick-Release (the code-hosting organization's name, not a party), Banquinha (a product of the same company)
 
+**DPA**:
+The Art. 28 contract an **organization** signs with the **Provider** before its first **inbox**: the Commission's standard clauses for controllers and processors, with supplementary clauses and annexes.
+_Avoid_: Processing agreement, data annex, terms
+
 **Acting user**:
 The Banquinha person behind a provisioning call, with their role in the **organization**; recorded in the audit, and checked for writes.
 _Avoid_: Actor, operator
@@ -201,3 +205,7 @@ _Avoid_: Breach (until established), outage
 **Personal data breach**:
 A **security incident** established to have led to the accidental or unlawful destruction, loss or alteration of personal data, or to its unauthorised disclosure or access. When the data is an **organization**'s, the **Provider** notifies that **organization**.
 _Avoid_: Security incident (for the established case), data leak
+
+**Breach contact**:
+The person an **organization** names in its **DPA** to receive notice of a **personal data breach**.
+_Avoid_: Contact person (that is the **DPA**'s general contact), DPO
