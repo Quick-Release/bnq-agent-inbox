@@ -246,12 +246,14 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   day later. `getInbox` returns `purgedAt` once the purge finished, so the
   organization has its confirmation. A purge still missing after the alert
   period above raises an error-level event; the promise is 2 days.
-- **Durable Object data: pending the live check (#70).** The code purges the
-  inbox's Durable Object with `deleteAll()`, but on the test stage an earlier
-  version's purge was discarded by the platform (#58). Until the live
-  deletion check (#70) passes, **do not state that inbox deletion removes the
-  Durable Object's data** (the messages' rows, the act audit, read counters,
-  the allowlist and its history). The R2 and D1 parts are covered by tests.
+- **Durable Object data is removed.** The purge empties the inbox's Durable
+  Object with `deleteAll()`: the messages' rows, the act audit, read
+  counters, the allowlist and its history. An earlier version's purge was
+  discarded on the platform (#58). The live deletion check on the test stage
+  (#70, 2026-12-09) then passed: after the purge, the object refuses as never
+  provisioned, and the inbox's R2 prefix, dead letters and reconciliation
+  rows are gone. Point-in-time recovery copies remain for their 30 days
+  (below).
 - **What stays after an inbox is deleted:** the inbox row (ids, status,
   times, retention period, empty purpose), the address tombstone with its
   local part, control-audit rows about the inbox (their own period), the
@@ -276,7 +278,10 @@ Copies Cloudflare keeps that our code cannot delete, disclosed rather than
 removed. **(working position: lawyer/DPO to confirm)**
 
 - **Workers Logs (7 days, stored globally, no delete).** Our own events carry
-  ids, counts and reasons only. The **invocation logs** the platform writes
+  ids, counts and reasons only. The platform attaches each invocation's event
+  to every console line of that invocation, so our lines from `email()`
+  (`email.accepted`) carry the envelope sender and recipient beside our
+  fields (checked live in #70). The **invocation logs** the platform writes
   for every request record, per spike 0007 and ADR 0011, the **client IP**,
   the **envelope sender and recipient** of each mail, and the request URL's
   query string, which includes the agent API's search text **`q`** and the
@@ -298,5 +303,5 @@ A lawyer or DPO confirms every working position above: the roles, the
 retention numbers, the transfer and residency wording, the log position
 (client IP, envelope addresses and `q` kept 7 days), the 48-hour breach
 notice, and the sub-processor notice and objection flow. The live deletion
-check (#70) must pass before the DPA says inbox deletion removes Durable
-Object data.
+check (#70) passed on 2026-12-09, so the DPA may say that inbox deletion
+removes Durable Object data.

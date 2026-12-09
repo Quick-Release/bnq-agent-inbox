@@ -35,22 +35,29 @@ datasets for invocations, queues and Durable Objects.
   - Workers Issues on, with one automation at threshold 1;
   - Monitors, every threshold written as a per-minute rate, short windows
     because long ones are sampled:
-    1. `email()` SLO from `events.workersInvocations` (99 % over 15 m and 6 h);
+    1. `email()` SLO (99 % over 15 m and 6 h);
     2. dead-letter writes `> 0` in 15 m and
-    3. queue lag over 30 m, both from `events.queuesMessages`. Amended
-       (first deploy, 2026-12-09): the account allows 5 Monitors, so these
-       two are one Monitor (`ingest-trouble`), counting either;
+    3. queue lag over 30 m. Amended (first deploy, 2026-12-09): the account
+       allows 5 Monitors, so these two are one Monitor (`ingest-trouble`),
+       counting either;
     4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
-    5. anomaly on `agent_auth_failed`;
-    6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57),
-       from `events.workersInvocations`. Amended (#72): the dataset is not
-       known to name the entrypoint, so until introspection shows a column
-       for it, this counts every failed RPC invocation of the Worker.
+    5. anomaly on `agent_auth_failed`, with a minimum of 50 failures in the
+       15 m window (amended in #72: the minimum compares the window's count,
+       not a per-minute rate);
+    6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57).
   - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
     error-level events, with no Monitor of their own.
-- **Platform datasets before our own events:** backlog, dead letters and
-  invocation outcomes come from the platform, so failures outside our code
-  are seen too.
+- **Every Monitor reads Workers Logs (`logs.workersLogs`).** Amended (#72,
+  2026-12-09). The first design preferred platform datasets to our own
+  events, so that failures outside our code would be seen too: the SLO and
+  the provisioning Monitor read `events.workersInvocations`, and dead letters
+  and lag read `events.queuesMessages`. On `skeleton`, Monitors on those
+  `events.*` datasets never fired, though their queries found the rows,
+  while Monitors on Workers Logs did. Workers Logs still holds the
+  platform's own view: each invocation's log (`logType` `cf-worker-event`)
+  carries its outcome and entrypoint, so the SLO and the provisioning
+  Monitor still see failures outside our code. Dead letters and lag now come
+  from our own `dlq.recorded` and `consume.stored` events.
 
 ## Considered
 

@@ -119,10 +119,18 @@ the stage's env and `<STAGE>` the stage name in capitals.
 
 ### Rotating it
 
-**Status: not run yet on any stage** (#65's live acceptance is pending).
-`skeleton`'s token was created by hand on 2026-12-08, before this script;
-the first rotation there is the script's live check, and it opens the first
-reminder issue.
+**Status:** first run on `skeleton` on 2026-12-09 (#65). It minted a new
+token, copied it to Secrets Store, found `quickcloud.dev` with it, revoked
+the hand-made token of 2026-12-08 and opened the reminder
+[#78](https://github.com/Quick-Release/bnq-agent-inbox/issues/78), due
+2027-11-09. The value appeared nowhere in the output.
+
+A token made by hand may have no `_ID` or `_CREATED_ON` in Sigillo, and the
+script refuses to start without the id. Recover the id without the token
+manager: the token can report its own id. Pipe its value from Sigillo into
+`GET /accounts/<account>/tokens/verify` with the value as the bearer token,
+and print only `result.id` and `result.status`. Then set `_ID`, and
+`_CREATED_ON` from the creation date recorded here.
 
 Rotate yearly, when the reminder issue comes due, and after any incident.
 `scripts/rotate-dns-read-token.mjs` does all six steps. It never prints the
