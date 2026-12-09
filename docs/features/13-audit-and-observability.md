@@ -87,8 +87,8 @@ Logs too:
   So `provisioning-failures` counts calls to the provisioning entrypoint only.
   Aborted calls to the Durable Object, 37 in a day, are routine and would have
   been noise.
-- **Level.** A failed invocation's log has level `error`, so `email-slo`
-  counts `level != 'error'`. The SQL API lets a query compare attributes in
+- **Level.** A failed invocation's log has level `error`, so
+  `email-failures` counts `email()` invocations with `level = 'error'`. The SQL API lets a query compare attributes in
   `WHERE` or group by them, but not aggregate them (`countIf(attributes[…])`
   is refused).
 - **`ingest-trouble`** counts our `dlq.recorded` events, and `consume.stored`
@@ -99,9 +99,17 @@ Logs too:
 (spike 0007). An `anomaly` trigger's minimum compares the window's count. On
 `skeleton`, `auth-failures` with a minimum of 3 fired on 5 failures in
 15 minutes; per minute, that reads 0.33. So the minimum is now 50, the count
-itself. Whether an `slo` trigger divides its percentage per minute is still
-unconfirmed: no `email()` invocation has failed since it moved to Workers
-Logs. If it did divide, it would fire at once on any window with mail.
+itself.
+
+**No `slo` trigger (2026-12-09).** The `email()` Monitor was an `slo` trigger
+(99 % over 15 m and 6 h). Cloudflare support reported an internal incident on
+that policy and asked for it to be recreated. Recreating it was refused, and
+so was any new `slo` custom alert (`Error 17501: invalid field:
+"selectors"`), while the same query with a `threshold` trigger was accepted.
+So it is now `email-failures`: more than zero failed `email()` invocations
+in 15 minutes. A rate-limit deferral is a failed invocation, so a burst over
+an inbox's limit fires it too: "an inbox is flooded or something failed"
+(#93). Whether it fires on a real failure is checked live in #98.
 
 **Built-in scan Issues.** Workers Issues also opens issues of its own, such as
 "Potential vulnerability scan · wordpress · low risk", for scanners probing

@@ -35,7 +35,9 @@ datasets for invocations, queues and Durable Objects.
   - Workers Issues on, with one automation at threshold 1;
   - Monitors, every threshold written as a per-minute rate, short windows
     because long ones are sampled:
-    1. `email()` SLO (99 % over 15 m and 6 h);
+    1. `email()` failures `> 0` in 15 m (`email-failures`; amended
+       2026-12-09: it was an SLO of 99 % over 15 m and 6 h, until
+       Cloudflare refused to create `slo` custom alerts, feature 13);
     2. dead-letter writes `> 0` in 15 m and
     3. queue lag over 30 m. Amended (first deploy, 2026-12-09): the account
        allows 5 Monitors, so these two are one Monitor (`ingest-trouble`),
@@ -49,13 +51,13 @@ datasets for invocations, queues and Durable Objects.
     error-level events, with no Monitor of their own.
 - **Every Monitor reads Workers Logs (`logs.workersLogs`).** Amended (#72,
   2026-12-09). The first design preferred platform datasets to our own
-  events, so that failures outside our code would be seen too: the SLO and
+  events, so that failures outside our code would be seen too: the `email()` and
   the provisioning Monitor read `events.workersInvocations`, and dead letters
   and lag read `events.queuesMessages`. On `skeleton`, Monitors on those
   `events.*` datasets never fired, though their queries found the rows,
   while Monitors on Workers Logs did. Workers Logs still holds the
   platform's own view: each invocation's log (`logType` `cf-worker-event`)
-  carries its outcome and entrypoint, so the SLO and the provisioning
+  carries its outcome and entrypoint, so the `email()` and the provisioning
   Monitor still see failures outside our code. Dead letters and lag now come
   from our own `dlq.recorded` and `consume.stored` events.
 

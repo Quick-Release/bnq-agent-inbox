@@ -103,7 +103,7 @@ specs build on it rather than starting over.
 | 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, PR #75), on `skeleton` | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) passed 2026-12-09; lawyer/DPO review open |
-| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the SLO trigger's per-minute reading still unconfirmed |
+| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the `email()` Monitor is a failure count since Cloudflare refused `slo` alerts (2026-12-09) |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, PR #75), on `skeleton` | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotated on `skeleton` 2026-12-09 (#65; reminder #78) |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
@@ -187,8 +187,9 @@ specs build on it rather than starting over.
 - [x] Alerts proof on `skeleton` (#72, 2026-12-09): a heartbeat gap, a
       dead letter and an auth-failure spike each e-mailed the alert address.
       Monitors on `events.*` datasets never fired, so all five read Workers
-      Logs; the anomaly minimum is a count; whether the SLO trigger reads
-      per minute is still open
+      Logs; the anomaly minimum is a count. The `email()` SLO Monitor became
+      a failure count (`email-failures`) on 2026-12-09, when Cloudflare
+      refused to recreate `slo` alerts; its live proof is #98
       ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
@@ -320,3 +321,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | `skeleton`'s DNS-read token rotated with `scripts/rotate-dns-read-token.mjs` (#65): new non-expiring token in Sigillo and Secrets Store, host check passed, the hand-made token of 2026-12-08 revoked (its id recovered through the token's own verify endpoint), reminder #78 opened for 2027-11-09 | (this commit) |
 | 2026-12-09 | Live deletion check passed on `skeleton` (#70): purge empties the R2 prefix, dead letters and reconciliation rows, sets `purgedAt`, and leaves the Durable Object refusing as not provisioned; docs now say deletion removes Durable Object data. Alerts proof (#72): heartbeat, dead letter and auth-failure alerts e-mailed; Monitors on `events.*` datasets never fired, so all five moved to Workers Logs (ADR 0011 amended), the provisioning Monitor now names its entrypoint, and the anomaly minimum is 50 as a count. Fixed: a path no route matches logged a false `api.defect` | (this commit) |
 | 2026-12-09 | Retro guardrails merged (#81) and deployed to `skeleton` (14:21 UTC, 7 updates, then no changes). `ALERT_EMAIL_AGENT` set: `alerts-agent@quickcloud.dev`, created through the smoke caller (deleted after), now on the Issues policy and all five Monitors. A test dead letter's `ingest-trouble` alert reached it 4 m 39 s later, read through the agent API (feature 13). Production's Monitors are blocked by the account's limit (#82) | (this commit) |
+| 2026-12-09 | `email-slo` replaced by `email-failures` (`email()` errors `> 0` in 15 m): Cloudflare reported an incident on the SLO policy, the policy was deleted to recreate it, and every new `slo` custom alert was refused (`Error 17501`) while a threshold was accepted. ADR 0011 and feature 13 amended | (this commit) |
