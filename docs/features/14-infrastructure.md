@@ -56,6 +56,14 @@ How to deploy, as done that day:
    Secrets Store (`docs/agents/cloudflare-credentials.md`); the deploy fails
    without it.
 2. Email Routing on the zone is switched on outside the stack (ADR 0003).
+   If `alerts.ts` changed, run `node scripts/alerts-check.mjs validate
+   <stage>` with the same env and token: Cloudflare refuses a Monitor query
+   only when the deploy creates it, after the rest of the stack has changed.
+   **At the account's Monitor limit** (`ACCOUNT_MONITOR_LIMIT`, 5, shared by
+   every stage in the account), a deploy that swaps a Monitor fails: Alchemy
+   creates the new one before it deletes the old. Delete the outgoing Monitor
+   through the API first (`DELETE /accounts/<account>/alerting/v3/policies/<id>`,
+   after checking its name); Alchemy's own delete is then a no-op.
 3. `sigillo run -p <project> --env dev --command 'CLOUDFLARE_API_TOKEN=$X CI=1
    npx alchemy deploy --stage skeleton --no-input --yes'` (`MAIL_ZONE_ID` and
    `CLOUDFLARE_ACCOUNT_ID` come from Sigillo `dev`). Without `--yes` a
