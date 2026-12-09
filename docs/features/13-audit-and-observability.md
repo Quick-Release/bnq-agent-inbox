@@ -61,7 +61,7 @@ sigillo run -p <project> --env dev --command 'curl -s -H "authorization: Bearer 
   "https://agent-inbox.quickcloud.dev/v1/inboxes/$ALERT_INBOX_ID/messages"'
 ```
 
-The subject and sender are under `untrusted` (`subject.value`, `from.address`).
+The subject and sender are `untrusted.subject.value` and `untrusted.from.address`.
 **Proven 2026-12-09:** the deploy at 14:21:57 UTC added the address to the Issues
 policy and all five Monitors. A test dead letter sent at 14:38:17, after the
 edited Monitors' blind window, produced "[Alert] Custom Alert
