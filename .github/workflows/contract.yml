@@ -1,0 +1,38 @@
+# Banquinha copies src/contract/provisioning.ts and checks its hash (ADR 0004).
+# A pull request that changes the file fails here until someone adds the
+# `contract-change` label, so changing the contract is a decision, not a hash
+# update. PR #75's first review caught `purpose` made nullable, which the
+# hash test let through because the hash was updated with it.
+# Not named `check`: the production deploy guard counts only that job.
+name: contract
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  contract-change:
+    name: contract-change
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Contract changes need the contract-change label
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'contract-change') }}
+        run: |
+          if git diff --quiet "$BASE" HEAD -- src/contract/provisioning.ts; then
+            echo "The provisioning contract is unchanged."
+          elif [ "$LABELLED" = "true" ]; then
+            echo "The provisioning contract changed, and the PR is labelled contract-change."
+          else
+            echo "::error file=src/contract/provisioning.ts::The provisioning contract changed. Banquinha needs a fresh copy; add the contract-change label once that is agreed (ADR 0004)."
+            exit 1
+          fi
