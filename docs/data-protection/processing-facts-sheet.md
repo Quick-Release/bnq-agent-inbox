@@ -10,8 +10,10 @@ protection), [ADR 0011](../adr/0011-observability-logs-and-alerts.md) (logs),
 the research is [data-protection.md](../research/data-protection.md).
 
 **Not legal advice.** Every point marked **(working position: lawyer/DPO to
-confirm)** is our proposal, not a settled position. A lawyer or DPO must
-confirm each one before go-live (go-live list in
+confirm)** is our proposal, not a settled position. The co-founders decide
+each one before go-live on the go-live map
+([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)); a lawyer
+or DPO reviews them after launch (go-live list in
 [docs/research/README.md](../research/README.md#before-go-live)).
 
 **Kept true by a test.** `test/processing-facts-sheet.test.ts` checks every
@@ -299,7 +301,7 @@ removed. **(working position: lawyer/DPO to confirm)**
 
 ## Before go-live
 
-A lawyer or DPO confirms every working position above: the roles, the
+The co-founders decide every working position above before go-live, and a lawyer or DPO reviews them after launch: the roles, the
 retention numbers, the transfer and residency wording, the log position
 (client IP, envelope addresses and `q` kept 7 days), the 48-hour breach
 notice, and the sub-processor notice and objection flow. The live deletion
