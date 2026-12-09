@@ -55,6 +55,14 @@ export interface StageConfig extends StageRow {
   readonly name: StageName;
   readonly zoneId: string;
   readonly alertEmail: string;
+  /**
+   * A second alert address on the stage's own mail domain (`ALERT_EMAIL_AGENT`),
+   * an inbox an agent reads through the agent API to confirm alert e-mails
+   * without asking the operator. Never on a release-guarded stage. It goes
+   * quiet exactly when ingestion is down, so `alertEmail` stays the one that
+   * matters.
+   */
+  readonly agentAlertEmail?: string;
 }
 
 /**
@@ -119,5 +127,11 @@ export const resolveStage = (stage: string, env: Readonly<Record<string, string 
   if (zoneId === "") throw new Error(`Set MAIL_ZONE_ID to the zone id of ${row.mailDomain}`);
   const alertEmail = env.ALERT_EMAIL ?? "";
   if (alertEmail === "") throw new Error(`Set ALERT_EMAIL to the ${stage} stage's alert address`);
-  return { name: stage, ...row, zoneId, alertEmail };
+  const agentAlertEmail = env.ALERT_EMAIL_AGENT ?? "";
+  if (agentAlertEmail === "") return { name: stage, ...row, zoneId, alertEmail };
+  if (row.releaseGuard) throw new Error(`Unset ALERT_EMAIL_AGENT: the ${stage} stage e-mails alerts only to ALERT_EMAIL`);
+  if (!agentAlertEmail.endsWith(`@${row.mailDomain}`)) {
+    throw new Error(`ALERT_EMAIL_AGENT must be an inbox on ${row.mailDomain}, which an agent can read`);
+  }
+  return { name: stage, ...row, zoneId, alertEmail, agentAlertEmail };
 };

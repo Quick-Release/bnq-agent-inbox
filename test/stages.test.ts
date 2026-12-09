@@ -47,6 +47,21 @@ describe("stage table (ADR 0012)", () => {
     expect(() => resolveStage("skeleton", { MAIL_ZONE_ID: "zone-123" })).toThrow("Set ALERT_EMAIL to the skeleton stage's alert address");
   });
 
+  it("adds an agent-readable alert inbox on skeleton's own mail domain", () => {
+    expect(resolveStage("skeleton", { ...env, ALERT_EMAIL_AGENT: "alerts-agent@quickcloud.dev" }).agentAlertEmail)
+      .toBe("alerts-agent@quickcloud.dev");
+    expect(resolveStage("skeleton", env).agentAlertEmail).toBeUndefined();
+  });
+
+  it("refuses an agent alert inbox elsewhere, or on production", () => {
+    expect(() => resolveStage("skeleton", { ...env, ALERT_EMAIL_AGENT: "someone@example.test" })).toThrow(
+      "ALERT_EMAIL_AGENT must be an inbox on quickcloud.dev, which an agent can read",
+    );
+    expect(() => resolveStage("production", { ...env, ALERT_EMAIL_AGENT: "alerts-agent@bnq.pt" })).toThrow(
+      "Unset ALERT_EMAIL_AGENT: the production stage e-mails alerts only to ALERT_EMAIL",
+    );
+  });
+
   it("lists skeleton's deploy token permissions, DNS Write included for the sending subdomain", () => {
     expect(deployTokenPermissions("skeleton")).toEqual({
       account: [
