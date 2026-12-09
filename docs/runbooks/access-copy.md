@@ -155,11 +155,16 @@ checked with a small page size. The hand-over was not exercised.
        [ "$(jq -r '.result_info.is_truncated' <<<"$page")" = true ] || break
      done
    }
-   jq -r '.[0].results[].id' inboxes.json | while read -r inbox; do list_raw "$inbox"; done > objects.txt
+   : > objects.txt
+   for inbox in $(jq -r '.[0].results[].id' inboxes.json); do
+     list_raw "$inbox" >> objects.txt || { echo "LISTING FAILED for $inbox: stop and retry"; break; }
+   done
    wc -l < objects.txt
    ```
 
-   The last page has no `result_info`. The cursor is base64, so it is
+   A failed listing stops the loop with a message: never go on with a
+   partial `objects.txt` (a `… | while` loop would hide the failure in its
+   subshell). The last page has no `result_info`. The cursor is base64, so it is
    URL-encoded (`@uri`): a `+` in it would otherwise read as a space.
 
 5. **Download each one** into a directory per address, checking each key
