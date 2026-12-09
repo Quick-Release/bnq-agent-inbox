@@ -54,7 +54,7 @@ Removing everything a deleted **inbox** held from live storage, after its deleti
 _Avoid_: Delete (that is the request; the purge is the work)
 
 **Erasure**:
-Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail.
+Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail. Erasure by sender also removes that address from the **allowlist history**, but not from the **allowlist** itself.
 _Avoid_: Delete, redaction
 
 **Erasure ledger**:
@@ -76,6 +76,10 @@ How wide an **inbox**'s **sender policy** is: `allowlist` (the default: only **a
 **Allowlist**:
 The senders an **inbox** trusts: whole addresses or whole domains. An entry is only as strong as its domain, because authentication proves the domain, not the person.
 _Avoid_: Whitelist, safe senders
+
+**Allowlist history**:
+The record of every change to an **inbox**'s **sender policy**: who changed it, when, and the entries added or removed. Kept while the inbox lives; an **erasure** by sender replaces that address in it.
+_Avoid_: Policy log
 
 **Author domain**:
 The domain of the single mailbox in the message's `From:` header: the identity the **sender policy** authenticates and matches.
