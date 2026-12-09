@@ -66,7 +66,7 @@ implemented (built on a branch, not merged or deployed) → shipped.
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
-| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; `skeleton` state in the Cloudflare store (#64); live steps #65, #70, #72 pending | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
+| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; `skeleton` state in the Cloudflare store (#64); DNS-read token rotated (#65); live steps #70, #72 pending | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
 specs build on it rather than starting over.
@@ -104,7 +104,7 @@ specs build on it rather than starting over.
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, PR #75), on `skeleton` | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) not run; lawyer/DPO review open |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors as code; dataset columns and the per-minute reading of the SLO and anomaly Monitors unconfirmed until the `skeleton` proof (#72) |
-| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, PR #75), on `skeleton` | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotation script not run (#65) |
+| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, PR #75), on `skeleton` | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotated on `skeleton` 2026-12-09 (#65; reminder #78) |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
 ## Decisions (ADRs)
@@ -189,8 +189,9 @@ specs build on it rather than starting over.
       e-mail `ALERT_EMAIL`; confirm the dataset columns and whether the SLO
       and anomaly Monitors read per-minute values
       ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
-- [ ] First DNS-read token rotation on `skeleton` with
-      `scripts/rotate-dns-read-token.mjs`, and its reminder issue (#65).
+- [x] First DNS-read token rotation on `skeleton` with
+      `scripts/rotate-dns-read-token.mjs`, and its reminder issue (#65;
+      done 2026-12-09, reminder #78).
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs and Analytics Engine (ADR 0002); Workflows can be created in the EU (step 5).
@@ -308,3 +309,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | Operations unit implemented: spec #60, tickets #61–#73 merged into `feat/operations-unit` (not merged to `main`, not deployed; live steps #64, #65, #70, #72 pending). `/code-review` (standards + spec) fixes on `feat/ops-review-fixes`: a purged inbox keeps `purpose: string` (`""`, `purgedAt` the signal; ADR 0004 amended, with `restricted_read` recorded), `updateInbox` no longer puts back a concurrent retention change, the erasure-ledger prune capped at `rowsPerRun`, non-`skeleton` stages refuse local Alchemy state, guard docs say it matches the job name only, shared time and Secrets Store constants, per-minute Monitor readings marked unconfirmed | (this commit) |
 | 2026-12-09 | Operations unit merged (#75, with a second review's fixes) and deployed to `skeleton`: migrations 0007–0009 applied, R2 lifecycle rule, Issues policy and automation, five Monitors e-mailing `ALERT_EMAIL`. The first deploy found three gaps, fixed here: the email-SLO query was refused (a decimal result; now `intDiv`), the Issues automation needs Workers Observability Write, and the account allows 5 Monitors, so dead letters and ingest lag share `ingest-trouble` (ADR 0011 amended) | (this commit) |
 | 2026-12-09 | `skeleton`'s Alchemy state moved to the Cloudflare State Store `bnq-agent-inbox-alchemy-state` (#64): collision check clean (105 Workers, 3 secrets), 17 records and the output copied and read back, and a fresh worktree with no local state planned and deployed no changes. The store is now the default; `BNQ_AGENT_INBOX_STATE=local` stays as `skeleton`'s fallback | (this commit) |
+| 2026-12-09 | `skeleton`'s DNS-read token rotated with `scripts/rotate-dns-read-token.mjs` (#65): new non-expiring token in Sigillo and Secrets Store, host check passed, the hand-made token of 2026-12-08 revoked (its id recovered through the token's own verify endpoint), reminder #78 opened for 2027-11-09 | (this commit) |
