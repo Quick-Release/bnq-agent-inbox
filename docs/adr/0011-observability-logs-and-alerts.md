@@ -66,6 +66,20 @@ datasets for invocations, queues and Durable Objects.
        15 m window (amended in #72: the minimum compares the window's count,
        not a per-minute rate);
     6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57).
+  - **The Monitors are production's** (amended, go-live map, #82,
+    2026-12-09). The account allows 5 Monitors, and the limit is per
+    account, not per stage. Production has all five; `skeleton` has none (a
+    stage flag) and keeps Workers Issues, which still e-mails single failures
+    to both its alert addresses. A test counts the Monitors of every stage
+    with the flag on against the account limit. `skeleton`'s Monitors are
+    removed by a `skeleton` deploy before production's first deploy, because
+    Alchemy creates before it deletes. A changed Monitor query is checked on
+    `skeleton` through the SQL API first, then deployed to production, and is
+    recorded as proven by query only. If Cloudflare raises the limit,
+    `skeleton`'s flag goes back on. Considered: splitting the five between
+    stages (production goes live without some alerts), and moving `skeleton`
+    to its own account (another set of tokens, Secrets Store and state
+    store).
   - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
     error-level events, with no Monitor of their own.
 - **Every Monitor reads Workers Logs (`logs.workersLogs`).** Amended (#72,
