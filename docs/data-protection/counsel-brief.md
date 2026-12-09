@@ -1,12 +1,15 @@
-# Brief for counsel: data-protection positions to confirm before go-live
+# Brief: data-protection positions to decide before go-live, for counsel after
 
-> **Since 2026-12-09:** counsel reviews these positions **after launch**. Before
-> launch the co-founders research and decide each one on the go-live map
+> **Since 2026-12-09:** the co-founders research and decide each position
+> before launch on the go-live map
 > ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84): research
-> #105–#110, grillings #112–#114); this brief stays the question list for both.
+> #105–#110 for sections A–G, grillings #112–#114); counsel reviews them
+> after launch. The DPA and the Art. 30 records, outside this brief, are
+> #111, #115 and #116.
 
-For the lawyer or DPO reviewing Banquinha's agent-inbox service before the
-first client organization's mail is stored. Each question below is one
+The question list for the co-founders before the first client
+organization's mail is stored, and for the lawyer or DPO who reviews
+Banquinha's agent-inbox service after launch. Each question below is one
 **working position** from
 [ADR 0010](../adr/0010-data-protection-retention-and-erasure.md), stated as
 built in the [processing facts sheet](processing-facts-sheet.md). Please read
