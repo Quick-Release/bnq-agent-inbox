@@ -162,9 +162,21 @@ disclosed. Is this acceptable? If not, which items must go:
 
 _If changed:_ a stage setting, and possibly how alerts are built.
 
-**E2. Email Routing analytics.** Cloudflare keeps per-message events with
-sender, recipient, **subject** and message id for 31 days, not configurable.
-Is disclosing this enough?
+**E2. Other platform stores we cannot turn off.** On our plan Cloudflare
+also keeps, and none of it can be configured:
+
+- **Email Routing analytics** (31 days): per-message events with sender,
+  recipient, **subject**, message id and SPF/DKIM/DMARC results;
+- **zone HTTP analytics** (31 days): the client IP and path of sampled agent
+  API requests;
+- **Security Events** (31 days): the IP, path and query of any request a
+  security rule acted on or flagged;
+- **Workers Issues occurrences** (7 days): request details of failed
+  invocations.
+
+The facts sheet lists only the first today
+([research note](https://github.com/Quick-Release/bnq-agent-inbox/blob/research/cloudflare-log-retention/docs/research/cloudflare-own-logs.md)).
+Is disclosing these enough?
 
 ## F. Contract promises
 
