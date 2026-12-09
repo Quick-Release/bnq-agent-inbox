@@ -50,7 +50,7 @@ const monitor = (key: string) => {
 describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
   it("declares the Monitors of the spec, each once, within the account's limit of five", () => {
     expect(MONITORS.map((m) => m.key)).toEqual([
-      "email-slo",
+      "email-failures",
       "ingest-trouble",
       "heartbeat",
       "auth-failures",
@@ -58,12 +58,12 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     ]);
   });
 
-  it("holds email() invocations to 99 % success over 15 minutes and 6 hours, from their invocation logs", () => {
-    expect(monitor("email-slo")).toEqual({
-      trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
+  it("fires on any failed email() invocation in 15 minutes, from their invocation logs", () => {
+    expect(monitor("email-failures")).toEqual({
+      trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
       query:
-        "SELECT if(count() = 0, 100, intDiv(100 * countIf(level != 'error'), count())) AS value " +
-        `FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' AND invocationType = 'email'`,
+        "SELECT COUNT(*) AS value " +
+        `FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error'`,
     });
   });
 

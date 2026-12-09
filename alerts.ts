@@ -102,18 +102,17 @@ const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">"
  */
 export const MONITORS: ReadonlyArray<Monitor> = [
   {
-    key: "email-slo",
-    description: "email() invocations that succeed, held to 99 % over 15 m and 6 h (mail turned away at the edge)",
-    // A window with no mail reads 100, not a division by zero. A whole
-    // percentage, rounded down: Cloudflare refuses a decimal result when it
-    // saves the alert, and the SQL API has no casts. Rounding down fires no
-    // later. Success is a level other than `error`: the outcome is an
-    // attribute, which `countIf` may not read. UNCONFIRMED: whether an SLO
-    // trigger divides this percentage per minute (feature 13).
-    trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
-    query: (targets) =>
-      `SELECT if(count() = 0, 100, intDiv(100 * countIf(level != 'error'), count())) AS value ${invocationLogs(targets)} ` +
-      "AND invocationType = 'email'",
+    key: "email-failures",
+    description:
+      "An email() invocation failed in 15 minutes (mail turned away at the edge with a retry), a rate-limit deferral included",
+    // Was an `slo` trigger (99 % over 15 m and 6 h). On 2026-12-09 Cloudflare
+    // reported an incident on that policy and then refused to create any `slo`
+    // custom alert ("invalid field: selectors"), while the same query with a
+    // threshold was accepted. A failed invocation's log has level `error`; a
+    // rate-limit deferral is one too, so a burst over the inbox limit fires
+    // this, read as "an inbox is flooded or something failed" (#93).
+    trigger: ANY_IN_15_MINUTES,
+    query: (targets) => `SELECT COUNT(*) AS value ${invocationLogs(targets)} AND invocationType = 'email' AND level = 'error'`,
   },
   {
     key: "ingest-trouble",
