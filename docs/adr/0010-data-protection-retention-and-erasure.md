@@ -60,14 +60,27 @@ most 500 per call). Erasure deletes the message with everything that
 cascades from it, clears label names in those messages' act-audit details,
 and returns the message's readers (`message_access`) for Art. 19 before they
 go. Mentions of a person inside other messages cannot be found and are not
-promised.
+promised. (Amended 2026-12-09, #122: what follows is decided for the go-live
+spec and not built yet.) Erasure by sender also replaces that exact address,
+normalised as the allowlist normalises it, with `<erased>` in the **allowlist
+history** (`sender_policy_changes`), in the same transaction as its batch, on
+every by-sender call even when no message matches, and returns how many
+entries it replaced (`allowlistEntriesErased`). A `+tag` address and domain
+entries are different entries and stay; so does the address's current
+allowlist entry, because blocking a sender is the organization's separate
+choice. The rest of the row stays. Erasure by ids never touches the history.
 
 **Erasure ledger.** Every erasure and every inbox purge writes ids only (no
 addresses; a by-sender erasure is resolved to ids first) to a D1 ledger kept
 60 days. No D1 or Durable Object restore happens without re-applying it, and a
 D1 restore exports the ledger first, because the restore would roll it back.
 Considered: never using point-in-time recovery (loses recovery from our own
-bugs).
+bugs). (Amended 2026-12-09, #122, not built yet.) A new
+kind, `allowlist`, holds the replaced entries as `[changeId, position]` pairs,
+still never the address; pairs not yet in the ledger wait in the Durable
+Object like erased ids. After a Durable Object restore, the reviewed change
+that the restore needs anyway carries a method that applies the inbox's
+`allowlist` pairs again; Banquinha gets no method for it.
 
 **Inbox deletion must prove it finished.** The purge also deletes the inbox's
 dead letters and clears its purpose, finishes within 2 days of `deleteInbox`,
@@ -89,7 +102,15 @@ C-703/25 P.
 key of ours would not shorten recovery copies or keep data out of logs.
 
 **Subject access:** `findMessages` plus an operator runbook for raw copies;
-self-service export waits for the operator path (#4).
+self-service export waits for the operator path (#4). (Amended 2026-12-09, #122,
+not built yet.) `findMessages` also returns each message's current labels,
+its readers (principal, first and last read) and its number of decisions;
+the decisions themselves come from the organization's own agent through
+`list_decisions` (`read` scope), so decision text still never reaches
+Banquinha, and operator copies stay raw `.eml` only. Considered: decision
+text in the operator copy (the copy's token reads only D1 and R2, not
+Durable Objects) and full decision metadata in `findMessages` (unbounded per
+message).
 
 **Contracts.** The repo keeps a processing facts sheet that the lawyer turns
 into Banquinha's Art. 28 DPA annex and Quick-Release's two Art. 30 records
