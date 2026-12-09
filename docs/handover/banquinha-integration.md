@@ -1,0 +1,93 @@
+# Handover: what Banquinha builds before its first client inbox
+
+For whoever builds the integration in Banquinha's repository
+(`Quick-Release/banquinha`). Banquinha does not call this service yet. This
+page lists the smallest integration that is safe for the first client
+organization: what to bind, which methods to build, the rules each call must
+follow, and the checks that prove it on the test stage. Decided on the go-live
+map ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84),
+ticket [#96](https://github.com/Quick-Release/bnq-agent-inbox/issues/96)).
+
+The contract itself is
+[`src/contract/provisioning.ts`](../../src/contract/provisioning.ts); this page
+never restates its types. Background: ADR 0004 (the binding), ADR 0006
+(principals and credentials), ADR 0007 (sender policy and quarantine), ADR 0010
+(data protection).
+
+## 1. Binding and contract
+
+- **Bind** the dashboard Worker to the service's named entrypoint
+  `ProvisioningEntrypoint`, with props `{ "caller": "banquinha-dashboard" }`.
+  The service is `bnq-agent-inbox-skeleton` for the test stage and
+  `bnq-agent-inbox-production` for production; nothing else changes between
+  them. There is no public provisioning API.
+- **Copy the contract file as is** into `@banquinha/contracts`; it has no
+  imports. Check its SHA-256 in Banquinha's CI against the copy in this
+  repository, so a contract change can't slip through. Changes here are
+  always compatible (new methods, optional fields, or a new `schemaVersion`
+  accepted alongside the old) and carry the `contract-change` label.
+- **Build the context on the server, from the session**, never from the
+  browser: `organizationId`, `actorUserId`, `actorRole`, `impersonating`,
+  `requestId` (ids match `SAFE_ID_PATTERN`). The service trusts the context:
+  a tenant-resolution bug in Banquinha would reach another organization's
+  inboxes.
+- **Every call answers a result, never throws** for expected failures:
+  `{ ok: true, … }` or `{ ok: false, error: { code, message, reason? } }`.
+  The codes are `not_found`, `invalid_input`, `address_unavailable` (with
+  `reason` `invalid`, `reserved` or `taken`), `limit_reached`,
+  `invalid_state`, `forbidden` and `unavailable`. Show `unavailable` as
+  "try again"; repeat a call only where the method says it is safe.
+
+## 2. Methods to build before the first client inbox
+
+| Area | Methods | What the UI must do |
+| --- | --- | --- |
+| Inboxes | `isAddressAvailable`, `createInbox`, `getInbox`, `listInboxes`, `getInboxStatus`, `deleteInbox` | Create with a `purpose` (required) and an optional `retentionDays` (7 to 730, default 90). Explain `address_unavailable` by its reason. Show `needsHuman` from `getInboxStatus`. After `deleteInbox`, show the inbox as deleting until `getInbox` returns `purgedAt`; that is the organization's proof of deletion. |
+| Senders | `getSenderPolicy`, `addAllowlistEntries`, `removeAllowlistEntries`, `listQuarantine` | New inboxes accept only allowlisted senders; everything else is quarantined. Adding a sender to the allowlist is the only way to release that sender's quarantined mail (ADR 0007); there is no per-message release. Quarantine listings show metadata only. Never render quarantined content. |
+| Agent access | `createPrincipal`, `issueCredential`, `setGrant`, `revokeCredential`, `deletePrincipal` | The token in `issueCredential`'s reply appears **once**: show it once, never store or log it. Revoke on request, and when a principal is deleted. |
+| Data-subject requests | `findMessages`, `eraseMessages` | Owners and admins only, never while impersonating (the service refuses otherwise). `findMessages` returns metadata only. `eraseMessages` takes at most 500 ids or one sender per call and pages with `more`; it returns each erased message's readers for Art. 19. On `unavailable`, repeat the call. For raw copies of messages, the organization asks support, which follows the [access-copy runbook](../runbooks/access-copy.md). |
+
+**Can follow after go-live:** `updateInbox` (changing purpose or retention),
+`pauseInbox`/`resumeInbox`, `setPolicyMode`, `rotateCredential`,
+`listPrincipals`, `listCredentials`, `listGrants`, `removeGrant`, and the
+audit readers `listInboxActivity`, `getInboxUsage` and `listControlAudit`.
+
+## 3. Rules every caller follows
+
+- **One caller per organization context.** Never call with an
+  `organizationId` the session's user doesn't belong to.
+- **`impersonating: true`** whenever support acts as a user. The service
+  refuses writes and data-subject methods while impersonating.
+- **Banquinha never sees delivered mail content.** No method returns it, and
+  the UI must not try to obtain it some other way.
+- **Limits are values, not errors to retry blindly:** `limit_reached`
+  (inboxes, principals, credentials, creates per day) is shown to the user.
+
+## 4. Acceptance checks on `skeleton`
+
+Banquinha's test or preview environment binds to `bnq-agent-inbox-skeleton`
+(mail domain `quickcloud.dev`). The integration is ready for production when
+each of these passes through Banquinha's own UI:
+
+1. The contract hash check passes in Banquinha's CI.
+2. Create an inbox. A taken name and a reserved name each show their reason.
+3. Allowlist a sender and send mail from it: it is delivered, and
+   `getInboxStatus` counts it. Mail from another sender appears in the
+   quarantine listing.
+   Allowlisting that sender releases it.
+4. Create a principal, issue a credential (token shown once), grant it the
+   inbox, and read the mail with it through the agent API
+   (`https://agent-inbox.quickcloud.dev`). Revoke it; the next read is refused.
+5. `findMessages` for a sender lists its messages; `eraseMessages` for one of
+   them removes it, and `findMessages` no longer lists it.
+6. A user with role `member` or `viewer`, and any impersonated session, is
+   refused the data-subject methods and the writes.
+7. Delete the inbox; the UI shows it deleting, then purged (`purgedAt`)
+   within about 20–30 minutes.
+
+## 5. Then production
+
+The go-live spec carries the order: production stack deployed, `bnq.pt`
+cutover done, then Banquinha's production binding switched to
+`bnq-agent-inbox-production` and the first client inbox created. Nothing on
+this page changes for production except the service name.
