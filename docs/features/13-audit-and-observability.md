@@ -88,8 +88,9 @@ still reach Issues. A backlog Monitor on `events.queuesMessages`
 account has no sixth Monitor anyway.
 
 **Proof on `skeleton` (2026-12-09, #72).** The proof used Cloudflare's alert
-history (`/alerting/v3/history`), and the operator confirmed each e-mail
-arrived at the stage's `ALERT_EMAIL`. No address is recorded here.
+history (`/alerting/v3/history`), which records each e-mail sent to the
+stage's `ALERT_EMAIL`. The operator confirmed that the heartbeat and Issues
+e-mails arrived. No address is recorded here.
 
 - **Deployed.** Issues on, the `workers_observability_real_time_issue`
   policy, the automation and the five Monitors, each e-mailing the alert
