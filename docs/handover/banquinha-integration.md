@@ -90,4 +90,7 @@ each of these passes through Banquinha's own UI:
 The go-live spec carries the order: production stack deployed, `bnq.pt`
 cutover done, then Banquinha's production binding switched to
 `bnq-agent-inbox-production` and the first client inbox created. Nothing on
-this page changes for production except the service name.
+this page changes for production except the service name. Before that inbox,
+the organization has signed the DPA and received the
+[organization notice](organization-notice.md) (#101); the UI's wording on
+quarantine, credentials, retention and erasure should match it.

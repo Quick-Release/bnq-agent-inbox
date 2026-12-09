@@ -23,11 +23,13 @@ charted as a `/wayfinder` map:
 [Map: go-live](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)
 (PR #97). Its destination is a go-live spec for `/to-spec`; every step on
 `bnq.pt` or in Banquinha's repository is person-only and goes to `/wizard`.
-Twelve map tickets are closed (see the map's *Decisions so far*). Still open:
+Thirteen map tickets are closed (see the map's *Decisions so far*), the
+last being the pilot organization and what it is told
+([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101)): the
+[organization notice](../handover/organization-notice.md) (English source,
+[Portuguese](../handover/organization-notice.pt.md)), sent with the DPA, and
+no first inbox until the DPA (#88) is signed. Still open:
 
-- **The pilot organization and what it is told**
-  ([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101),
-  grilling, with the user). Blocked by the signed Art. 28 DPA (#88).
 - **Legal, person-only:** the lawyer/DPO review of the points ADR 0010 marks
   ([#87](https://github.com/Quick-Release/bnq-agent-inbox/issues/87), brief in
   [`counsel-brief.md`](../data-protection/counsel-brief.md)), the Art. 28 DPA
@@ -37,7 +39,7 @@ Twelve map tickets are closed (see the map's *Decisions so far*). Still open:
   ([#89](https://github.com/Quick-Release/bnq-agent-inbox/issues/89)). They
   are prerequisites of the go-live spec, not part of it.
 
-Once #101 and #87–#89 close, and whatever the legal rulings change is
+Once #87–#89 close, and whatever the legal rulings change is
 settled as decisions, the map hands off to `/to-spec`. Never touch `bnq.pt` without the user's
 explicit go-ahead.
 
@@ -276,7 +278,15 @@ item links the decision ticket that settled how it is done. Steps on
       the [handover](../handover/banquinha-integration.md) (#96); person-only,
       in Banquinha's repository.
 - [ ] The pilot organization, its first inbox and allowlist, and what it is
-      told ([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101)).
+      told. Decided in #101: an EU organization with a small set of senders
+      who write directly, no special-category data and an agent ready; named
+      only privately, never in the repository. First inbox kept 30 days
+      (fixed until `updateInbox` ships); allowlist by exact address on public
+      mail services, by domain only for a sender's own domain with DMARC;
+      `read` grant, `act` only if used. It receives the
+      [organization notice](../handover/organization-notice.md) in
+      Portuguese with the DPA, and no inbox is created before the DPA (#88)
+      is signed.
 - [ ] First week after the first client mail (#100): alerts the same day and
       a 7-day daily checklist; a new hold switch (`email()` answers `421`,
       so nothing bounces) is the rollback for lost or wrong mail. After a
@@ -383,3 +393,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | Go-live map charted with `/wayfinder` ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84), PR #97); decisions closed: log retention and minimisation (#85, #86; ADR 0011 amended), both runbooks rehearsed on `skeleton` (#90, #91), the ingestion gates (#92) and their live run (#98), production's five Monitors (#82), `email-failures` instead of the SLO Monitor (#93, PR #99), Banquinha's handover (#96), the first production deploy (#94), the `bnq.pt` cutover (#95) and the first-week watch (#100); counsel brief written. Open: the pilot organization (#101) and the legal tasks (#87–#89) | `8d06fb1` |
 | 2026-12-09 | Agent skills moved out of the repository to `~/.agents/skills/` (`0654b6c`) | `0654b6c` |
 | 2026-12-09 | Index audit: Operations unit and features 12–14 marked **shipped**; Next up is the go-live map; Before go-live list brought in line with the map's decisions; README's Durable Object deletion marked proven (#70). Replaces PR #80 | (this commit) |
+| 2026-12-09 | Go-live map: the pilot organization and what it is told (#101) grilled and closed. Pilot chosen by criteria and named only privately; first inbox 30 days; allowlist and grant rules; [organization notice](../handover/organization-notice.md) written (English source, Portuguese copy), sent with the DPA; signed DPA (#88) before the first inbox. Open: the legal tasks (#87–#89) | (this commit) |
