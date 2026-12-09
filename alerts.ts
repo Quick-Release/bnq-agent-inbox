@@ -82,6 +82,15 @@ const invocationLogs = (targets: MonitorTargets) =>
 
 const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 
+/**
+ * Custom analytics alert policies (Monitors) the account allows: 5, found by
+ * the first `skeleton` deploy (2026-12-09). It is per account, and every
+ * stage deploys to the same account, so the stages share it. At the limit, a
+ * deploy that swaps a Monitor must delete the outgoing one first: Alchemy
+ * creates before it deletes (docs/features/14-infrastructure.md).
+ */
+export const ACCOUNT_MONITOR_LIMIT = 5;
+
 /** Any event at all in 15 minutes. */
 const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
 

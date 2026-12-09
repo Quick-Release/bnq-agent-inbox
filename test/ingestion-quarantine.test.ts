@@ -1,11 +1,9 @@
-import { createScheduledController, env, runDurableObjectAlarm } from "cloudflare:test";
+import { env, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import type { Env, IngestionLimits } from "../src/env.ts";
 import { inboxStub } from "../src/inbox-do.ts";
-import worker from "../src/index.ts";
 import { attachmentKey, messageIdFromRawKey, messagePrefix } from "../src/mail-keys.ts";
 import {
-  accept, acceptAndConsume, authenticatedMime, cloudflareAuth, consume, createAllowlistedInbox, inboxIdOf, mime,
+  accept, acceptAndConsume, authenticatedMime, consume, inboxIdOf,
   mailWithAttachment, withBudget,
 } from "./mail-test-helpers.ts";
 import { listDelivered, orgA, searchDelivered } from "./provisioning-test-helpers.ts";

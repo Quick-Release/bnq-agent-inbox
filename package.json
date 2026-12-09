@@ -9,9 +9,11 @@
   },
   "scripts": {
     "typecheck": "tsc -p . && tsc -p test",
+    "lint": "biome lint --error-on-warnings",
     "deploy": "alchemy deploy",
     "destroy": "alchemy destroy",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepare": "husky"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
@@ -26,8 +28,10 @@
     "uuid": "14.0.3"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@cloudflare/vitest-plugin": "1.10.2",
     "@cloudflare/workers-types": "5.20261201.1",
+    "husky": "9.1.7",
     "typescript": "5.9.3",
     "vitest": "5.1.0",
     "wrangler": "4.170.0"

@@ -34,7 +34,7 @@ describe("list_inboxes", () => {
   });
 });
 
-describe("list_inboxes", () => {
+describe("list_inboxes after a grant change", () => {
   it.each(LANES)("sees a revocation and a grant change on the next request (%s lane)", async (lane) => {
     const org = freshOrganization();
     const inbox = await newInbox(org);

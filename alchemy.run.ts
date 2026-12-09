@@ -187,8 +187,10 @@ export default Stack(
       : undefined;
 
     // Alerts as code (ADR 0011), the same on every stage, all e-mailed to the
-    // stage's alert address (from Sigillo, never committed).
-    const alertMail = { email: [{ id: config.alertEmail }] };
+    // stage's alert address (from Sigillo, never committed), and on `skeleton`
+    // optionally to an inbox an agent reads (`agentAlertEmail`).
+    const alertAddresses = config.agentAlertEmail === undefined ? [config.alertEmail] : [config.alertEmail, config.agentAlertEmail];
+    const alertMail = { email: alertAddresses.map((id) => ({ id })) };
     const issuePolicy = yield* Cloudflare.Alerting.NotificationPolicy("IssuePolicy", {
       name: `${PREFIX} issues`,
       alertType: "workers_observability_real_time_issue",

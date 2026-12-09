@@ -5,7 +5,7 @@
 import * as SqliteClient from "@effect/sql-sqlite-do/SqliteClient";
 import * as SqliteMigrator from "@effect/sql-sqlite-do/SqliteMigrator";
 import { DurableObject } from "cloudflare:workers";
-import { Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, ManagedRuntime } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import { addressParser, decodeWords } from "postal-mime";

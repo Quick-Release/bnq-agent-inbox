@@ -143,12 +143,16 @@ Against [audit-and-observability.md](../research/audit-and-observability.md):
   needs no relay. The email carries no error text.
 - **Monitors (§3, §6 item 3).** Confirmed by email, with `CustomAlert`.
   Corrections:
-  - Threshold values are **per minute**, so the cron heartbeat is
+  - Threshold values are **per minute** (proven for a threshold trigger;
+    an anomaly trigger's minimum compares the window's count, #72), so the cron heartbeat is
     `scheduled.completed` `< 0.02` over 45 m, not `< 1`. Re-check each
     threshold against this before writing them as code.
   - Alerts take **5–6 minutes** from event to inbox, after a first full
     window. This is fine for every signal in the note.
   - **Use platform datasets where they exist, not our own events.**
+    _Inferred, and wrong: this spike's Monitor read `logs.workersLogs`. On
+    `skeleton` (2026-12-09, #72) Monitors on `events.queuesMessages` and
+    `events.workersInvocations` never fired; see feature 13._
     `events.queuesMessages` gives backlog, lag and DLQ writes per queue,
     so the `queue.backlog` event from the cron is not needed for an alert.
     `events.workersInvocations.status` gives the `email()` SLO without

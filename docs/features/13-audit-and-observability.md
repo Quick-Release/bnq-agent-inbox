@@ -39,6 +39,18 @@ allows 5 Monitors, so dead letters and ingest lag share one
 deploy token needs **Notifications Write** for the policies and Monitors and
 **Workers Observability Write** for the automation (`stages.ts`).
 
+**Production shares the limit.** Every stage deploys to the same Cloudflare
+account, and the limit is per account, so `skeleton`'s five Monitors leave
+production none. Settle this before production's first deploy.
+
+**An inbox an agent reads (`skeleton` only).** When Sigillo sets
+`ALERT_EMAIL_AGENT` to an inbox on the stage's mail domain, every alert also
+goes there, so an agent can confirm an alert e-mail through the agent API
+without asking the operator. The inbox and a read credential are created
+with the provisioning smoke caller (feature 14). It receives nothing while
+ingestion is down, so `ALERT_EMAIL` stays the one that matters, and
+`resolveStage` refuses it on a release-guarded stage.
+
 `perMinute(count, windowMinutes)` cuts the rate to one significant digit,
 never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
 run in 45 minutes (`0.0222…`, however many digits Cloudflare reports) does

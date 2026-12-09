@@ -248,18 +248,28 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
    expiring token; send test mail yourself (`scripts/send-test-mail.mjs`);
    undo everything and compare DNS with a snapshot.
 4. Record findings with evidence; update or add ADRs and the feature files.
+   Label each finding and recommendation **proven** (seen in the spike) or
+   **inferred** (reasoned from a proven one, or from the docs). Spike 0007
+   proved one Monitor on Workers Logs and recommended `events.*` datasets
+   from that; ADR 0011 built on the recommendation, and none of those
+   Monitors ever fired (#72).
 5. Update this index: the step's status, any spec unit that became **ready to
    grill**, **Next up**, and the session log.
 
 ### Build path (a spec unit)
 
 1. Pick a unit whose stage is **ready to grill**. Read its feature files, the
-   ADRs they cite and the spikes behind them.
+   ADRs they cite and the spikes behind them. Read each research note's
+   **Summary** section; open the sections behind it only for the question
+   being grilled (the notes run to 400–700 lines).
 2. In **one unbroken session** (no `/compact` or `/clear` until the tickets
    exist): `/grill-with-docs` (it creates and updates `GLOSSARY.md` and ADRs),
    then `/to-spec` (a GitHub issue labelled `ready-for-agent`; link the spikes
    and ADRs it rests on), then `/to-tickets` (sub-issues with native blocking
-   links).
+   links). In the grilling, list the **inferred** platform claims the design
+   rests on (how a Cloudflare product behaves, a limit, a permission). Each
+   becomes a live probe that blocks the tickets built on it, not a check after
+   the build.
 3. Before ending that session, update the pipeline row: stage **tickets**,
    grilled date, spec issue link; and the session log.
 4. Build: `/implement` one ticket per fresh session (or `/implement-spec` for

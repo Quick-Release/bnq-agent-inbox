@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import type { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import contractSource from "../src/contract/provisioning.ts?raw";
 import type * as Contract from "../src/contract/provisioning.ts";
