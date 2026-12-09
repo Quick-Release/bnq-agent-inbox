@@ -226,6 +226,11 @@ item links the decision ticket that settled how it is done. Steps on
       The [access copy](../runbooks/access-copy.md) worked for delivered
       and quarantined mail (#91). Each runbook's fixes and rehearsal status
       go to the go-live spec.
+- [x] Rehearse the [offboarding runbook](../runbooks/offboarding.md) on
+      `skeleton` (#118, 2026-12-09): whole-inbox return, `deletePrincipal`
+      and `deleteInbox` through a throwaway caller Worker, purge in 20
+      minutes, D1 hand-deletion of principals and credentials. Its fixes
+      go to the go-live spec.
 - [ ] Production state store and deploy token (14): ADR 0012, tickets #63,
       #64 built and `skeleton`'s state moved (2026-12-09, no collision).
       Still to do: the first production deploy from the store, decided in

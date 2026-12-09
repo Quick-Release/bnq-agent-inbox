@@ -135,6 +135,12 @@ Run every command on `skeleton` first.
    anonymisation all come back with the restore; the next runs remove them
    again, because every period is measured from a stored time.
 
+   One thing they do not remove: the principals and credentials of an
+   organization offboarded after the restore point
+   ([offboarding.md](offboarding.md), step E, deletes them by hand and no
+   ledger entry records it). They come back revoked; repeat step E for
+   each such organization, from the support records.
+
 8. Check `getInbox` (through Banquinha) shows `purgedAt` for every inbox from
    step 5, revoke the token, delete `ledger-export.json` and
    `ledger-reapply.sql`.
