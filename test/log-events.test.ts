@@ -182,6 +182,14 @@ describe("agent log events", () => {
     ]);
   });
 
+  it("logs no defect for a path no route matches: the router's 404 is not a server error", async () => {
+    const { token } = await agent(freshOrganization());
+    for (const path of ["/sitemap.xml", "/v1/nope"]) {
+      expect((await worker.fetch(agentRequest(path, token), env, createExecutionContext())).status, path).toBe(404);
+    }
+    expect(events("api.defect")).toEqual([]);
+  });
+
   it("logs a defect behind an MCP tool call at error", async () => {
     const org = freshOrganization();
     const inbox = await newInbox(org);

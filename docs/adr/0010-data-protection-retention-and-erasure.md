@@ -75,7 +75,8 @@ writes a ledger entry, and `getInbox` returns `purgedAt` (Banquinha pulls; the
 binding calls only one way). A deletion still unpurged 6 hours after
 `deleteInbox` is an alert (ADR 0011). Since #58 (the purge's deletion was
 discarded on the platform), "inbox deletion removes Durable Object data" is
-claimed only after a live check on the test stage passes.
+claimed only after a live check on the test stage passes. It passed on
+2026-12-09 (#70; findings in feature 12).
 
 **Residency (lawyer/DPO).** EU storage for every store we choose (ADR 0002),
 processing anywhere under Cloudflare's SCCs and Data Privacy Framework

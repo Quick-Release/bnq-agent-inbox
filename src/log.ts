@@ -10,6 +10,7 @@
  */
 import type { AuthFailureDetail } from "./authenticate.ts";
 import { Cause } from "effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { ProvisioningMethodName } from "./contract/provisioning.ts";
 
 export type LogLevel = "error" | "warn" | "info";
@@ -186,10 +187,11 @@ const WRITERS: Record<LogLevel, (entry: object) => void> = {
 /**
  * Logs `api.defect` when a failed agent request ended in a defect (`Die`), the
  * case each surface answers with a server error. Expected failures and
- * interrupts log nothing.
+ * interrupts log nothing, and neither does a defect that is itself a response:
+ * that is how Effect's router answers a path no route matches (`404`).
  */
 export const logApiDefect = (surface: "http" | "mcp", cause: Cause.Cause<unknown>): void => {
-  const defect = cause.reasons.find(Cause.isDieReason);
+  const defect = cause.reasons.filter(Cause.isDieReason).find((reason) => !HttpServerResponse.isHttpServerResponse(reason.defect));
   if (defect !== undefined) log("error", "api.defect", { surface, error: loggedError(defect.defect) });
 };
 

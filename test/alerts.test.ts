@@ -38,8 +38,6 @@ describe("perMinute (ADR 0011: Monitors compare per-minute rates)", () => {
 const targets = {
   accountTag: "account-1",
   scriptName: "bnq-agent-inbox-skeleton",
-  ingestQueueId: "queue-ingest",
-  deadLetterQueueId: "queue-dlq",
 };
 const scope = "accountTag = 'account-1' AND scriptName = 'bnq-agent-inbox-skeleton'";
 
@@ -60,22 +58,22 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     ]);
   });
 
-  it("holds email() invocations to 99 % success over 15 minutes and 6 hours", () => {
+  it("holds email() invocations to 99 % success over 15 minutes and 6 hours, from their invocation logs", () => {
     expect(monitor("email-slo")).toEqual({
       trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
       query:
-        "SELECT if(count() = 0, 100, intDiv(100 * countIf(status = 'success'), count())) AS value " +
-        `FROM events.workersInvocations WHERE ${scope} AND invocationType = 'email'`,
+        "SELECT if(count() = 0, 100, intDiv(100 * countIf(level != 'error'), count())) AS value " +
+        `FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' AND invocationType = 'email'`,
     });
   });
 
-  it("fires on any write to the dead-letter queue, or any ingest message that waited more than 30 minutes, in 15 minutes", () => {
+  it("fires on a recorded dead letter, or a stored message that waited more than 30 minutes, in 15 minutes", () => {
     expect(monitor("ingest-trouble")).toEqual({
       trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
       query:
-        "SELECT COUNT(*) AS value FROM events.queuesMessages WHERE accountTag = 'account-1' AND (" +
-        "(queueId = 'queue-dlq' AND actionType = 'WriteMessage') OR " +
-        "(queueId = 'queue-ingest' AND lagTimeMs > 1800000))",
+        `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND (` +
+        "attributes['event'] = 'dlq.recorded' OR " +
+        "(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > 1800000))",
     });
   });
 
@@ -88,17 +86,17 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
 
   it("fires on a spike of failed agent authentications, from 50 in 15 minutes against a 2-hour baseline", () => {
     expect(monitor("auth-failures")).toEqual({
-      trigger: { type: "anomaly", direction: "spike", zScore: 3, window: "15m", baselineWindow: "2h", minimumThreshold: 3 },
+      trigger: { type: "anomaly", direction: "spike", zScore: 3, window: "15m", baselineWindow: "2h", minimumThreshold: 50 },
       query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'agent_auth_failed'`,
     });
   });
 
-  it("fires on any RPC invocation of the Worker that did not succeed in 15 minutes (#57)", () => {
+  it("fires on any call to the provisioning entrypoint that did not end ok, in 15 minutes (#57)", () => {
     expect(monitor("provisioning-failures")).toEqual({
       trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
       query:
-        "SELECT COUNT(*) AS value FROM events.workersInvocations " +
-        `WHERE ${scope} AND invocationType = 'rpc' AND status != 'success'`,
+        `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' ` +
+        "AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'",
     });
   });
 

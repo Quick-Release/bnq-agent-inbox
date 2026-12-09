@@ -66,7 +66,7 @@ implemented (built on a branch, not merged or deployed) → shipped.
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
-| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; `skeleton` state in the Cloudflare store (#64); DNS-read token rotated (#65); live steps #70, #72 pending | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
+| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; `skeleton` state in the Cloudflare store (#64); DNS-read token rotated (#65); deletion check passed (#70); alerts proven, all Monitors on Workers Logs (#72) | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
 specs build on it rather than starting over.
@@ -102,8 +102,8 @@ specs build on it rather than starting over.
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
-| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, PR #75), on `skeleton` | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) not run; lawyer/DPO review open |
-| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors as code; dataset columns and the per-minute reading of the SLO and anomaly Monitors unconfirmed until the `skeleton` proof (#72) |
+| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, PR #75), on `skeleton` | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) passed 2026-12-09; lawyer/DPO review open |
+| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the SLO trigger's per-minute reading still unconfirmed |
 | 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, PR #75), on `skeleton` | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotated on `skeleton` 2026-12-09 (#65; reminder #78) |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
@@ -170,9 +170,9 @@ specs build on it rather than starting over.
       [audit-and-observability.md](audit-and-observability.md) §6.
 - [ ] DMARC rollout on `bnq.pt`: `p=none` with `rua` reports first (ADR 0001).
 - [ ] Data-protection decision before any real mail is stored: research
-      done, grilled into ADR 0010 (spec #60, tickets #61–#73, implemented on
-      `feat/operations-unit`); still to do: merge and deploy, the live
-      deletion check (#70), a lawyer/DPO review, the
+      done, grilled into ADR 0010 (spec #60, tickets #61–#73), merged and
+      deployed to `skeleton`, live deletion check passed (#70, 2026-12-09);
+      still to do: a lawyer/DPO review, the
       Art. 28 DPA in Banquinha's terms and Art. 30 records from the
       [processing facts sheet](../data-protection/processing-facts-sheet.md)
       (#73).
@@ -184,14 +184,12 @@ specs build on it rather than starting over.
 - [ ] Production state store and deploy token (14): ADR 0012, tickets #63, #64
       built and `skeleton`'s state moved (2026-12-09, no collision); still
       to do: the first production deploy from the store.
-- [ ] Alerts proof on `skeleton` (#72): Issues, the policy, the automation
-      and the five Monitors exist; a dead letter and a heartbeat gap each
-      e-mail `ALERT_EMAIL`; confirm the dataset columns and whether the SLO
-      and anomaly Monitors read per-minute values
+- [x] Alerts proof on `skeleton` (#72, 2026-12-09): a heartbeat gap, a
+      dead letter and an auth-failure spike each e-mailed the alert address.
+      Monitors on `events.*` datasets never fired, so all five read Workers
+      Logs; the anomaly minimum is a count; whether the SLO trigger reads
+      per minute is still open
       ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
-- [x] First DNS-read token rotation on `skeleton` with
-      `scripts/rotate-dns-read-token.mjs`, and its reminder issue (#65;
-      done 2026-12-09, reminder #78).
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004).
 - [ ] Residency of Workers Logs and Analytics Engine (ADR 0002); Workflows can be created in the EU (step 5).
@@ -310,3 +308,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | Operations unit merged (#75, with a second review's fixes) and deployed to `skeleton`: migrations 0007–0009 applied, R2 lifecycle rule, Issues policy and automation, five Monitors e-mailing `ALERT_EMAIL`. The first deploy found three gaps, fixed here: the email-SLO query was refused (a decimal result; now `intDiv`), the Issues automation needs Workers Observability Write, and the account allows 5 Monitors, so dead letters and ingest lag share `ingest-trouble` (ADR 0011 amended) | (this commit) |
 | 2026-12-09 | `skeleton`'s Alchemy state moved to the Cloudflare State Store `bnq-agent-inbox-alchemy-state` (#64): collision check clean (105 Workers, 3 secrets), 17 records and the output copied and read back, and a fresh worktree with no local state planned and deployed no changes. The store is now the default; `BNQ_AGENT_INBOX_STATE=local` stays as `skeleton`'s fallback | (this commit) |
 | 2026-12-09 | `skeleton`'s DNS-read token rotated with `scripts/rotate-dns-read-token.mjs` (#65): new non-expiring token in Sigillo and Secrets Store, host check passed, the hand-made token of 2026-12-08 revoked (its id recovered through the token's own verify endpoint), reminder #78 opened for 2027-11-09 | (this commit) |
+| 2026-12-09 | Live deletion check passed on `skeleton` (#70): purge empties the R2 prefix, dead letters and reconciliation rows, sets `purgedAt`, and leaves the Durable Object refusing as not provisioned; docs now say deletion removes Durable Object data. Alerts proof (#72): heartbeat, dead letter and auth-failure alerts e-mailed; Monitors on `events.*` datasets never fired, so all five moved to Workers Logs (ADR 0011 amended), the provisioning Monitor now names its entrypoint, and the anomaly minimum is 50 as a count. Fixed: a path no route matches logged a false `api.defect` | (this commit) |

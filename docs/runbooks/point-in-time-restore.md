@@ -157,9 +157,9 @@ for the purpose. That change and the restore must follow these rules:
    ```
 
    Stop if the inbox is deleted, purged, or has an `inbox` ledger entry.
-   Whether a restore to a bookmark from before the purge can even bring the
-   data back is part of what the live deletion check (#70) looks at; do not
-   find out on production.
+   A restore to a bookmark from before the purge may well bring the data
+   back. The live deletion check (#70) covered the purge, not point-in-time
+   recovery, so do not find out on production.
 
 2. **Re-apply the inbox's `message` entries** written at or after the
    restore point (rule 2):

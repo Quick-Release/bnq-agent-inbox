@@ -149,4 +149,47 @@ refusals, which the Worker's invocation logs may show as errors.
 
 ### Findings
 
-_Not run yet. Needs the go-ahead; the evidence goes here._
+#### Run of 2026-12-09 01:23 UTC: every check passed
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| mail delivered before the delete | pass | agent API 200 with 2 messages; Durable Object served a read (2 delivered); 2 R2 objects |
+| dead letter and reconciliation row present before the delete | pass | 1 dead letters, 1 reconciliation rows |
+| purgedAt set | pass | 20 minutes after the delete |
+| purpose cleared | pass | empty |
+| R2 prefix empty | pass | 0 objects under the prefix |
+| dead letters gone | pass | 0 rows |
+| reconciliation rows gone | pass | 0 rows |
+| Durable Object refuses as not provisioned | pass | refused: inbox_not_provisioned |
+| Workers Logs hold our email lines and the email invocation logs | pass | 68 events read; 2 of our email lines for the test inbox; 2 email invocation logs |
+
+`purgedAt` was set 20 minutes after the delete.
+
+**`$workers.event` on our console lines** (Workers Logs telemetry API; field names and presence only):
+
+| Our event | Lines | `$workers.event` | Envelope sender (`$workers.event.mailFrom`) | Envelope recipient (`$workers.event.rcptTo`) | Field names |
+| --- | --- | --- | --- | --- | --- |
+| `consume.parsed` | 2 | present | absent | absent | `$metadata.account`, `$metadata.eventSize`, `$metadata.id`, `$metadata.level`, `$metadata.origin`, `$metadata.requestId`, `$metadata.service`, `$metadata.spanId`, `$metadata.timestampNs`, `$metadata.traceId`, `$metadata.trigger`, `$metadata.type`, `$workers.event.batchSize`, `$workers.event.queue`, `$workers.eventType`, `$workers.executionModel`, `$workers.scriptName`, `$workers.scriptVersion.id`, `$workers.truncated`, `dataset`, `source.attachments`, `source.event`, `source.inboxId`, `source.level`, `source.ms`, `source.rawSize`, `timestamp` |
+| `consume.stored` | 2 | present | absent | absent | `$metadata.account`, `$metadata.eventSize`, `$metadata.id`, `$metadata.level`, `$metadata.origin`, `$metadata.requestId`, `$metadata.service`, `$metadata.spanId`, `$metadata.timestampNs`, `$metadata.traceId`, `$metadata.trigger`, `$metadata.type`, `$workers.event.batchSize`, `$workers.event.queue`, `$workers.eventType`, `$workers.executionModel`, `$workers.scriptName`, `$workers.scriptVersion.id`, `$workers.truncated`, `dataset`, `source.event`, `source.id`, `source.inboxId`, `source.lagMs`, `source.level`, `source.quota.overQuota`, `source.quota.revision`, `source.stored`, `timestamp` |
+| `email.accepted` | 2 | present | present | present | `$metadata.account`, `$metadata.eventSize`, `$metadata.id`, `$metadata.level`, `$metadata.origin`, `$metadata.requestId`, `$metadata.service`, `$metadata.spanId`, `$metadata.timestampNs`, `$metadata.traceId`, `$metadata.trigger`, `$metadata.type`, `$workers.event.mailFrom`, `$workers.event.rawSize`, `$workers.event.rcptTo`, `$workers.eventType`, `$workers.executionModel`, `$workers.scriptName`, `$workers.scriptVersion.id`, `$workers.truncated`, `dataset`, `source.event`, `source.inboxId`, `source.level`, `source.ms`, `source.r2Key`, `source.rawSize`, `timestamp` |
+
+The platform's `email` invocation logs in the window: 2, envelope sender present.
+Our own fields holding an address: none.
+
+The test credential was revoked and the test principal deleted.
+
+What this settles: on the platform, the purge removes the Durable Object's
+data as far as can be observed. The object refuses as never provisioned, and
+the platform gives no way to list what else it holds. The R2 prefix, dead
+letters and reconciliation rows are gone, and `purgedAt` is set, so the docs
+may now say that inbox deletion removes Durable Object data. The check
+does not cover point-in-time recovery copies, which Cloudflare keeps for 30
+days (facts sheet, "The platform's own copies").
+
+On `$workers.event`, the run matches spike 0007. The platform attaches the
+invocation's event to every console line of that invocation. Only the
+`email()` invocation's event holds the envelope sender and recipient, so our
+`email.accepted` lines carry them, and none of our own fields hold an
+address. This is the same data, in the same 7-day store, as the invocation
+log the log position already discloses. The position is unchanged, and the
+facts sheet now says so in plain words.

@@ -1,6 +1,9 @@
 /**
- * The stage's alerts (ADR 0011): Monitors (`CustomAlert`) on the platform's
- * SQL API datasets, declared in `alchemy.run.ts` the same on every stage.
+ * The stage's alerts (ADR 0011): Monitors (`CustomAlert`) on Workers Logs
+ * (`logs.workersLogs`), declared in `alchemy.run.ts` the same on every stage.
+ * Only Workers Logs: on `skeleton` (2026-12-09, #72) Monitors on
+ * `events.queuesMessages` and `events.workersInvocations` never fired, though
+ * their queries found the rows, while Monitors on Workers Logs did.
  * Only type imports, so the tests read it without Alchemy's runtime.
  */
 import type { CustomAlertTrigger } from "@alchemy.run/cloudflare/Alerting/CustomAlert";
@@ -33,17 +36,14 @@ export const perMinute = (count: number, windowMinutes: number): number => {
 };
 
 /**
- * What a Monitor query names. The ids are known only once Alchemy has
- * created the resources, so `alchemy.run.ts` passes them as Outputs; none is
- * committed.
+ * What a Monitor query names. They are known only once Alchemy has created
+ * the Worker, so `alchemy.run.ts` passes them as Outputs; neither is committed.
  */
 export interface MonitorTargets {
   /** The Cloudflare account id; every SQL API query must scope itself to it. */
   readonly accountTag: string;
   /** The stage's Worker. */
   readonly scriptName: string;
-  readonly ingestQueueId: string;
-  readonly deadLetterQueueId: string;
 }
 
 export interface Monitor {
@@ -64,12 +64,21 @@ const literal = (targets: MonitorTargets, name: keyof MonitorTargets): string =>
   return `'${value}'`;
 };
 
-/** The stage's Worker in the account: `events.workersInvocations` and `logs.workersLogs` rows. */
+/** The stage's Worker in the account: its `logs.workersLogs` rows. */
 const worker = (targets: MonitorTargets) => `accountTag = ${literal(targets, "accountTag")} AND scriptName = ${literal(targets, "scriptName")}`;
 
 /** Our log event by name (ADR 0011): `attributes['event']` (spike 0007, question 2). */
 const logEvent = (targets: MonitorTargets, event: LogEvent) =>
   `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND attributes['event'] = '${event}'`;
+
+/**
+ * The platform's invocation logs, one per invocation (`logType`
+ * `cf-worker-event`). A failed invocation's log has level `error` (an `email()`
+ * killed for CPU, a Workflow step that threw). Its outcome and entrypoint are
+ * in `attributes`, which the SQL API lets a query compare but not aggregate.
+ */
+const invocationLogs = (targets: MonitorTargets) =>
+  `FROM logs.workersLogs WHERE ${worker(targets)} AND logType = 'cf-worker-event'`;
 
 const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 
@@ -88,30 +97,28 @@ export const MONITORS: ReadonlyArray<Monitor> = [
     description: "email() invocations that succeed, held to 99 % over 15 m and 6 h (mail turned away at the edge)",
     // A window with no mail reads 100, not a division by zero. A whole
     // percentage, rounded down: Cloudflare refuses a decimal result when it
-    // saves the alert, and `100` beside a division is a type error on the SQL
-    // API (no casts there). Rounding down fires no later. UNCONFIRMED:
-    // whether an SLO trigger divides this percentage per minute as a
-    // threshold does a COUNT (spike 0007 proved that for thresholds only). If
-    // it does, 99 can never be met and this fires at once: check on `skeleton`
-    // first (feature 13).
+    // saves the alert, and the SQL API has no casts. Rounding down fires no
+    // later. Success is a level other than `error`: the outcome is an
+    // attribute, which `countIf` may not read. UNCONFIRMED: whether an SLO
+    // trigger divides this percentage per minute (feature 13).
     trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
     query: (targets) =>
-      "SELECT if(count() = 0, 100, intDiv(100 * countIf(status = 'success'), count())) AS value " +
-      `FROM events.workersInvocations WHERE ${worker(targets)} AND invocationType = 'email'`,
+      `SELECT if(count() = 0, 100, intDiv(100 * countIf(level != 'error'), count())) AS value ${invocationLogs(targets)} ` +
+      "AND invocationType = 'email'",
   },
   {
     key: "ingest-trouble",
-    description: "Accepted mail went to the dead-letter queue, or an ingest message waited more than 30 minutes for the consumer",
+    description: "Accepted mail went to the dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
     // Two signals in one Monitor: the account allows 5 Monitors (first
-    // deploy, 2026-12-09), and both read `events.queuesMessages` with the same
-    // trigger. The lag is counted, not compared, so the per-minute reading of
-    // a `> 0` trigger does not matter. A consumer that reads nothing writes no
-    // lag; see feature 13, "Known limit".
+    // deploy, 2026-12-09). Our own events, because the queue dataset never
+    // drove a Monitor: the dead-letter consumer's `dlq.recorded`, and the lag
+    // `consume.stored` carries. A consumer that reads nothing logs neither;
+    // see feature 13, "Known limit".
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>
-      `SELECT COUNT(*) AS value FROM events.queuesMessages WHERE accountTag = ${literal(targets, "accountTag")} AND (` +
-      `(queueId = ${literal(targets, "deadLetterQueueId")} AND actionType = 'WriteMessage') OR ` +
-      `(queueId = ${literal(targets, "ingestQueueId")} AND lagTimeMs > ${INGEST_LAG_LIMIT_MS}))`,
+      `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND (` +
+      "attributes['event'] = 'dlq.recorded' OR " +
+      `(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > ${INGEST_LAG_LIMIT_MS}))`,
   },
   {
     key: "heartbeat",
@@ -128,20 +135,22 @@ export const MONITORS: ReadonlyArray<Monitor> = [
       zScore: 3,
       window: "15m",
       baselineWindow: "2h",
-      // 50 failures in 15 minutes, written per minute on the UNCONFIRMED
-      // assumption that an anomaly trigger reads a per-minute value too
-      // (feature 13); if it reads the window's count, this minimum is 3.
-      minimumThreshold: perMinute(50, 15),
+      // 50 failures in 15 minutes, as a count: the minimum compares the
+      // window's count, not a per-minute rate. On `skeleton` (2026-12-09) a
+      // minimum of 3 fired on 5 failures, which read per minute would be 0.33.
+      minimumThreshold: 50,
     },
     query: (targets) => logEvent(targets, "agent_auth_failed"),
   },
   {
     key: "provisioning-failures",
     description: "A provisioning call failed, even one that never reached our code (#57)",
-    // `events.workersInvocations` is not known to name the entrypoint, so
-    // this counts every RPC invocation of the Worker (spec #60's fallback).
+    // The invocation logs name the entrypoint, so Durable Object calls (whose
+    // client aborts are routine) are not counted. Any outcome but `ok`
+    // counts, a caller's cancel included.
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>
-      `SELECT COUNT(*) AS value FROM events.workersInvocations WHERE ${worker(targets)} AND invocationType = 'rpc' AND status != 'success'`,
+      `SELECT COUNT(*) AS value ${invocationLogs(targets)} ` +
+      "AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'",
   },
 ];

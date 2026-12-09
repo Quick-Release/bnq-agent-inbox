@@ -44,53 +44,75 @@ never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
 run in 45 minutes (`0.0222…`, however many digits Cloudflare reports) does
 not fire it.
 
-**Unconfirmed: whether the SLO and anomaly Monitors read per-minute
-values.** Spike 0007 proved that a Monitor divides its reading per minute
-only for a `threshold` trigger over a `COUNT`. Nobody has checked the `slo`
-trigger (`email-slo`) or the `anomaly` trigger (`auth-failures`). Both are
-written as if they did, `auth-failures` with its minimum of 50 failures in 15
-minutes as `perMinute(50, 15)` = `3`. If the SLO percentage is divided per
-minute, `email-slo` fires at once; if the anomaly reads the window's count,
-its minimum is 3 failures, not 50. Check both on `skeleton` before trusting
-either alert.
+**Datasets.** Every Monitor reads Workers Logs (`logs.workersLogs`). On
+`skeleton` (2026-12-09, #72), Monitors on `events.queuesMessages` and
+`events.workersInvocations` never fired. That held over 30 minutes of steady
+matching rows, though the SQL API found them. Monitors on Workers Logs fired.
+The platform's invocation logs (`logType` `cf-worker-event`) are in Workers
+Logs too:
 
-**Columns not yet confirmed by SQL API introspection.** The queries follow
-spike 0007's recorded findings; these parts were not recorded there and are
-to be checked before the `skeleton` deploy:
+- **Outcome and entrypoint.** Each invocation log names its outcome
+  (`attributes['$workers.outcome']`: `ok`, `exceededCpu`, `exception`,
+  `canceled`, `aborted`) and its entrypoint
+  (`attributes['$workers.entrypoint']`: `ProvisioningEntrypoint`, `InboxDO`).
+  So `provisioning-failures` counts calls to the provisioning entrypoint only.
+  Aborted calls to the Durable Object, 37 in a day, are routine and would have
+  been noise.
+- **Level.** A failed invocation's log has level `error`, so `email-slo`
+  counts `level != 'error'`. The SQL API lets a query compare attributes in
+  `WHERE` or group by them, but not aggregate them (`countIf(attributes[…])`
+  is refused).
+- **`ingest-trouble`** counts our `dlq.recorded` events, and `consume.stored`
+  events whose `lagMs` exceeds 30 minutes. `lagMs` is a number in the
+  attributes.
 
-- `scriptName` on `events.workersInvocations` (recorded only on
-  `logs.workersLogs`), and `accountTag` on `events.workersInvocations` and
-  `events.queuesMessages`.
-- `invocationType` values `'email'` and `'rpc'` on
-  `events.workersInvocations`, and `status = 'success'` as the success value
-  (the spike saw `exceededResources` as a failure).
-- Whether `events.workersInvocations` names the entrypoint. It is not known
-  to, so the provisioning Monitor counts every RPC invocation of the Worker
-  that did not succeed (spec #60's fallback). Whether Durable Object RPC
-  calls land here or only in `events.durableObjectsInvocations` decides if
-  that is noisy.
-- `actionType = 'WriteMessage'` for a write to the dead-letter queue on
-  `events.queuesMessages`, and that `lagTimeMs` is set on the rows of
-  consumed messages.
-- `if`, `countIf` and `count()` in the SLO query (the Alchemy docs' example
-  uses `countIf`), and whether an SLO and an anomaly trigger also read a
-  per-minute value (the spike proved it for a threshold `COUNT` only). The
-  anomaly's minimum, 50 failures in 15 minutes, is written as
-  `perMinute(50, 15)` (`3`) on that assumption. If the SLO reading were
-  divided per minute too, it would sit far below 99 and fire at once: check
-  this first on `skeleton`.
+**How triggers read.** A `threshold` over a `COUNT` compares a per-minute rate
+(spike 0007). An `anomaly` trigger's minimum compares the window's count. On
+`skeleton`, `auth-failures` with a minimum of 3 fired on 5 failures in
+15 minutes; per minute, that reads 0.33. So the minimum is now 50, the count
+itself. Whether an `slo` trigger divides its percentage per minute is still
+unconfirmed: no `email()` invocation has failed since it moved to Workers
+Logs. If it did divide, it would fire at once on any window with mail.
 
-**Known limit.** The lag Monitor counts messages that waited more than 30
-minutes when they are consumed. A consumer that reads nothing at all writes
-no lag, and no other Monitor sees it: dead letters come only from a
-consumer that ran, and the heartbeat watches the cron. Consumer exceptions
-still reach Issues. On `skeleton`, check whether `events.queuesMessages`
-(`backlogCount`) or `states.queuesConsumerMetrics` can show a backlog that
-stops draining, and add that Monitor if so.
+**Built-in scan Issues.** Workers Issues also opens issues of its own, such as
+"Potential vulnerability scan · wordpress · low risk", for scanners probing
+the public agent hostname. The Issues automation emails each new one. Five
+arrived on `skeleton`'s first night.
 
-**Proof on `skeleton`** (pending the go-ahead): deploy, check that Issues,
-the policy, the automation and the five Monitors exist, then trigger a dead
-letter and a heartbeat gap and record that both e-mails arrive.
+**Known limit.** The lag signal comes from `consume.stored`, which the
+consumer logs only when it stores a message. A consumer that reads nothing
+at all logs no lag, and no other Monitor sees it: dead letters come only from
+a consumer that ran, and the heartbeat watches the cron. Consumer exceptions
+still reach Issues. A backlog Monitor on `events.queuesMessages`
+(`backlogCount`) would see it, but no Monitor on that dataset fired, and the
+account has no sixth Monitor anyway.
+
+**Proof on `skeleton` (2026-12-09, #72).** The proof used Cloudflare's alert
+history (`/alerting/v3/history`), and the operator confirmed each e-mail
+arrived at the stage's `ALERT_EMAIL`. No address is recorded here.
+
+- **Deployed.** Issues on, the `workers_observability_real_time_issue`
+  policy, the automation and the five Monitors, each e-mailing the alert
+  address.
+- **Heartbeat gap.** The Worker before the 00:29 deploy never logged
+  `scheduled.completed`. So when the Monitor was created at 00:35, it saw
+  no completed run in 45 minutes and fired (reading `0`). It resolved at
+  00:42 after the first run. Both e-mails arrived ("[Alert] … heartbeat
+  triggered", "[Resolved] … heartbeat resolved").
+- **Dead letter.** A synthetic message was sent to the dead-letter queue
+  through the Queues API. It named a made-up inbox and held no address, and
+  its D1 row was deleted afterwards. The Issues automation e-mailed the new
+  `dlq.recorded` issue within 22 seconds. On Workers Logs, `ingest-trouble`
+  fired about 5½ minutes after the dead letter (alert started 11:55:26,
+  dead letter at 11:53:12). Its first query, on `events.queuesMessages`,
+  never fired for two dead letters.
+- **Anomaly.** `auth-failures` fired on 5 failed authentications in 15
+  minutes against a flat 2-hour baseline (z-score reported as `1e12`). It
+  resolved 13 minutes later.
+- **A Monitor is blind for one window after it is created or edited.** A
+  dead letter 9 seconds after a deploy that updated `ingest-trouble` did not
+  fire it; the one 16 minutes later did. Prove a changed Monitor only after
+  its window has passed.
 
 ## Open questions
 

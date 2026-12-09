@@ -200,17 +200,13 @@ export default Stack(
       service: worker.workerName,
       afterOccurrences: 1,
     });
-    // The queries name ids Cloudflare assigns, so they are built once those exist.
-    const monitorTargets = Output.all(worker.accountId, worker.workerName, ingest.queueId, deadLetter.queueId);
+    // The queries name the account and the Worker, known once the Worker exists.
+    const monitorTargets = Output.all(worker.accountId, worker.workerName);
     for (const monitor of MONITORS) {
       yield* Cloudflare.Alerting.CustomAlert(`Monitor-${monitor.key}`, {
         name: `${PREFIX} ${monitor.key}`,
         description: monitor.description,
-        query: monitorTargets.pipe(
-          Output.map(([accountTag, scriptName, ingestQueueId, deadLetterQueueId]) =>
-            monitor.query({ accountTag, scriptName, ingestQueueId, deadLetterQueueId }),
-          ),
-        ),
+        query: monitorTargets.pipe(Output.map(([accountTag, scriptName]) => monitor.query({ accountTag, scriptName }))),
         trigger: monitor.trigger,
         every: "1m",
         mechanisms: alertMail,
