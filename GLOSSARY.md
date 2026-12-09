@@ -191,3 +191,13 @@ The compact, body-free view of a delivered message that list, feed and search re
 
 **Relevance snapshot**:
 The order of a relevance search's best 200 matches, fixed when its first page is read and kept for an hour, so later pages neither repeat nor skip a match when new mail moves the scores. Its cursor expires with it (`bad_cursor`).
+
+## Incidents
+
+**Security incident**:
+An event that may compromise the service's data or systems: an alert, a Cloudflare notice, a leaked **credential**. It is assessed, and becomes a **personal data breach** only once it is established that personal data was affected.
+_Avoid_: Breach (until established), outage
+
+**Personal data breach**:
+A **security incident** established to have led to the accidental or unlawful destruction, loss or alteration of personal data, or to its unauthorised disclosure or access. When the data is an **organization**'s, the **Provider** notifies that **organization**.
+_Avoid_: Security incident (for the established case), data leak
