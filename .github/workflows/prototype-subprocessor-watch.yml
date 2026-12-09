@@ -1,0 +1,29 @@
+# PROTOTYPE, throwaway (#120): never merged. Proves the sub-processor watch
+# can read Cloudflare's feed and list pages from GitHub's runners (no bot
+# challenge) and runs the scenarios against the live data. Dry run: read-only
+# token, opens no issue. Runs only on pushes to the prototype branch.
+name: prototype-subprocessor-watch
+
+on:
+  push:
+    branches: [prototype/subprocessor-watch]
+    paths: [spikes/subprocessor-watch/**, .github/workflows/prototype-subprocessor-watch.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: watch (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      - name: Scenarios against the live feed
+        run: node spikes/subprocessor-watch/scenarios.mjs | tee -a "$GITHUB_STEP_SUMMARY"
