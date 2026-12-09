@@ -28,20 +28,21 @@ last being the pilot organization and what it is told
 ([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101)): the
 [organization notice](../handover/organization-notice.md) (English source,
 [Portuguese](../handover/organization-notice.pt.md)), sent with the DPA, and
-no first inbox until the DPA (#88) is signed. Still open:
+no first inbox until the pilot has signed the DPA. Still open:
 
-- **Legal, person-only:** the lawyer/DPO review of the points ADR 0010 marks
-  ([#87](https://github.com/Quick-Release/bnq-agent-inbox/issues/87), brief in
-  [`counsel-brief.md`](../data-protection/counsel-brief.md)), the Art. 28 DPA
-  in Banquinha's terms
-  ([#88](https://github.com/Quick-Release/bnq-agent-inbox/issues/88)) and the
-  Art. 30 records
-  ([#89](https://github.com/Quick-Release/bnq-agent-inbox/issues/89)). They
-  are prerequisites of the go-live spec, not part of it.
+- **Data protection, decided by the co-founders.** Counsel reviews after
+  launch, not before (map redrawn 2026-12-09; the counsel tickets #87–#89
+  were replaced). Seven research tickets are done (#105–#111, notes on the
+  unmerged `research/legal-*` branches). Next, three grillings with the
+  user, each takeable now: roles, contract promises and what else go-live
+  needs ([#112](https://github.com/Quick-Release/bnq-agent-inbox/issues/112)); retention, erasure and access
+  ([#113](https://github.com/Quick-Release/bnq-agent-inbox/issues/113)); transfers and the log position ([#114](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)). Then
+  the Art. 28 DPA the pilot signs, from the Commission's controller–processor
+  clauses ([#115](https://github.com/Quick-Release/bnq-agent-inbox/issues/115)), and the Art. 30 records ([#116](https://github.com/Quick-Release/bnq-agent-inbox/issues/116)). The
+  [counsel brief](../data-protection/counsel-brief.md) is the question list.
 
-Once #87–#89 close, and whatever the legal rulings change is
-settled as decisions, the map hands off to `/to-spec`. Never touch `bnq.pt` without the user's
-explicit go-ahead.
+Once the map has no open tickets, it hands off to `/to-spec`. Never touch
+`bnq.pt` without the user's explicit go-ahead.
 
 The Operations unit (features 12, 13, 14) is **shipped**: grilled
 2026-12-08 ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md),
@@ -210,14 +211,12 @@ item links the decision ticket that settled how it is done. Steps on
 - [ ] Data-protection decision before any real mail is stored: research
       done, grilled into ADR 0010 (spec #60, tickets #61–#73), deployed to
       `skeleton`, live deletion check passed (#70, 2026-12-09). Still to
-      do, person-only: the lawyer/DPO review
-      ([#87](https://github.com/Quick-Release/bnq-agent-inbox/issues/87),
-      [counsel brief](../data-protection/counsel-brief.md)), the Art. 28 DPA
-      in Banquinha's terms
-      ([#88](https://github.com/Quick-Release/bnq-agent-inbox/issues/88))
-      and Art. 30 records from the
+      do, decided by the co-founders before launch (counsel reviews after
+      it): the positions in the [counsel brief](../data-protection/counsel-brief.md)
+      (research #105–#110, grillings #112–#114), the Art. 28 DPA from the
+      Commission's clauses (#111, #115) and the Art. 30 records from the
       [processing facts sheet](../data-protection/processing-facts-sheet.md)
-      ([#89](https://github.com/Quick-Release/bnq-agent-inbox/issues/89)).
+      (#116).
 - [x] Rehearse both data-protection runbooks on `skeleton`. The
       [point-in-time restore](../runbooks/point-in-time-restore.md) (#90):
       the D1 export, restore and erasure-ledger re-application passed and
@@ -394,3 +393,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | Agent skills moved out of the repository to `~/.agents/skills/` (`0654b6c`) | `0654b6c` |
 | 2026-12-09 | Index audit: Operations unit and features 12–14 marked **shipped**; Next up is the go-live map; Before go-live list brought in line with the map's decisions; README's Durable Object deletion marked proven (#70). Replaces PR #80 | (this commit) |
 | 2026-12-09 | Go-live map: the pilot organization and what it is told (#101) grilled and closed. Pilot chosen by criteria and named only privately; first inbox 30 days; allowlist and grant rules; [organization notice](../handover/organization-notice.md) written (English source, Portuguese copy), sent with the DPA; signed DPA (#88) before the first inbox. Open: the legal tasks (#87–#89) | (this commit) |
+| 2026-12-09 | Go-live map redrawn: counsel reviews after launch, so the co-founders decide the data-protection positions, the DPA and the Art. 30 records before it. #87–#89 replaced by research #105–#111 (all done, notes on `research/legal-*`), grillings #112–#115 and task #116 | (this commit) |

@@ -1,5 +1,10 @@
 # Brief for counsel: data-protection positions to confirm before go-live
 
+> **Since 2026-12-09:** counsel reviews these positions **after launch**. Before
+> launch the co-founders research and decide each one on the go-live map
+> ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84): research
+> #105–#110, grillings #112–#114); this brief stays the question list for both.
+
 For the lawyer or DPO reviewing Banquinha's agent-inbox service before the
 first client organization's mail is stored. Each question below is one
 **working position** from
