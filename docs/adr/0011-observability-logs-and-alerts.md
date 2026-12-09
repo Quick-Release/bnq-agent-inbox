@@ -37,7 +37,9 @@ datasets for invocations, queues and Durable Objects.
     because long ones are sampled:
     1. `email()` SLO from `events.workersInvocations` (99 % over 15 m and 6 h);
     2. dead-letter writes `> 0` in 15 m and
-    3. queue lag over 30 m, both from `events.queuesMessages`;
+    3. queue lag over 30 m, both from `events.queuesMessages`. Amended
+       (first deploy, 2026-12-09): the account allows 5 Monitors, so these
+       two are one Monitor (`ingest-trouble`), counting either;
     4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
     5. anomaly on `agent_auth_failed`;
     6. failed invocations of the provisioning entrypoint `> 0` in 15 m (#57),

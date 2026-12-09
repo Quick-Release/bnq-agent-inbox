@@ -50,11 +50,10 @@ const monitor = (key: string) => {
 };
 
 describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
-  it("declares the six Monitors of the spec, each once", () => {
+  it("declares the Monitors of the spec, each once, within the account's limit of five", () => {
     expect(MONITORS.map((m) => m.key)).toEqual([
       "email-slo",
-      "dead-letters",
-      "ingest-lag",
+      "ingest-trouble",
       "heartbeat",
       "auth-failures",
       "provisioning-failures",
@@ -65,26 +64,18 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     expect(monitor("email-slo")).toEqual({
       trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
       query:
-        "SELECT if(count() = 0, 100, 100 * countIf(status = 'success') / count()) AS value " +
+        "SELECT if(count() = 0, 100, intDiv(100 * countIf(status = 'success'), count())) AS value " +
         `FROM events.workersInvocations WHERE ${scope} AND invocationType = 'email'`,
     });
   });
 
-  it("fires on any write to the dead-letter queue in 15 minutes", () => {
-    expect(monitor("dead-letters")).toEqual({
+  it("fires on any write to the dead-letter queue, or any ingest message that waited more than 30 minutes, in 15 minutes", () => {
+    expect(monitor("ingest-trouble")).toEqual({
       trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
       query:
-        "SELECT COUNT(*) AS value FROM events.queuesMessages " +
-        "WHERE accountTag = 'account-1' AND queueId = 'queue-dlq' AND actionType = 'WriteMessage'",
-    });
-  });
-
-  it("fires when an ingest message waited more than 30 minutes", () => {
-    expect(monitor("ingest-lag")).toEqual({
-      trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
-      query:
-        "SELECT COUNT(*) AS value FROM events.queuesMessages " +
-        "WHERE accountTag = 'account-1' AND queueId = 'queue-ingest' AND lagTimeMs > 1800000",
+        "SELECT COUNT(*) AS value FROM events.queuesMessages WHERE accountTag = 'account-1' AND (" +
+        "(queueId = 'queue-dlq' AND actionType = 'WriteMessage') OR " +
+        "(queueId = 'queue-ingest' AND lagTimeMs > 1800000))",
     });
   });
 

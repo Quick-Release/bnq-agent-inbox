@@ -66,7 +66,7 @@ implemented (built on a branch, not merged or deployed) → shipped.
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
-| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented** (`feat/operations-unit`; not merged, not deployed; live steps pending) | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
+| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; live steps #64, #65, #70, #72 pending | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
 specs build on it rather than starting over.
@@ -102,9 +102,9 @@ specs build on it rather than starting over.
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
 | 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
-| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, `feat/operations-unit`; not deployed) | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) not run; lawyer/DPO review open |
-| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, `feat/operations-unit`; not deployed) | Closed log events with levels; audit readers over provisioning RPCs; Issues plus six Monitors as code; dataset columns and the per-minute reading of the SLO and anomaly Monitors unconfirmed until the `skeleton` proof (#72) |
-| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, `feat/operations-unit`; not deployed) | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state built but `skeleton` not moved (#64); DNS-read token rotation script not run (#65) |
+| 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | implemented (#60, PR #75), on `skeleton` | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) not run; lawyer/DPO review open |
+| 13 | [Audit log and observability](../features/13-audit-and-observability.md) | implemented (#60, PR #75), on `skeleton` | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors as code; dataset columns and the per-minute reading of the SLO and anomaly Monitors unconfirmed until the `skeleton` proof (#72) |
+| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | implemented (#60, PR #75), on `skeleton` | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state built but `skeleton` not moved (#64); DNS-read token rotation script not run (#65) |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
 ## Decisions (ADRs)
@@ -185,7 +185,7 @@ specs build on it rather than starting over.
       built; still to do: move `skeleton`'s state (#64, collision check
       first) and the first production deploy from the store.
 - [ ] Alerts proof on `skeleton` (#72): Issues, the policy, the automation
-      and the six Monitors exist; a dead letter and a heartbeat gap each
+      and the five Monitors exist; a dead letter and a heartbeat gap each
       e-mail `ALERT_EMAIL`; confirm the dataset columns and whether the SLO
       and anomaly Monitors read per-minute values
       ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
@@ -306,3 +306,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-08 | Step 6 reading: data-protection note (inventory, roles, retention, erasure, residency, 14 decisions; GDPR, EDPB, Lei 58/2019, Cloudflare DPA and docs); spike 0008 planned; feature 12 updated; next up step 10 | (this commit) |
 | 2026-12-08 | Operations unit grilled: ADRs 0010–0012, ADRs 0002–0005, 0008, 0009 amended, glossary (retention period, purge, erasure, erasure ledger), spike 0008 superseded, #57 and #58 folded in; spec #60, tickets #61–#73 | (this commit) |
 | 2026-12-08 | Operations unit implemented: spec #60, tickets #61–#73 merged into `feat/operations-unit` (not merged to `main`, not deployed; live steps #64, #65, #70, #72 pending). `/code-review` (standards + spec) fixes on `feat/ops-review-fixes`: a purged inbox keeps `purpose: string` (`""`, `purgedAt` the signal; ADR 0004 amended, with `restricted_read` recorded), `updateInbox` no longer puts back a concurrent retention change, the erasure-ledger prune capped at `rowsPerRun`, non-`skeleton` stages refuse local Alchemy state, guard docs say it matches the job name only, shared time and Secrets Store constants, per-minute Monitor readings marked unconfirmed | (this commit) |
+| 2026-12-09 | Operations unit merged (#75, with a second review's fixes) and deployed to `skeleton`: migrations 0007–0009 applied, R2 lifecycle rule, Issues policy and automation, five Monitors e-mailing `ALERT_EMAIL`. The first deploy found three gaps, fixed here: the email-SLO query was refused (a decimal result; now `intDiv`), the Issues automation needs Workers Observability Write, and the account allows 5 Monitors, so dead letters and ingest lag share `ingest-trouble` (ADR 0011 amended) | (this commit) |

@@ -67,10 +67,6 @@ const literal = (targets: MonitorTargets, name: keyof MonitorTargets): string =>
 /** The stage's Worker in the account: `events.workersInvocations` and `logs.workersLogs` rows. */
 const worker = (targets: MonitorTargets) => `accountTag = ${literal(targets, "accountTag")} AND scriptName = ${literal(targets, "scriptName")}`;
 
-/** One queue in the account: `events.queuesMessages` rows. */
-const queue = (targets: MonitorTargets, name: "ingestQueueId" | "deadLetterQueueId") =>
-  `accountTag = ${literal(targets, "accountTag")} AND queueId = ${literal(targets, name)}`;
-
 /** Our log event by name (ADR 0011): `attributes['event']` (spike 0007, question 2). */
 const logEvent = (targets: MonitorTargets, event: LogEvent) =>
   `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND attributes['event'] = '${event}'`;
@@ -81,7 +77,8 @@ const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
 
 /**
- * The six Monitors of ADR 0011, the same on every stage. Thresholds are
+ * The Monitors of ADR 0011, the same on every stage: five, the account's
+ * limit, with dead letters and ingest lag sharing one. Thresholds are
  * per-minute rates from `perMinute`; an ungrouped `COUNT` over an empty
  * window reads `0` (spike 0007), so `> 0` and `<` triggers both work.
  */
@@ -89,32 +86,32 @@ export const MONITORS: ReadonlyArray<Monitor> = [
   {
     key: "email-slo",
     description: "email() invocations that succeed, held to 99 % over 15 m and 6 h (mail turned away at the edge)",
-    // A window with no mail reads 100, not a division by zero. UNCONFIRMED:
+    // A window with no mail reads 100, not a division by zero. A whole
+    // percentage, rounded down: Cloudflare refuses a decimal result when it
+    // saves the alert, and `100` beside a division is a type error on the SQL
+    // API (no casts there). Rounding down fires no later. UNCONFIRMED:
     // whether an SLO trigger divides this percentage per minute as a
     // threshold does a COUNT (spike 0007 proved that for thresholds only). If
     // it does, 99 can never be met and this fires at once: check on `skeleton`
     // first (feature 13).
     trigger: { type: "slo", target: 99, shortWindow: "15m", longWindow: "6h" },
     query: (targets) =>
-      "SELECT if(count() = 0, 100, 100 * countIf(status = 'success') / count()) AS value " +
+      "SELECT if(count() = 0, 100, intDiv(100 * countIf(status = 'success'), count())) AS value " +
       `FROM events.workersInvocations WHERE ${worker(targets)} AND invocationType = 'email'`,
   },
   {
-    key: "dead-letters",
-    description: "Accepted mail went to the dead-letter queue instead of being stored",
+    key: "ingest-trouble",
+    description: "Accepted mail went to the dead-letter queue, or an ingest message waited more than 30 minutes for the consumer",
+    // Two signals in one Monitor: the account allows 5 Monitors (first
+    // deploy, 2026-12-09), and both read `events.queuesMessages` with the same
+    // trigger. The lag is counted, not compared, so the per-minute reading of
+    // a `> 0` trigger does not matter. A consumer that reads nothing writes no
+    // lag; see feature 13, "Known limit".
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>
-      `SELECT COUNT(*) AS value FROM events.queuesMessages WHERE ${queue(targets, "deadLetterQueueId")} AND actionType = 'WriteMessage'`,
-  },
-  {
-    key: "ingest-lag",
-    description: "An ingest message waited more than 30 minutes for the consumer",
-    // Counts late messages rather than comparing the lag itself, so the
-    // per-minute reading of a `> 0` trigger does not matter. A consumer that
-    // reads nothing writes no lag; see feature 13, "Known limit".
-    trigger: ANY_IN_15_MINUTES,
-    query: (targets) =>
-      `SELECT COUNT(*) AS value FROM events.queuesMessages WHERE ${queue(targets, "ingestQueueId")} AND lagTimeMs > ${INGEST_LAG_LIMIT_MS}`,
+      `SELECT COUNT(*) AS value FROM events.queuesMessages WHERE accountTag = ${literal(targets, "accountTag")} AND (` +
+      `(queueId = ${literal(targets, "deadLetterQueueId")} AND actionType = 'WriteMessage') OR ` +
+      `(queueId = ${literal(targets, "ingestQueueId")} AND lagTimeMs > ${INGEST_LAG_LIMIT_MS}))`,
   },
   {
     key: "heartbeat",

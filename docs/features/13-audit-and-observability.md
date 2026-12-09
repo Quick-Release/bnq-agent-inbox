@@ -32,9 +32,12 @@ personal data in logs belong to feature 12 (step 6).
 Declared in `alchemy.run.ts`, the same on every stage, all e-mailed to the
 stage's `ALERT_EMAIL` (Sigillo, never committed): Workers Issues on, one
 `workers_observability_real_time_issue` notification policy, one Issues
-automation after 1 occurrence on the stage's Worker, and the six Monitors of
-`alerts.ts` (`MONITORS`), whose thresholds come from `perMinute`. The
-deploy token needs **Notifications Write** (`stages.ts`).
+automation after 1 occurrence on the stage's Worker, and the five Monitors of
+`alerts.ts` (`MONITORS`), whose thresholds come from `perMinute`. The account
+allows 5 Monitors, so dead letters and ingest lag share one
+(`ingest-trouble`); the e-mail does not say which of the two fired. The
+deploy token needs **Notifications Write** for the policies and Monitors and
+**Workers Observability Write** for the automation (`stages.ts`).
 
 `perMinute(count, windowMinutes)` cuts the rate to one significant digit,
 never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
@@ -86,7 +89,7 @@ still reach Issues. On `skeleton`, check whether `events.queuesMessages`
 stops draining, and add that Monitor if so.
 
 **Proof on `skeleton`** (pending the go-ahead): deploy, check that Issues,
-the policy, the automation and the six Monitors exist, then trigger a dead
+the policy, the automation and the five Monitors exist, then trigger a dead
 letter and a heartbeat gap and record that both e-mails arrive.
 
 ## Open questions

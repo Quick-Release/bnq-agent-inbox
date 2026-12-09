@@ -54,7 +54,7 @@ describe("stage table (ADR 0012)", () => {
         "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
         "Secrets Store Read", "Secrets Store Write", "Email Sending Read", "Email Sending Write",
         "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read", "Account Analytics Read",
-        "Notifications Write",
+        "Notifications Write", "Workers Observability Write",
       ],
       zone: [
         "Zone Read", "DNS Read", "DNS Write", "Email Routing Rules Read", "Email Routing Rules Write",
@@ -70,7 +70,8 @@ describe("stage table (ADR 0012)", () => {
     // Still enough to deploy the stack: the Worker, its custom domain and the catch-all.
     expect(account).toContain("Workers Scripts Write");
     expect(zone).toContain("Email Routing Rules Write");
-    // The alerts (ADR 0011): Monitors, the Issues policy and its automation.
+    // The alerts (ADR 0011): Monitors and the Issues policy, then its automation.
     expect(account).toContain("Notifications Write");
+    expect(account).toContain("Workers Observability Write");
   });
 });
