@@ -153,14 +153,19 @@ are kept 7 days, stored globally and cannot be deleted. Our own log events
 carry no addresses, IPs, subjects, bodies or search text, but the platform
 attaches the envelope addresses to them. Our position: these are
 Quick-Release's operational data (security and operations), kept 7 days and
-disclosed. Is this acceptable? If not, which items must go:
+disclosed.
 
-- the query string (we can drop it with a switch, at no cost to alerts);
-- the client IP and envelope addresses (only by turning invocation logs off,
-  which weakens our alerts; being decided in
-  [Log minimisation: client IP, envelope sender and q in Cloudflare's logs](https://github.com/Quick-Release/bnq-agent-inbox/issues/86)).
+Decided since the facts sheet was written
+([Log minimisation](https://github.com/Quick-Release/bnq-agent-inbox/issues/86),
+ADR 0011): the **query string will not be logged** at go-live (a setting,
+no cost to alerts), so `q` and `from=` never reach the logs. The client IP
+and envelope addresses stay: Cloudflare offers no way to drop them short of
+turning invocation logs off, which would blind two of our alerts.
 
-_If changed:_ a stage setting, and possibly how alerts are built.
+Is keeping the client IP and envelope addresses for 7 days, disclosed,
+acceptable?
+_If not:_ we move the agent API into a separate Worker without invocation
+logs, a design change before go-live.
 
 **E2. Other platform stores we cannot turn off.** On our plan Cloudflare
 also keeps, and none of it can be configured:

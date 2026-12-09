@@ -25,11 +25,32 @@ datasets for invocations, queues and Durable Objects.
 - **What our events never carry:** e-mail addresses, client IPs, subjects,
   bodies, search text, tokens. `email.*` events log the inbox id when known,
   otherwise only the reason; dead letters log ids and attempts, not the body.
-- **Platform invocation logs stay on** (step 10, decision 5). The client IP,
-  envelope sender and recipient, and the query string (`q`, `from=`) they
-  record are Quick-Release's operational data, kept up to 7 days and disclosed
-  (ADR 0010, lawyer/DPO). `observability.redactQueryString` is the fallback if
-  the lawyer objects.
+- **Platform invocation logs stay on** (step 10, decision 5). The client IP
+  and the envelope sender and recipient they record are Quick-Release's
+  operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).
+  Amended (go-live map, #86, 2026-12-09; the settings land with the go-live
+  spec):
+  - **The query string is never logged.** `redactQueryString` is on for every
+    stage, so an agent's search text (`q`) and sender filter (`from=`) never
+    reach Workers Logs or Traces. No Monitor reads the URL, so no alert is
+    lost.
+  - **Traces are pinned off** (`traces: { enabled: false }`), because a
+    future compatibility date turns them on with `observability.enabled`, and
+    email spans would store the sender and recipient.
+  - **Head sampling stays at 1.** Sampling drops whole invocations, our events
+    with them, so the `> 0` Monitors would miss failures and the heartbeat
+    would raise false alarms. It is not a privacy lever.
+  - **If counsel rejects keeping the client IP and envelope addresses**, the
+    fallback is to move the agent HTTP API into its own Worker with invocation
+    logs off, keeping `email()` and provisioning (and the Monitors that read
+    their invocations) here. First check whether our own lines still carry
+    the platform's event fields with invocation logs off
+    ([research note](https://github.com/Quick-Release/bnq-agent-inbox/blob/research/cloudflare-log-retention/docs/research/cloudflare-own-logs.md),
+    open question 1). Not built unless counsel asks
+    for it.
+  - Stores we cannot turn off are disclosed, not removed: Email Routing
+    analytics, zone HTTP analytics and Security Events (31 days), and Issues
+    occurrences (7 days).
 - **Alerts are declared in `alchemy.run.ts`, the same on every stage**, to one
   shared e-mail address per stage (no relay, no Discord):
   - Workers Issues on, with one automation at threshold 1;
@@ -65,5 +86,10 @@ datasets for invocations, queues and Durable Objects.
   PagerDuty (needs a Business zone): e-mail needs nothing and reached the
   inbox end to end in spike 0007.
 - Turning invocation logs off: loses per-request status and the outcome of
-  calls that never reach our code.
+  calls that never reach our code. The `email-slo` and
+  `provisioning-failures` Monitors read only invocation rows, so they could
+  never fire (#86). It might not even remove the sender, if our own lines
+  keep the platform's event fields (undocumented).
+- Head sampling to keep less: see above; it makes every Monitor
+  probabilistic.
 - Analytics Engine: sampled, so not an audit; none before go-live.
