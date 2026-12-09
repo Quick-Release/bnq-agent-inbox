@@ -54,7 +54,7 @@ Removing everything a deleted **inbox** held from live storage, after its deleti
 _Avoid_: Delete (that is the request; the purge is the work)
 
 **Erasure**:
-Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail. Erasure by sender also removes that address from the **allowlist history**, but not from the **allowlist** itself.
+Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail. Erasure by sender also replaces that address in the **allowlist history**, keeping the history's changes, and leaves the **allowlist** itself alone.
 _Avoid_: Delete, redaction
 
 **Erasure ledger**:
