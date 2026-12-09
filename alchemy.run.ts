@@ -58,9 +58,9 @@ const rateLimit = (name: keyof typeof agentRateLimits) => {
 
 /**
  * ADR 0012: encrypted state in our account, under its own Worker
- * (`state-store.ts`). Local until the `skeleton` state is moved there;
- * `BNQ_AGENT_INBOX_STATE=cloudflare` switches (docs/features/14-infrastructure.md).
- * Any other stage refuses local state (`checkStateBackend`).
+ * (`state-store.ts`), the default since the `skeleton` state moved there (#64).
+ * `BNQ_AGENT_INBOX_STATE=local` falls back to local state for `skeleton` only
+ * (docs/features/14-infrastructure.md); any other stage refuses it (`checkStateBackend`).
  * Pinned to `CLOUDFLARE_ACCOUNT_ID` when set, so another login can't reach another account's store.
  */
 const state = () =>

@@ -3,12 +3,13 @@ import { type AccountListing, moveStage, type StateStorePort, stateStoreCollisio
 import { checkStateBackend, STATE_STORE_WORKER, stateBackend, stateStoreSecretNames } from "../state-store.ts";
 
 describe("which Alchemy state the stack uses (ADR 0012)", () => {
-  it("stays on local state until the operator switches", () => {
-    expect(stateBackend({})).toBe("local");
+  it("uses the Cloudflare store by default, since the skeleton state moved there (#64)", () => {
+    expect(stateBackend({})).toBe("cloudflare");
+    expect(stateBackend({ BNQ_AGENT_INBOX_STATE: "cloudflare" })).toBe("cloudflare");
   });
 
-  it("uses the Cloudflare store when BNQ_AGENT_INBOX_STATE is cloudflare", () => {
-    expect(stateBackend({ BNQ_AGENT_INBOX_STATE: "cloudflare" })).toBe("cloudflare");
+  it("uses local state only when the operator asks for it", () => {
+    expect(stateBackend({ BNQ_AGENT_INBOX_STATE: "local" })).toBe("local");
   });
 
   it("refuses an unknown value rather than guessing", () => {
@@ -17,12 +18,12 @@ describe("which Alchemy state the stack uses (ADR 0012)", () => {
     );
   });
 
-  it("lets only skeleton deploy from local state, until its state is moved", () => {
+  it("lets only skeleton deploy from local state", () => {
     expect(() => checkStateBackend("skeleton", "local")).not.toThrow();
     expect(() => checkStateBackend("skeleton", "cloudflare")).not.toThrow();
     expect(() => checkStateBackend("production", "cloudflare")).not.toThrow();
     expect(() => checkStateBackend("production", "local")).toThrow(
-      "Refusing to deploy production on local Alchemy state: set BNQ_AGENT_INBOX_STATE=cloudflare (ADR 0012)",
+      "Refusing to deploy production on local Alchemy state: unset BNQ_AGENT_INBOX_STATE (ADR 0012)",
     );
   });
 });

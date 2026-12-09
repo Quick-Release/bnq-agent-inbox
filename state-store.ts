@@ -2,10 +2,10 @@
  * Where the stack's Alchemy state lives (ADR 0012): Alchemy's Cloudflare
  * State Store under its own Worker name, in our account, encrypted.
  *
- * Until the `skeleton` state has been moved there
- * (docs/features/14-infrastructure.md, "Moving the state"), local state
- * stays the default and the Cloudflare store is chosen with
- * `BNQ_AGENT_INBOX_STATE=cloudflare`, so the move is one deliberate step.
+ * The `skeleton` state moved there on 2026-12-09 (#64;
+ * docs/features/14-infrastructure.md, "Moving the state"), so the store is
+ * the default. `BNQ_AGENT_INBOX_STATE=local` is an explicit fallback for a
+ * store that is down, for `skeleton` only.
  *
  * Plain TypeScript with no imports: `alchemy.run.ts`, the tests and the
  * state move script (run by Node, which strips the types) all read it.
@@ -42,20 +42,21 @@ export type StateBackend = "local" | "cloudflare";
 
 /** The backend `alchemy.run.ts` uses; throws for a value it doesn't know. */
 export const stateBackend = (env: Readonly<Record<string, string | undefined>>): StateBackend => {
-  const value = env.BNQ_AGENT_INBOX_STATE ?? "local";
+  const value = env.BNQ_AGENT_INBOX_STATE ?? "cloudflare";
   if (value === "local" || value === "cloudflare") return value;
   throw new Error(`BNQ_AGENT_INBOX_STATE must be 'local' or 'cloudflare', not '${value}'`);
 };
 
 /**
- * Stages that may still deploy from local state: `skeleton`, until its state
- * is moved. Every other stage starts on the Cloudflare store (ADR 0012).
+ * Stages that may deploy from local state when the operator asks for it:
+ * `skeleton`, as a fallback for a store that is down. Every other stage only
+ * ever uses the Cloudflare store (ADR 0012).
  */
 const LOCAL_STATE_STAGES: ReadonlyArray<string> = ["skeleton"];
 
 /** Throws when `stage` would deploy from local state it is not allowed. */
 export const checkStateBackend = (stage: string, backend: StateBackend): void => {
   if (backend === "local" && !LOCAL_STATE_STAGES.includes(stage)) {
-    throw new Error(`Refusing to deploy ${stage} on local Alchemy state: set BNQ_AGENT_INBOX_STATE=cloudflare (ADR 0012)`);
+    throw new Error(`Refusing to deploy ${stage} on local Alchemy state: unset BNQ_AGENT_INBOX_STATE (ADR 0012)`);
   }
 };
