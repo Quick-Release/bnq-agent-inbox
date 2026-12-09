@@ -75,11 +75,11 @@ confirms the platform behaviour they rely on.
   `deleteInbox` refuses new mail, removes the inbox's grants and tombstones
   its address for good in one D1 batch, then starts the deletion Workflow
   (one instance per inbox), which deletes the R2 mail, asks the inbox's
-  Durable Object to delete its storage (not yet proven on the platform: #58,
-  a live check is pending) and deletes the reconciliation records, then, in the one D1 batch that sets
+  Durable Object to delete its storage (proven on `skeleton` by the live
+  deletion check, #70) and deletes the reconciliation records, then, in the one D1 batch that sets
   `purged_at`, deletes the inbox's dead letters, clears its purpose and writes
   an `inbox` erasure-ledger entry; it sweeps R2 once more a day later.
-  `getInbox` returns `purgedAt` once the purge finished (and `purpose: null`).
+  `getInbox` returns `purgedAt` once the purge finished (and `purpose: ""`).
   The scheduled run logs `inbox.deletion-overdue` at error level, on every
   run, for a deleted inbox still unpurged 6 hours after its delete (config,
   [ADR 0010](docs/adr/0010-data-protection-retention-and-erasure.md)).
