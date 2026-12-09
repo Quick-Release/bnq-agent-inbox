@@ -149,16 +149,9 @@ research order and what is next are in the
 
 ## Agent skills
 
-All 40 Matt Pocock skills pinned in `skills-lock.json` are checked into
-[`.agents/skills/`](.agents/skills/) under the
-[upstream MIT license](.agents/matt-pocock-LICENSE). Codex discovers them in
-each checkout, including T3 worktrees.
-
-To restore the pinned Cloudflare skills locally:
-
-```sh
-npx skills install --frozen-lockfile --agent codex
-```
+Agent skills are installed globally in `~/.agents/skills/` with
+`npx skills`, not in this repository. Codex reads that folder directly;
+Claude Code reads it through symlinks in each config dir's `skills/`.
 
 ## License
 
