@@ -89,8 +89,9 @@ account has no sixth Monitor anyway.
 
 **Proof on `skeleton` (2026-12-09, #72).** The proof used Cloudflare's alert
 history (`/alerting/v3/history`), which records each e-mail sent to the
-stage's `ALERT_EMAIL`. The operator confirmed that the heartbeat and Issues
-e-mails arrived. No address is recorded here.
+stage's `ALERT_EMAIL`. The operator confirmed that every e-mail below
+arrived: heartbeat, Issues, `ingest-trouble` and `auth-failures`, each
+trigger and resolve. No address is recorded here.
 
 - **Deployed.** Issues on, the `workers_observability_real_time_issue`
   policy, the automation and the five Monitors, each e-mailing the alert
