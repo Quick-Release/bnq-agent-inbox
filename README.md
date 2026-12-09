@@ -5,13 +5,14 @@ D1, Durable Objects, R2 and Queues.
 
 An inbox receives email. Agents read it and act on it. There is **no UI and no
 human access**: every caller is an agent principal with credentials granted on
-specific inboxes. Inboxes are created and managed from the Banquinha portal
-(`Quick-Release/banquinha`) through a service binding.
+specific inboxes. Inboxes are to be created and managed from the Banquinha
+portal (`Quick-Release/banquinha`) through a service binding; Banquinha's
+integration is still pending ([handover](docs/handover/banquinha-integration.md)).
 
 ## Shape
 
-Decisions are in [`docs/adr/`](docs/adr/); some are *proposed* until a spike
-confirms the platform behaviour they rely on.
+Decisions are in [`docs/adr/`](docs/adr/). All are accepted; the positions
+ADR 0010 marks still need a lawyer's or DPO's confirmation.
 
 - **Ingress** ([ADR 0001](docs/adr/0001-catch-all-on-bnq-pt-apex.md)): one
   Email Routing catch-all on the `bnq.pt` apex sends all mail to the Worker,
@@ -21,8 +22,9 @@ confirms the platform behaviour they rely on.
   `p=none` to `p=reject`. `bnq.pt` is a helper domain for `banquinha.pt` and
   never has human mailboxes.
 - **Ingestion** ([ADR 0005](docs/adr/0005-ingestion-idempotency-and-limits.md)):
-  the `email()` handler gates (policy, size, rate), writes raw MIME to R2,
-  enqueues and returns. A one-at-a-time Queue consumer parses and stores.
+  the `email()` handler gates (address status, size, rate, quota), writes
+  raw MIME to R2, enqueues and returns. A one-at-a-time Queue consumer
+  parses, applies the sender policy (quarantine, never a bounce) and stores.
   Duplicates are flagged, never dropped. A reconciliation sweep and DLQ alerts
   catch lost mail. Deleted addresses are tombstoned.
 - **Storage** ([ADR 0002](docs/adr/0002-storage-split-d1-do-r2.md)): D1 for
@@ -37,8 +39,9 @@ confirms the platform behaviour they rely on.
   subdomains are always quarantined. In `any_authenticated` mode the
   allowlist check is skipped. Attacker-controlled fields are marked untrusted.
   Access through an Effect `HttpApi` (with OpenAPI) and an MCP server
-  (`createMcpHandler`). The front door so far is `GET /v1/inboxes`: with
-  `Authorization: Bearer <token>` it lists the inboxes the principal's grants
+  (`createMcpHandler`): inbox discovery, message reads and search,
+  attachments, a new-mail feed, actions and decisions. `GET /v1/inboxes`, with
+  `Authorization: Bearer <token>`, lists the inboxes the principal's grants
   reach (address, purpose, status, scopes), deleted ones left out. A missing,
   malformed, unknown, expired or revoked token gets the same `401` with a
   `WWW-Authenticate: Bearer` challenge; nothing is cached, so a revocation
@@ -52,15 +55,16 @@ confirms the platform behaviour they rely on.
   versioned input object; the types live in the dependency-free contract
   [`src/contract/provisioning.ts`](src/contract/provisioning.ts). Every
   inbox is checked against the context's organization, and another
-  organization's inbox answers `not_found`. Reads are open to every role;
-  writes need `owner` or `admin` and are refused while impersonating.
+  organization's inbox answers `not_found`. Reads are open to every role
+  except `findMessages`; writes and `findMessages` need `owner` or `admin` and
+  are refused while impersonating.
   Failures are values with a closed set of codes. `createInbox` (a purpose
   of 1–500 characters after clean-up and an optional policy mode; idempotent
   per `requestId`, so a retry also finishes an inbox whose Durable Object
   could not be set up; at most 50 inboxes not deleted and 20 creates in 24
   hours per organization), `getInbox` (deleted inboxes too), `listInboxes`
   (oldest first, paged, deleted ones only with `includeDeleted`),
-  `updateInbox` (the purpose only; the audit keeps lengths, never the text),
+  `updateInbox` (the purpose and an optional `retentionDays`; the audit keeps the purpose's lengths, never the text),
   `isAddressAvailable` (invalid, reserved or taken; the same checks as
   `createInbox`: 3–40 characters, reserved names compared on a skeleton, and
   a host check against the zone's DNS records that fails closed), `getSenderPolicy`, `setPolicyMode`, `addAllowlistEntries`,
@@ -75,11 +79,11 @@ confirms the platform behaviour they rely on.
   `deleteInbox` refuses new mail, removes the inbox's grants and tombstones
   its address for good in one D1 batch, then starts the deletion Workflow
   (one instance per inbox), which deletes the R2 mail, asks the inbox's
-  Durable Object to delete its storage (not yet proven on the platform: #58,
-  a live check is pending) and deletes the reconciliation records, then, in the one D1 batch that sets
+  Durable Object to delete its storage (proven on `skeleton` by the live
+  deletion check, #70) and deletes the reconciliation records, then, in the one D1 batch that sets
   `purged_at`, deletes the inbox's dead letters, clears its purpose and writes
   an `inbox` erasure-ledger entry; it sweeps R2 once more a day later.
-  `getInbox` returns `purgedAt` once the purge finished (and `purpose: null`).
+  `getInbox` returns `purgedAt` once the purge finished (and `purpose: ""`).
   The scheduled run logs `inbox.deletion-overdue` at error level, on every
   run, for a deleted inbox still unpurged 6 hours after its delete (config,
   [ADR 0010](docs/adr/0010-data-protection-retention-and-erasure.md)).
