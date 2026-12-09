@@ -16,17 +16,29 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 Either a research step or a spec unit that is ready to grill. Now:
 
-**The Operations unit** (features 12, 13, 14) is **implemented, not
-shipped**: tickets #61–#73 are merged into the integration branch
-`feat/operations-unit`, reviewed with `/code-review`, and nothing is deployed.
-Still to do before it ships: merge to `main`, then the live steps on
-`skeleton` (the alerts proof #72, the state move #64, the DNS-read rotation
-#65, the live deletion check #70). Grilled
+**Go-live on `bnq.pt`**: the first real mail delivered to an agent inbox.
+Every research step is done and all four units are built, so what remains
+is the [Before go-live](#before-go-live) list: spike 0001 re-checked on
+`bnq.pt`, the DMARC rollout, the lawyer/DPO review and the Art. 28 DPA, the
+log-minimisation decision, both runbooks rehearsed on `skeleton`, the first
+production deploy from the state store, the open ingestion checks, and
+Banquinha integrating the current provisioning contract. It spans sessions,
+two repositories and steps only a person can take, so it goes to
+`/wayfinder` (a map of decision tickets), then `/to-spec`. Steps on
+`bnq.pt` need the user's explicit go-ahead.
+
+The Operations unit (features 12, 13, 14) is **shipped**: grilled
 2026-12-08 ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md),
 [ADR 0011](../adr/0011-observability-logs-and-alerts.md),
 [ADR 0012](../adr/0012-operator-deploys-and-remote-state.md)), spec
-[#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60), tickets
-#61–#73. Spike 0008 is superseded. Before go-live a lawyer or DPO must confirm the points ADR 0010
+[#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) and tickets
+#61–#73 merged in PR #75 (first-deploy fixes in PR #76), deployed to
+`skeleton` on 2026-12-09 with its live proofs: state in the Cloudflare State
+Store (#64, PR #77), DNS-read token rotated (#65; next rotation
+[#78](https://github.com/Quick-Release/bnq-agent-inbox/issues/78) by
+2027-11-09), deletion check passed (#70) and every alert e-mailed (#72), all
+recorded in PR #79. Spike 0008 is superseded. No `/retro` has run on this
+build yet. Before go-live a lawyer or DPO must confirm the points ADR 0010
 marks.
 
 The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
@@ -66,7 +78,7 @@ implemented (built on a branch, not merged or deployed) → shipped.
 | Ingestion | 02, 03, 11 | 1 ✓, 2 ✓, 3 ✓, 4 ✓ | **shipped** | 2026-12-02 | [#5](https://github.com/Quick-Release/bnq-agent-inbox/issues/5) | 2026-12-02 (archive PR #17; deployed to test 2026-12-08) |
 | Provisioning and identity | 01, 05 | 5 ✓ | **shipped** | 2026-12-03 | [#19](https://github.com/Quick-Release/bnq-agent-inbox/issues/19) | 2026-12-04 (PRs #31, #32; deployed to test 2026-12-08) |
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
-| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **implemented**, merged (#75) and deployed to `skeleton` 2026-12-09; `skeleton` state in the Cloudflare store (#64); DNS-read token rotated (#65); deletion check passed (#70); alerts proven, all Monitors on Workers Logs (#72) | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | — |
+| Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **shipped** | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | 2026-12-09 (PR #75, fixes in #76; deployed to `skeleton`; state store #64, DNS-read rotation #65, deletion check #70, alerts proof #72) |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
 specs build on it rather than starting over.
@@ -309,3 +321,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | `skeleton`'s Alchemy state moved to the Cloudflare State Store `bnq-agent-inbox-alchemy-state` (#64): collision check clean (105 Workers, 3 secrets), 17 records and the output copied and read back, and a fresh worktree with no local state planned and deployed no changes. The store is now the default; `BNQ_AGENT_INBOX_STATE=local` stays as `skeleton`'s fallback | (this commit) |
 | 2026-12-09 | `skeleton`'s DNS-read token rotated with `scripts/rotate-dns-read-token.mjs` (#65): new non-expiring token in Sigillo and Secrets Store, host check passed, the hand-made token of 2026-12-08 revoked (its id recovered through the token's own verify endpoint), reminder #78 opened for 2027-11-09 | (this commit) |
 | 2026-12-09 | Live deletion check passed on `skeleton` (#70): purge empties the R2 prefix, dead letters and reconciliation rows, sets `purgedAt`, and leaves the Durable Object refusing as not provisioned; docs now say deletion removes Durable Object data. Alerts proof (#72): heartbeat, dead letter and auth-failure alerts e-mailed; Monitors on `events.*` datasets never fired, so all five moved to Workers Logs (ADR 0011 amended), the provisioning Monitor now names its entrypoint, and the anomaly minimum is 50 as a count. Fixed: a path no route matches logged a false `api.defect` | (this commit) |
+| 2026-12-09 | Research index brought up to date: Operations unit marked **shipped** (PRs #75–#79); next up is go-live on `bnq.pt` through `/wayfinder` | (this commit) |
