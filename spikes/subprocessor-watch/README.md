@@ -28,3 +28,13 @@ Facts found on 2026-12-09:
 - The DPF items can't be polled: CURIA's case pages and the DPF List are
   JavaScript apps (the List's API is undocumented and answers 400/401); the
   Commission's answer and the 2027 review have no page.
+
+## Verdict (2026-12-09, co-founders)
+
+The watch works against the live feed and from GitHub's runners. Decided:
+every 6 hours; state as JSON on an orphan `subprocessor-watch-state` branch
+plus an issue-key guard; issue as prototyped plus the pre-filled EN/PT notice,
+labelled `subprocessor-watch`, assigned to the user; DPF items by a monthly
+checklist issue; notice text accepted; organizations' deadline capped one day
+before ours; additions and replacements are sent, removals only recorded.
+Full record: issue #120.
