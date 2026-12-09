@@ -51,6 +51,23 @@ with the provisioning smoke caller (feature 14). It receives nothing while
 ingestion is down, so `ALERT_EMAIL` stays the one that matters, and
 `resolveStage` refuses it on a release-guarded stage.
 
+On `skeleton` it is `alerts-agent@quickcloud.dev` (set 2026-12-09), created
+for organization `skeleton-ops` and allowlisting `notify.cloudflare.com`, with
+one read-only principal (`alerts-reader`, credential until 2027-12-09). Sigillo
+`dev` holds the inbox id and the credential. To read it:
+
+```
+sigillo run -p <project> --env dev --command 'curl -s -H "authorization: Bearer $ALERT_INBOX_READER_TOKEN" \
+  "https://agent-inbox.quickcloud.dev/v1/inboxes/$ALERT_INBOX_ID/messages"'
+```
+
+The subject and sender are under `untrusted` (`subject.value`, `from.address`).
+**Proven 2026-12-09:** the deploy at 14:21:57 UTC added the address to the Issues
+policy and all five Monitors. A test dead letter sent at 14:38:17, after the
+edited Monitors' blind window, produced "[Alert] Custom Alert
+'bnq-agent-inbox-skeleton ingest-trouble' triggered" from
+`noreply@notify.cloudflare.com` (DMARC pass), delivered at 14:42:56.
+
 `perMinute(count, windowMinutes)` cuts the rate to one significant digit,
 never rounding up: the heartbeat is `< perMinute(1, 45)` = `0.02`, so one
 run in 45 minutes (`0.0222…`, however many digits Cloudflare reports) does
