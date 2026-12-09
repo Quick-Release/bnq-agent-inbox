@@ -23,7 +23,7 @@ charted as a `/wayfinder` map:
 [Map: go-live](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)
 (PR #97). Its destination is a go-live spec for `/to-spec`; every step on
 `bnq.pt` or in Banquinha's repository is person-only and goes to `/wizard`.
-Ten decisions are closed (see the map's *Decisions so far*). Still open:
+Twelve map tickets are closed (see the map's *Decisions so far*). Still open:
 
 - **The pilot organization and what it is told**
   ([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101),
@@ -35,10 +35,10 @@ Ten decisions are closed (see the map's *Decisions so far*). Still open:
   ([#88](https://github.com/Quick-Release/bnq-agent-inbox/issues/88)) and the
   Art. 30 records
   ([#89](https://github.com/Quick-Release/bnq-agent-inbox/issues/89)). They
-  gate the first client mail, not the spec.
+  are prerequisites of the go-live spec, not part of it.
 
-When #101 closes, the only fog left is what the legal rulings change, so the
-map hands off to `/to-spec`. Never touch `bnq.pt` without the user's
+Once #101 and #87–#89 close, and whatever the legal rulings change is
+settled as decisions, the map hands off to `/to-spec`. Never touch `bnq.pt` without the user's
 explicit go-ahead.
 
 The Operations unit (features 12, 13, 14) is **shipped**: grilled
@@ -50,7 +50,8 @@ The Operations unit (features 12, 13, 14) is **shipped**: grilled
 `skeleton` on 2026-12-09 with its live proofs: state in the Cloudflare State
 Store (#64), DNS-read token rotated (#65; next rotation
 [#78](https://github.com/Quick-Release/bnq-agent-inbox/issues/78) by
-2027-11-09), deletion check passed (#70) and every alert e-mailed (#72).
+2027-11-09), deletion check passed (#70), and heartbeat, dead-letter and auth-failure
+alerts reached the alert address (#72); `email-failures` fired later in #98.
 Spike 0008 is superseded.
 
 The Agent API unit (features 06, 07, 08, 10) is **shipped**: spec
@@ -114,16 +115,16 @@ specs build on it rather than starting over.
 
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
-| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and DoH check; tickets #20–#29 |
+| 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and Cloudflare DNS records check (#49, PR #54); tickets #20–#29 |
 | 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; message state, labels, decisions, act tables implemented with the Agent API (PR #48); threads open |
 | 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
-| 06 | [Agent read API](../features/06-agent-read-api.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Endpoints under `/v1/inboxes/:inboxId`, unsigned cursors, field allowlist, FTS query builder, streamed attachments; spike 0006 for latency |
-| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
-| 08 | [New-mail notifications](../features/08-notifications.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
+| 06 | [Agent read API](../features/06-agent-read-api.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Endpoints under `/v1/inboxes/:inboxId`, unsigned cursors, field allowlist, FTS query builder, streamed attachments; spike 0006 for latency |
+| 07 | [Agent actions and decisions](../features/07-agent-actions.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
+| 08 | [New-mail notifications](../features/08-notifications.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
-| 10 | [MCP interface](../features/10-mcp-interface.md) | implemented (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
+| 10 | [MCP interface](../features/10-mcp-interface.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) passed 2026-12-09; both runbooks rehearsed on `skeleton` (#90, #91; fixes go to the go-live spec); lawyer/DPO review open (#87) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the `email()` Monitor is a failure count since Cloudflare refused `slo` alerts (2026-12-09), and it fires (#98); log position for go-live decided (#86); production gets all five Monitors, `skeleton` Issues only (#82) |
@@ -164,9 +165,9 @@ specs build on it rather than starting over.
 | [threat-model-mail-security.md](threat-model-mail-security.md) | Threat model: attackers and scopes, `Authentication-Results` and DMARC (RFC 9989), spam signal, prompt injection, parser and Unicode hazards, DoS, attachments, quarantine release | done (spike 0004 answered the open items) |
 | [agent-read-api.md](agent-read-api.md) | Step 7: endpoints under `/v1/inboxes/:inboxId`, feed cursor on the delivery sequence (never skips, never expires), unsigned opaque cursors, exposed fields, FTS5 query builder, `1_init` changes, attachment streaming, latency of D1 + DO | done |
 | [agent-actions-and-decisions.md](agent-actions-and-decisions.md) | Step 8: message state, agent labels, append-only decisions, idempotency keys, `version` and `expected_version`, activity audit, daily act budget in the inbox DO | done |
-| [data-protection.md](data-protection.md) | Step 6: inventory of stored and logged personal data (nothing deletes delivered mail today), roles (organization controller, Quick-Release processor, Cloudflare sub-processor), retention periods, erasure with 30-day recovery copies and an erasure ledger, inbox-deletion gaps, residency (SCC/DPF, no Regional Services), Workers Logs; not legal advice | done (spike 0007 and a lawyer/DPO review open) |
+| [data-protection.md](data-protection.md) | Step 6: inventory of stored and logged personal data before the Operations unit, roles (organization controller, Quick-Release processor, Cloudflare sub-processor), retention periods, erasure with 30-day recovery copies and an erasure ledger, inbox-deletion gaps, residency (SCC/DPF, no Regional Services), Workers Logs; not legal advice | done (spike 0007 answered the log questions; lawyer/DPO review open, #87) |
 | [mcp-interface.md](mcp-interface.md) | Step 9: claude.ai custom connectors accept a static bearer (ChatGPT does not), stateless MCP 2026-07-28 plus the 2025 lane, our own auth gate before `createMcpHandler`, host and CORS options, Effect Schema adapters, tool surface and errors | done |
-| [audit-and-observability.md](audit-and-observability.md) | Step 10: what is recorded today and who can read it (nobody reads the audits), act audit access through provisioning RPCs, Workers Issues and Monitors for alerts, what logs may carry, metrics and their cost, go-live list | done (spike 0007 answered the open items) |
+| [audit-and-observability.md](audit-and-observability.md) | Step 10: what was recorded and who could read it before the Operations unit (nobody read the audits), act audit access through provisioning RPCs, Workers Issues and Monitors for alerts, what logs may carry, metrics and their cost, go-live list | done (spike 0007 answered the open items) |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -215,11 +216,15 @@ item links the decision ticket that settled how it is done. Steps on
       and Art. 30 records from the
       [processing facts sheet](../data-protection/processing-facts-sheet.md)
       ([#89](https://github.com/Quick-Release/bnq-agent-inbox/issues/89)).
-- [x] Rehearse both data-protection runbooks on `skeleton`: the
-      [point-in-time restore](../runbooks/point-in-time-restore.md) passes
-      as written (#90) and the [access copy](../runbooks/access-copy.md)
-      works for delivered and quarantined mail (#91). Four fixes to each
-      runbook go to the go-live spec.
+- [x] Rehearse both data-protection runbooks on `skeleton`. The
+      [point-in-time restore](../runbooks/point-in-time-restore.md) (#90):
+      the D1 export, restore and erasure-ledger re-application passed and
+      the Durable Object guard queries were checked; the scheduled
+      catch-up, the deleted-but-unpurged branch and a Durable Object
+      restore were not exercised (go-live needs no restore entry point).
+      The [access copy](../runbooks/access-copy.md) worked for delivered
+      and quarantined mail (#91). Each runbook's fixes and rehearsal status
+      go to the go-live spec.
 - [ ] Production state store and deploy token (14): ADR 0012, tickets #63,
       #64 built and `skeleton`'s state moved (2026-12-09, no collision).
       Still to do: the first production deploy from the store, decided in
@@ -241,10 +246,13 @@ item links the decision ticket that settled how it is done. Steps on
       can be created in the EU (step 5). Workers Logs are stored globally
       unless a Customer Metadata Boundary (Enterprise) is set, kept up to 7
       days; Analytics Engine is not used (step 6). Log minimisation decided
-      in #85 and #86 (ADR 0011 amended): the query string is never logged
-      and Traces are pinned off; invocation logs stay on, with the client IP
-      and envelope addresses disclosed for 7 days; the stores that can't be
-      turned off are disclosed. Counsel may still object (#87).
+      in #85 and #86 (ADR 0011 amended); building it is the next item.
+- [ ] Build the log-minimisation decision (#86) with the go-live spec:
+      query-string redaction on both stages (`redactQueryString` is still
+      `false` in `stages.ts`), Traces pinned off, and the processing facts
+      sheet and data-protection note updated with the client IP and
+      envelope addresses kept 7 days and the platform stores that can't be
+      turned off. Counsel may still object (#87).
 - [x] First deploy of the Ingestion code (archive PR #17), on `skeleton`
       2026-12-08: `1_init` applied on a new inbox; mail accepted (375–518 ms
       wall, 2–7 ms CPU), unknown address rejected (48 ms, the sender saw
