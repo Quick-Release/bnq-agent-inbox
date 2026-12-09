@@ -123,7 +123,7 @@ win if this list drifts.
 | Ended principals and credentials | 1 year, then anonymised | Attribute audit rows while the audit lives |
 | Dead letters, orphaned raw mail | 14 days | Time to repair a failed ingestion |
 | Erasure ledger | 60 days | The 30-day recovery window with a margin |
-| Address local parts | Kept for ever as tombstones | Misdelivery prevention, which protects the data subjects. The organization notice advises role names |
+| Address local parts | Kept forever as tombstones | Misdelivery prevention, which protects the data subjects. The organization notice advises role names |
 | Point-in-time recovery copies | 30 days | Cloudflare; kept beyond use: never read or queried, used only for a restore, and every restore re-applies the erasure ledger first |
 | Workers Logs, including invocation logs (client IP, envelope addresses) | 7 days, stored worldwide, no delete | Platform minimum; Cloudflare |
 | Workers Issues occurrences | 7 days | Cloudflare |

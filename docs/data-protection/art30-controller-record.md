@@ -57,7 +57,7 @@ None.
 
 | # | Purpose | Data (category: data, retention) | Data subjects | Lawful basis |
 | --- | --- | --- | --- | --- |
-| T01 | **Security of the agent API**: block a client IP after repeated failed authentication | Traffic data: client IP address and a failure count, **60 seconds**, in the Worker isolate's memory only, never written to storage | Callers of the agent API (the organizations' agent operators, or anyone presenting a bad token) | Art. 6(1)(f), service security. Balancing test: `docs/data-protection/legitimate-interest-assessment.md` (written in the go-live spec) |
+| T01 | **Security of the agent API**: block a client IP after repeated failed authentication | Traffic data: client IP address and a failure count, **60 seconds**, in the Worker isolate's memory only, never written to storage | Callers of the agent API (the organizations' agent operators, or anyone presenting a bad token) | Art. 6(1)(f), service security. Balancing test: not written yet; the go-live spec adds it as `docs/data-protection/legitimate-interest-assessment.md` (decision A3 in [Decide roles, contract promises and what else go-live needs](https://github.com/Quick-Release/bnq-agent-inbox/issues/112)) |
 | T02 | **Contract and contact management**: the contact points each organization gives in its DPA's Annex I (DPA contact, breach contact) and the signed DPAs | Identification and contact: name, position, e-mail, phone; the signature. Contacts: while the DPA applies (replaced when the organization changes them). Signed DPAs: **the DPA's term plus 5 years** | The organizations' representatives and contact persons | Art. 6(1)(f): performing the DPA with the organization and reaching it about a breach |
 | T03 | **Incident and breach records**: the breach log of every incident assessed, and the second-track notice to the CNPD for a breach of the Provider's own data | What happened, detected and established times, decision and reason, who was notified, when and with what, follow-ups. Personal data only as needed to describe the incident (contact persons notified, an affected IP or account). **The term of the DPA the entry concerns plus 5 years**; an entry about the Provider's own data alone, 5 years after the incident is closed | As the incident concerns: contact persons, data subjects of T01 and T02 | Art. 6(1)(c): Art. 33(5) for the Provider's own data. Art. 6(1)(f) for incidents affecting organizations' data, to show the notices were given |
 | T04 | **Abuse handling**: reports of misuse of the service sent to the Provider, and their follow-up | Identification and contact: the reporter's name and contact; the report and anything it contains, **1 year** from the report | People who report misuse, and people the report names | Art. 6(1)(f): stopping misuse of the service |
@@ -78,7 +78,7 @@ the [processor record](art30-processor-record.md):
 - **The control audit** and the acting user's id in allowlist changes. Which
   role covers the rows kept after an organization's termination is
   ⟨DPA⟩ (Clause 10(d)).
-- **Address tombstones** kept for ever. Whether they are framed as the
+- **Address tombstones** kept forever. Whether they are framed as the
   Provider's own controller data after an inbox is deleted is ⟨DPA⟩. If they
   are, they join this record as T05 with misdelivery prevention as the
   purpose.
