@@ -10,6 +10,10 @@ untrusted until the **sender policy** says otherwise.
 A Banquinha tenant: it owns **inboxes** and **agent principals**, and every provisioning call acts for exactly one. Banquinha tells us which organization a call is for; nothing else can.
 _Avoid_: Client, customer, tenant, account
 
+**Provider**:
+The one company that runs the service and signs with each **organization**: GETQUICK, under its registered name. It processes the **organization**'s mail on its behalf and never for purposes of its own.
+_Avoid_: Quick-Release (the code-hosting organization's name, not a party), Banquinha (a product of the same company)
+
 **Acting user**:
 The Banquinha person behind a provisioning call, with their role in the **organization**; recorded in the audit, and checked for writes.
 _Avoid_: Actor, operator
