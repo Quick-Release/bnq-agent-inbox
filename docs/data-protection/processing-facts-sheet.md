@@ -202,7 +202,11 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 - The basis is Cloudflare's DPA: the EU Standard Contractual Clauses, and
   Cloudflare's certification under the EU–US Data Privacy Framework, with
   the SCCs as the fallback if the certification lapses (DPA §6). Watch the
-  appeal C-703/25 P against the DPF adequacy decision.
+  appeal C-703/25 P against the DPF adequacy decision. The DPF events are
+  checked by hand on a monthly issue the watch opens (#139); if the DPF
+  stops covering Cloudflare, Inc., every organization is told within 10
+  working days with the basis that then applies
+  (`docs/handover/dpf-notice.md`, DPA S5(c)).
 - Not used: Regional Services, Customer Metadata Boundary (Enterprise
   add-ons).
 

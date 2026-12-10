@@ -138,6 +138,25 @@ calendar reminder to read the list by hand (misses a change between readings
 and leaves the 2-day promise to memory) and the feed alone (it names neither
 the task nor the location).
 
+**The watch keeps itself honest.** (Amended 2026-12-10, #139.) After 24
+hours without a successful run (counted from GitHub's record of the
+workflow's last successful run, or from the workflow's creation before its
+first), a failed run opens one "watch is broken" issue, keyed by that last
+success so a later outage gets its own issue, and every later failed run
+comments on it. The DPF events that can't be polled (C-703/25 P, the
+Commission's answer on *Trump v. Slaughter*, the review around October 2027,
+Cloudflare, Inc.'s DPF List entry, re-certification due 2027-09-15) get a
+"DPF check (<month>)" issue on the first run on or after the 1st of each
+month from January 2027, with the 10-working-day rule (DPA S5(c)) and the
+EN/PT [DPF variant](../handover/dpf-notice.md). Against GitHub's 60-day
+auto-disable of scheduled workflows in a public repository, every run
+re-enables the workflow through the API and a quiet state branch gets a
+keep-alive commit every 30 days; GitHub doesn't define the activity that
+resets its clock, so each DPF check asks the owner to confirm the workflow
+is `active`, and a month with no DPF check by the 2nd means it has stopped.
+Considered: the last success recorded in `state.json` (a state commit every
+run, and a missing state would have none).
+
 ## Consequences
 
 - An organization-level offboarding purge is promised in the DPA and built

@@ -8,6 +8,16 @@
 # State: state.json on the orphan branch `subprocessor-watch-state`, the only
 # branch this workflow writes to. A missing state fails the run; the first run
 # is a manual dispatch with `baseline` ticked, which builds it and opens nothing.
+#
+# Upkeep (#139): on the first run on or after the 1st of each month it opens
+# "DPF check (<month>)"; once no run has succeeded for 24 hours, a failed run
+# opens one "watch is broken" issue and later ones comment on it. Keep-alive:
+# GitHub disables a public repository's scheduled workflows after 60 days
+# without repository activity, so every run re-enables this workflow through
+# the API, and a run with an unchanged state still commits to the state
+# branch once its last commit is 30 days old. The check that it worked is on
+# every DPF check issue (the workflow's state is `active`); no DPF check
+# by the 2nd of a month means the workflow has stopped.
 # Not named `check`: the production deploy guard counts only CI's job.
 name: subprocessor-watch
 
@@ -36,8 +46,10 @@ jobs:
     permissions:
       issues: write
       contents: write
+      actions: write
     env:
       STATE_BRANCH: subprocessor-watch-state
+      WATCH_ASSIGNEE: vvaz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,29 +66,54 @@ jobs:
             git show FETCH_HEAD:state.json > "$RUNNER_TEMP/state.json"
             echo "parent=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           fi
-      - name: Watch
+      # Against the 60-day auto-disable of scheduled workflows (#139); a failure here fails the run.
+      - name: Keep the workflow enabled
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/subprocessor-watch.yml/enable"
+      # Not on a baseline run, which opens nothing.
+      - name: Monthly DPF check
+        if: ${{ !cancelled() && inputs.baseline != true }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          WATCH_ASSIGNEE: vvaz
+        run: node scripts/run-subprocessor-watch.mjs --dpf-check
+      - name: Watch
+        id: watch
+        if: ${{ !cancelled() && steps.state.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
           BASELINE: ${{ inputs.baseline == true }}
         run: |
           args=(--state "$RUNNER_TEMP/state.json")
           if [ "$BASELINE" = "true" ]; then args+=(--baseline); fi
           node scripts/run-subprocessor-watch.mjs "${args[@]}"
-      # One commit on the state branch, only when the state changed (first parent: the state read above).
+      # One commit on the state branch when the state changed, or as the keep-alive once
+      # the branch's last commit is 30 days old (first parent: the state read above).
       - name: Save the state
+        if: ${{ !cancelled() && steps.watch.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PARENT: ${{ steps.state.outputs.parent }}
         run: |
           blob=$(git hash-object -w "$RUNNER_TEMP/state.json")
+          message="subprocessor-watch: state of run $GITHUB_RUN_ID"
           if [ -n "$PARENT" ] && [ "$blob" = "$(git rev-parse "$PARENT:state.json")" ]; then
-            echo "State unchanged."
-            exit 0
+            if [ $(( $(date +%s) - $(git log -1 --format=%ct "$PARENT") )) -lt $(( 30 * 86400 )) ]; then
+              echo "State unchanged."
+              exit 0
+            fi
+            message="subprocessor-watch: keep-alive, run $GITHUB_RUN_ID"
           fi
           tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
           commit=$(GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
             GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
-            git commit-tree "$tree" ${PARENT:+-p "$PARENT"} -m "subprocessor-watch: state of run $GITHUB_RUN_ID")
+            git commit-tree "$tree" ${PARENT:+-p "$PARENT"} -m "$message")
           auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$commit:refs/heads/$STATE_BRANCH"
+      # Any failed step above: after 24 hours without a successful run, the "watch is broken" issue.
+      - name: Report a broken watch
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/run-subprocessor-watch.mjs --broken

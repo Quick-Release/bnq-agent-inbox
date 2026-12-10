@@ -8,7 +8,9 @@ the [sub-processor watch](../../.github/workflows/subprocessor-watch.yml)
 pre-fills both languages on the issue it opens, so this page is the template
 and the rules, not the usual way to write one. The watch's code
 (`scripts/subprocessor-watch.ts`) holds the same text, and
-`test/subprocessor-watch.test.ts` fails if the two differ.
+`test/subprocessor-watch.test.ts` fails if the two differ. If the Data
+Privacy Framework stops covering Cloudflare, Inc., the notice is its
+[DPF variant](dpf-notice.md).
 
 ## When it is sent
 
