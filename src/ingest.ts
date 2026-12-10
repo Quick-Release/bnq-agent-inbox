@@ -7,7 +7,7 @@ import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
 import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
-import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, recordDeadLetter } from "./control.ts";
+import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readMailHold, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
@@ -31,8 +31,31 @@ const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
   "references", "auto-submitted", "list-id", "content-type",
 ]);
 
+/**
+ * The inbox a held mail was for, for its log line only: a read that never
+ * rejects, and none at all when the recipient is not ours or the read fails.
+ */
+const heldInboxId = async (message: ForwardableEmailMessage, env: Env): Promise<string | undefined> => {
+  const recipient = normaliseRecipient(message.to, env.MAIL_DOMAIN);
+  if (!recipient) return undefined;
+  try {
+    const address = await Effect.runPromise(lookupAddress(recipient.localPart).pipe(Effect.provide(ControlLayer(env.CONTROL))));
+    return address?.inbox_id;
+  } catch {
+    return undefined;
+  }
+};
+
 export const handleEmail = async (message: ForwardableEmailMessage, env: Env): Promise<void> => {
   const started = Date.now();
+  // The hold switch (#134) comes first, before anything that could reject or
+  // write. A held mail, or a failed read, throws: Email Routing answers
+  // `421 4.3.0` and the sender retries; nothing is stored or bounced.
+  if (await Effect.runPromise(readMailHold.pipe(Effect.provide(ControlLayer(env.CONTROL))))) {
+    const inboxId = await heldInboxId(message, env);
+    log("warn", "email.held", inboxId ? { inboxId } : {});
+    throw new Error("Mail is held");
+  }
   if (message.rawSize > env.INGESTION_LIMITS.sizeCapBytes) {
     log("info", "email.rejected", { reason: "size_cap" });
     message.setReject("Message too large");

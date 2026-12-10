@@ -33,6 +33,19 @@ export interface AddressRow {
   readonly over_quota: 0 | 1;
 }
 
+/**
+ * The hold switch (#134): true while an operator holds all incoming mail.
+ * The row comes from migration 0010; a missing row is an error, so `email()`
+ * fails safe and defers rather than accepting mail it was told to hold.
+ */
+export const readMailHold = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ hold_mail: 0 | 1 }>`SELECT hold_mail FROM service_settings WHERE id = 1`;
+  const row = rows[0];
+  if (!row) return yield* Effect.die(new Error("service_settings has no row"));
+  return row.hold_mail === 1;
+});
+
 /** The inbox mail to this local part goes to; none for a tombstone or a half-created inbox, so `email()` refuses it. */
 export const lookupAddress = (localPart: string) =>
   Effect.gen(function* () {

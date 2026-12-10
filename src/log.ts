@@ -110,6 +110,8 @@ export interface LogEvents {
     | Caught<InboxField & { readonly reason: "r2_write"; readonly rawSize: number }>
     | Caught<RawField & { readonly reason: "queue_send" }>;
   "email.raw-cleanup-failed": Caught<RawField>;
+  /** The hold switch is on (#134): deferred before any other step. The inbox when the recipient has one. */
+  "email.held": Warn<Partial<InboxField>>;
   // The ingest consumer and the dead-letter queue.
   "consume.inbox-deleted": Info<RawField>;
   "consume.inbox-inactive": Info<RawField & { readonly status: "active" | "paused" | "deleted" }>;

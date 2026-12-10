@@ -301,7 +301,9 @@ item links the decision ticket that settled how it is done. Steps on
 - [ ] First week after the first client mail (#100): alerts the same day and
       a 7-day daily checklist; a new hold switch (`email()` answers `421`,
       so nothing bounces) is the rollback for lost or wrong mail. After a
-      clean week, go-live is done.
+      clean week, go-live is done. The hold switch is built (#134): a D1 flag,
+      the [hold-mail runbook](../runbooks/hold-mail.md), rehearsed on
+      `skeleton`.
 
 ## Deferred (reminder issues)
 
