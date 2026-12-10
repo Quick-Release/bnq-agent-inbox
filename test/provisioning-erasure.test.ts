@@ -485,6 +485,29 @@ describe("eraseMessages by sender and the allowlist history", () => {
     expect(await policyHistoryOf(inbox.id)).toEqual(erasedHistory);
   });
 
+  it("erases a match in the middle of a row at its own position, and re-applies it there", async () => {
+    const org = freshOrganization();
+    const inboxId = inboxIdOf(await org.createInbox(`erase-${crypto.randomUUID().slice(0, 8)}`));
+    ok(await org.addAllowlistEntries(inboxId, ["zulu@outside.test", SENDER, "alpha@outside.test"]));
+    const original = await policyHistoryOf(inboxId);
+    const [{ id: changeId }] = original as [PolicyHistoryRow];
+    expect(original.map(({ change }) => change)).toEqual([{ kind: "add", entries: ["alpha@outside.test", SENDER, "zulu@outside.test"] }]);
+
+    expect(ok(await erasureOf(org.organizationId).eraseMessages({ inboxId, sender: SENDER })))
+      .toMatchObject({ erased: 0, allowlistEntriesErased: 1 });
+
+    const erasedChange = { kind: "add", entries: ["alpha@outside.test", "<erased>", "zulu@outside.test"] };
+    expect((await policyHistoryOf(inboxId)).map(({ change }) => change)).toEqual([erasedChange]);
+    expect(await ledgerContentsOf(inboxId)).toEqual([{ kind: "allowlist", messageIds: [], entries: [[changeId, 1]] }]);
+
+    // A restore brings the address back; the ledger's pair erases it at position 1 again.
+    await runInDurableObject(env.INBOX.getByName(inboxId), (_instance, state) => {
+      state.storage.sql.exec("UPDATE sender_policy_changes SET change = ? WHERE id = ?", JSON.stringify(original[0]!.change), changeId);
+    });
+    expect(await inboxStub(env, inboxId).redactPolicyEntries([[changeId, 1]])).toBe(1);
+    expect((await policyHistoryOf(inboxId)).map(({ change }) => change)).toEqual([erasedChange]);
+  });
+
   it("never redacts on an erasure by ids", async () => {
     const inbox = await erasableInbox();
     const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Jane", "Body"));

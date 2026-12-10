@@ -51,15 +51,59 @@ Run every command on `skeleton` first.
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
      --command "SELECT at, organization_id, inbox_id, kind, message_ids, entries FROM erasure_ledger ORDER BY id" \
      > ledger-export.json
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
+     --command "SELECT hash, created_at, name, applied_at FROM __alchemy_migrations ORDER BY id" \
+     > migrations-export.json
    ```
 
-   Check the file holds the newest entries you expect before going on.
+   Check the ledger file holds the newest entries you expect before going
+   on. The second file is Alchemy's record of the applied migrations, which
+   the restore rolls back too (step 3).
 
 3. **Restore** to the chosen time (RFC 3339, within the last 30 days):
 
    ```sh
    npx wrangler d1 time-travel restore bnq-agent-inbox-<stage>-control --timestamp=<RFC 3339 time>
    ```
+
+   **Then bring the schema forward before anything else.** A restore point
+   before a migration brings back the older schema, and the Worker, still
+   deployed, expects the new one; the ledger inserts of step 4 fail on it
+   too (`table erasure_ledger has no column named entries` before
+   `0011_erasure_ledger_allowlist.sql`). A redeploy does not fix it: Alchemy
+   decides whether to migrate from its own state, which the restore did not
+   touch. Check:
+
+   ```sh
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
+     --command "SELECT name FROM __alchemy_migrations ORDER BY id" > migrations-now.json
+   jq -r '.[0].results[].name' migrations-export.json > applied-before.txt
+   jq -r '.[0].results[].name' migrations-now.json > applied-now.txt
+   comm -23 applied-before.txt applied-now.txt
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
+     --command "SELECT name FROM pragma_table_info('erasure_ledger') WHERE name = 'entries'"
+   ```
+
+   If `comm` prints nothing and the last command returns `entries`, the
+   schema is current: go to step 4. Otherwise, for each name `comm`
+   printed, oldest first, a reviewed step: read the migration file of that
+   name in `migrations/control/` (from a checkout of the deployed commit),
+   run it, and put back its exported record row so a later deploy does not
+   run it a second time:
+
+   ```sh
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote \
+     --file <checkout>/migrations/control/<name>.sql
+   jq -r --arg name '<name>' 'def lit: if . == null then "NULL" elif type == "number" then tostring else "\u0027\(.)\u0027" end;
+     .[0].results[] | select(.name == $name)
+     | "INSERT INTO __alchemy_migrations (hash, created_at, name, applied_at) VALUES (\(.hash | lit), \(.created_at | lit), \(.name | lit), \(.applied_at | lit));"' \
+     migrations-export.json > migration-record.sql
+   npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --file migration-record.sql
+   ```
+
+   If the file's name does not match the recorded name exactly, stop and
+   find the file by its content before running anything. Check again with
+   the commands above before going on.
 
 4. **Put the lost ledger entries back.** Every exported entry at or after the
    restore point (`at` is in milliseconds) is missing now. Generate the
@@ -68,15 +112,19 @@ Run every command on `skeleton` first.
    ```sh
    SINCE=<restore point in epoch milliseconds>
    jq -r --argjson since "$SINCE" '.[0].results[] | select(.at >= $since)
+     | if ([.organization_id, .inbox_id, .kind, .message_ids, .entries] | map(tostring) | join("") | test("\u0027"))
+       then error("a value holds a quote: stop and write this insert by hand") else . end
+     | .entries //= "[]"
      | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027, \u0027\(.entries)\u0027);"' \
      ledger-export.json > ledger-reapply.sql
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --file ledger-reapply.sql
    ```
 
    (`\u0027` is a single quote, kept out of the shell's quoting.) The values
-   are ids, entry kinds, JSON arrays of UUIDs and JSON arrays of
-   `[changeId, position]` number pairs, so none holds a quote;
-   read `ledger-reapply.sql` before running it anyway.
+   are ids, entry kinds, JSON arrays of UUIDs (`message`) and JSON arrays of
+   `[changeId, position]` number pairs (`allowlist`), so none holds a quote,
+   and the generator stops if one does; read `ledger-reapply.sql` before
+   running it anyway.
 
 5. **Re-apply each `inbox` entry** from step 4 (rule 2), straight after the
    restore. The inbox's Durable Object and R2 objects were not restored, but
@@ -144,8 +192,8 @@ Run every command on `skeleton` first.
    each such organization, from the support records.
 
 8. Check `getInbox` (through Banquinha) shows `purgedAt` for every inbox from
-   step 5, revoke the token, delete `ledger-export.json` and
-   `ledger-reapply.sql`.
+   step 5, revoke the token, and delete the directory's files
+   (`ledger-export.json`, `ledger-reapply.sql`, the migration exports).
 
 ## Durable Object restore
 
