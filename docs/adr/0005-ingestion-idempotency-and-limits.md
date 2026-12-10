@@ -19,6 +19,14 @@ Inbound messages can be up to 25 MiB; an isolate has 128 MB of memory.
 ## Decision
 
 **In `email()` (before any write):**
+0. **Amended by the go-live spec (#129, built in #134):** read the hold
+   switch first, before the size cap, the lookup and the rate limit. While
+   an operator holds mail (`hold_mail` in the one-row `service_settings`
+   table in D1, flipped with `wrangler d1 execute`, never by a deploy),
+   `email()` logs `email.held` and throws, so every sender gets
+   `421 4.3.0` and retries; nothing is stored or rejected. A failed read
+   throws too. The flag costs one indexed D1 read per mail; a held mail
+   costs a second, the address lookup that names its inbox in the log. Runbook: [hold-mail.md](../runbooks/hold-mail.md).
 1. Normalise `message.to`, look up the inbox in D1. Unknown, paused or deleted
    → `setReject()` with one generic reason.
 2. Check the sender policy that can be decided from the envelope and headers

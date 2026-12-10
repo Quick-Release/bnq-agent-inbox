@@ -10,7 +10,7 @@ import worker from "../src/index.ts";
 import { newToken } from "../src/token.ts";
 import { actableInbox, sendWith, stateRequest } from "./agent-act-helpers.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
-import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail } from "./mail-test-helpers.ts";
+import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail, setHoldMail } from "./mail-test-helpers.ts";
 import { callTool } from "./mcp-test-helpers.ts";
 import { orgA } from "./provisioning-test-helpers.ts";
 
@@ -102,6 +102,22 @@ describe("mail log events", () => {
         level: "error",
         entry: { event: "email.deferred", inboxId, reason: "r2_write", rawSize: expect.any(Number), error: { name: "Error", message: "R2 unavailable" } },
       },
+    ]);
+  });
+
+  it("logs a held mail at warn with its inbox, or nothing when the recipient is not ours", async () => {
+    const inboxId = await createAllowlistedInbox(orgA, "log-held");
+    await setHoldMail(true);
+    try {
+      for (const to of ["log-held@example.test", "nobody-here@example.test"]) {
+        await expect(worker.email(fakeEmail(to, authenticatedMime(to, "Hi", "hi")).message, env)).rejects.toThrow("Mail is held");
+      }
+    } finally {
+      await setHoldMail(false);
+    }
+    expect(events("email.held")).toEqual([
+      { level: "warn", entry: { event: "email.held", inboxId } },
+      { level: "warn", entry: { event: "email.held" } },
     ]);
   });
 

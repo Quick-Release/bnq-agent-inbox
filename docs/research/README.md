@@ -301,7 +301,9 @@ item links the decision ticket that settled how it is done. Steps on
 - [ ] First week after the first client mail (#100): alerts the same day and
       a 7-day daily checklist; a new hold switch (`email()` answers `421`,
       so nothing bounces) is the rollback for lost or wrong mail. After a
-      clean week, go-live is done.
+      clean week, go-live is done. The hold switch is built (#134): a D1 flag,
+      the [hold-mail runbook](../runbooks/hold-mail.md), rehearsed on
+      `skeleton`.
 
 ## Deferred (reminder issues)
 
@@ -409,3 +411,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-10 | Log minimisation built (#130): `redactQueryString` on for both stages, Traces pinned off, head sampling 1, in `observability.ts` with a per-stage test; ADR 0011's counsel line reworded per #114 E1. Deployed to `skeleton`: live settings confirmed, a search's `q` and `from=` absent from Workers Logs | (this commit) |
 | 2026-12-10 | `skeleton` drops its Monitors (#131): a `monitors` stage flag (production on, `skeleton` off) through `stageMonitors`, Workers Issues kept on every stage; the per-stage limit test replaced by one that sums every stage's Monitors against `ACCOUNT_MONITOR_LIMIT`; feature 13's limit paragraph rewritten. Deployed to `skeleton` (plan: 5 Monitor deletes, all else noop); the account shows 0 custom-analytics policies and `skeleton`'s Issues policy is still on. Deploy token revoked | (this commit) |
 | 2026-12-10 | `catchAll` stage flag built (#132): `skeleton` on, production off until the cutover (#95) sets it, through `stageCatchAll` in `catch-all.ts`, tested both ways. `alchemy plan` of `skeleton`: no changes (`[CatchAll] noop`); with the flag briefly off, `[CatchAll] delete` only. Not deployed (nothing to change). Plan token revoked | (this commit) |
+| 2026-12-10 | Hold switch built (#134): `hold_mail` in a one-row `service_settings` table (migration 0010), read first in `email()`; while on, `email.held` and a throw (`421`). [Runbook](../runbooks/hold-mail.md), ADR 0005 step 0, glossary. Deployed to `skeleton` and rehearsed: a test mail got `421` three times while held and was stored at the first retry after release (about 9 min). Tokens revoked | (this commit) |
