@@ -82,7 +82,8 @@ stage name. Each row has the mail domain, the agent hostname, the resource
 prefix, whether the stack onboards a test sending subdomain, whether the
 release guard applies, whether the stage deploys the Monitors (#131;
 feature 13), and whether the stack points the zone's catch-all at the Worker
-(#132). Every stage redacts the query string (`redactQueryString`, #130):
+(#132). Every stage redacts the query string; it is pinned in the Worker's
+observability block (`observability.ts`), not set per stage (#130):
 
 | Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard | Monitors | Catch-all |
 | --- | --- | --- | --- | --- | --- | --- | --- |
