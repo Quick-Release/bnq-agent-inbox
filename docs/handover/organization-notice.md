@@ -110,8 +110,9 @@ can, and never while support is signed in as them.
   erased message, so you can tell them, or the person, as the law asks.
 - **What erasure does not reach:** mentions of the person inside other
   messages, or in your agents' decisions about other messages; their address
-  on your allowlist (remove it yourself; the allowlist's change history keeps
-  it while the inbox exists); and the service's logs and mail-routing records,
+  on your allowlist (remove it yourself, if you want to block them; an
+  erasure by sender replaces it in the allowlist's change history); and the
+  service's logs and mail-routing records,
   which hold sender and recipient addresses (the routing records also the
   subject) and expire on their own within 31 days.
 - **A copy of the mail itself:** ask our support; we send you the raw

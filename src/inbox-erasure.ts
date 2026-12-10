@@ -8,10 +8,14 @@
  * envelope sender and the `From:` author (`author_mailbox`, stored lower-case
  * when the `From:` field holds a single mailbox). The match reads the whole
  * inbox: there is no index on either address, and the lookup is rare.
+ *
+ * An erasure by sender also clears that address from the allowlist history
+ * (`sender_policy_changes`), entry by entry; see `redactPolicyHistory`.
  */
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AgentState } from "./message-view.ts";
+import { normaliseAllowlistEntry } from "./sender-policy.ts";
 
 export type FoundMessageKind = "delivered" | "quarantined" | "stub";
 
@@ -114,4 +118,51 @@ export const clearAuditLabels = Effect.fnUntraced(function* (ids: ReadonlyArray<
   yield* sql`UPDATE act_audit
     SET details = json_set(details, '$.labels_added', json('[]'), '$.labels_removed', json('[]'))
     WHERE ${idIn(sql, "message_id", ids)} AND json_type(details, '$.labels_added') IS NOT NULL`;
+});
+
+/** What an erased allowlist-history entry reads. */
+export const ERASED_ENTRY = "<erased>";
+
+/**
+ * One allowlist-history entry: the policy change's id and the entry's
+ * position in its list. The erasure ledger holds these, never the address.
+ */
+export type PolicyEntryRef = readonly [changeId: number, position: number];
+
+/**
+ * Replaces each given history entry with `<erased>` in place, leaving the
+ * row's other entries, the list's length and order, and the rest of the row.
+ * Refs that name no entry, or one already erased, change nothing. Returns
+ * how many entries it erased.
+ */
+export const redactPolicyEntries = Effect.fnUntraced(function* (refs: ReadonlyArray<PolicyEntryRef>) {
+  const sql = yield* SqlClient.SqlClient;
+  let redacted = 0;
+  for (const [changeId, position] of refs) {
+    const path = `$.entries[${position}]`;
+    const changed = yield* sql<{ id: number }>`UPDATE sender_policy_changes SET change = json_replace(change, ${path}, ${ERASED_ENTRY})
+      WHERE id = ${changeId} AND json_type(change, ${path}) = 'text' AND json_extract(change, ${path}) != ${ERASED_ENTRY}
+      RETURNING id`;
+    redacted += changed.length;
+  }
+  return redacted;
+});
+
+/**
+ * Erases one sender's address from the allowlist history (ADR 0010). The
+ * sender is normalised as allowlist entries are (lower-case, nothing else)
+ * and compared exactly: a `+tag` address is another entry, and a domain entry
+ * never matches. The current allowlist is untouched. Idempotent; returns the
+ * entries it erased.
+ */
+export const redactPolicyHistory = Effect.fnUntraced(function* (sender: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const address = normaliseAllowlistEntry(sender);
+  if (address === undefined || !address.includes("@")) return [];
+  const rows = yield* sql<{ id: number; position: number }>`SELECT c.id AS id, entry.key AS position
+    FROM sender_policy_changes c, json_each(c.change, '$.entries') entry
+    WHERE entry.value = ${address} ORDER BY c.id, entry.key`;
+  const refs = rows.map(({ id, position }): PolicyEntryRef => [id, position]);
+  yield* redactPolicyEntries(refs);
+  return refs;
 });

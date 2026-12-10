@@ -42,8 +42,8 @@ import {
 import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import {
-  clearAuditLabels, erasableMessages, findBySender, readersOf,
-  type ErasureTarget, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+  clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory,
+  type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { utf8Prefix } from "./text.ts";
@@ -333,6 +333,8 @@ export interface MaintenanceResult {
 const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
 /** The readers of the unrecorded ids: their access records went with the messages. */
 const UNRECORDED_READERS_KEY = "erasure.unrecorded-readers";
+/** Allowlist-history entries erased but not yet confirmed in the erasure ledger. */
+const UNRECORDED_POLICY_ENTRIES_KEY = "erasure.unrecorded-allowlist";
 
 export interface ErasureResult {
   readonly erased: number;
@@ -343,6 +345,10 @@ export interface ErasureResult {
   readonly readers: ReadonlyArray<MessageReader>;
   /** Erased ids not yet confirmed in the erasure ledger, this call's included. */
   readonly unrecorded: ReadonlyArray<string>;
+  /** Allowlist-history entries this call erased: by sender only. */
+  readonly allowlistEntriesErased: number;
+  /** Erased allowlist-history entries not yet confirmed in the erasure ledger, this call's included. */
+  readonly unrecordedPolicyEntries: ReadonlyArray<PolicyEntryRef>;
   readonly quota: QuotaState;
 }
 
@@ -1681,12 +1687,16 @@ export class InboxDO extends DurableObject<Env> {
    * Erases at most `batch` messages (ADR 0010) in one transaction: captures
    * their readers, clears label names in their act-audit rows, then deletes
    * them through `deleteMessages`; the cleanup alarm deletes their R2 content.
+   * By sender, the same transaction also erases that address from the
+   * allowlist history (`redactPolicyHistory`), on every call, even when the
+   * sender has no messages left; the current allowlist entry stays.
    *
-   * The erased ids and their readers are also kept here until
-   * `erasuresRecorded` confirms the ledger holds them, and `unrecorded` and
-   * `readers` return every id and reader so kept: a repeated by-sender call
-   * resolves to no ids, and the access records are gone, so without this a
-   * failed ledger write would lose both for good.
+   * The erased ids, their readers and the erased history entries are also
+   * kept here until `erasuresRecorded` confirms the ledger holds them, and
+   * `unrecorded`, `readers` and `unrecordedPolicyEntries` return everything
+   * so kept: a repeated by-sender call resolves to no ids and no entries, and
+   * the access records are gone, so without this a failed ledger write would
+   * lose them for good.
    */
   eraseMessages(target: ErasureTarget, batch: number, quota: IngestionLimits["storageQuota"]): Promise<ErasureResult> {
     const storage = this.ctx.storage;
@@ -1699,26 +1709,59 @@ export class InboxDO extends DurableObject<Env> {
         yield* clearAuditLabels(ids);
         const erased = yield* deleteMessages(ids, recheckAt);
         if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const policyEntries = "sender" in target ? yield* redactPolicyHistory(target.sender) : [];
         const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
         const readers = [...storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [], ...newReaders];
+        const unrecordedPolicyEntries = [
+          ...storage.kv.get<ReadonlyArray<PolicyEntryRef>>(UNRECORDED_POLICY_ENTRIES_KEY) ?? [], ...policyEntries,
+        ];
         if (ids.length > 0) storage.kv.put(UNRECORDED_ERASURES_KEY, unrecorded);
         if (newReaders.length > 0) storage.kv.put(UNRECORDED_READERS_KEY, readers);
-        return { erased, skipped, more, readers, unrecorded, quota: yield* refreshQuotaState(quota) };
+        if (policyEntries.length > 0) storage.kv.put(UNRECORDED_POLICY_ENTRIES_KEY, unrecordedPolicyEntries);
+        return {
+          erased, skipped, more, readers, unrecorded,
+          allowlistEntriesErased: policyEntries.length, unrecordedPolicyEntries,
+          quota: yield* refreshQuotaState(quota),
+        };
       }));
     }));
   }
 
-  /** The erasure ledger now holds these ids. */
-  erasuresRecorded(ids: ReadonlyArray<string>): void {
+  /** The erasure ledger now holds these ids and allowlist-history entries. */
+  erasuresRecorded(ids: ReadonlyArray<string>, policyEntries: ReadonlyArray<PolicyEntryRef> = []): void {
     this.#assertProvisioned();
+    const kv = this.ctx.storage.kv;
+    /** Keeps only the values under `key` that `keep` accepts; no key once none is left. */
+    const keepUnrecorded = <T>(key: string, keep: (value: T) => boolean) => {
+      const left = (kv.get<ReadonlyArray<T>>(key) ?? []).filter(keep);
+      if (left.length > 0) kv.put(key, left);
+      else kv.delete(key);
+    };
     const recorded = new Set(ids);
-    const left = (this.ctx.storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? []).filter((id) => !recorded.has(id));
-    if (left.length > 0) this.ctx.storage.kv.put(UNRECORDED_ERASURES_KEY, left);
-    else this.ctx.storage.kv.delete(UNRECORDED_ERASURES_KEY);
-    const readersLeft = (this.ctx.storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [])
-      .filter(({ messageId }) => !recorded.has(messageId));
-    if (readersLeft.length > 0) this.ctx.storage.kv.put(UNRECORDED_READERS_KEY, readersLeft);
-    else this.ctx.storage.kv.delete(UNRECORDED_READERS_KEY);
+    const pairKey = ([changeId, position]: PolicyEntryRef) => `${changeId}:${position}`;
+    const recordedEntries = new Set(policyEntries.map(pairKey));
+    keepUnrecorded<string>(UNRECORDED_ERASURES_KEY, (id) => !recorded.has(id));
+    keepUnrecorded<MessageReader>(UNRECORDED_READERS_KEY, ({ messageId }) => !recorded.has(messageId));
+    keepUnrecorded<PolicyEntryRef>(UNRECORDED_POLICY_ENTRIES_KEY, (ref) => !recordedEntries.has(pairKey(ref)));
+  }
+
+  /**
+   * Re-applies the erasure ledger's `allowlist` entries after a restore of
+   * this object (ADR 0010, docs/runbooks/point-in-time-restore.md): each
+   * `[changeId, position]` entry of the allowlist history becomes `<erased>`
+   * again. Called only by the reviewed change a restore needs; Banquinha has
+   * no method for it. Idempotent; returns how many entries it erased.
+   */
+  redactPolicyEntries(refs: ReadonlyArray<PolicyEntryRef>): Promise<number> {
+    for (const ref of refs) {
+      if (!Array.isArray(ref) || ref.length !== 2 || !ref.every((n) => Number.isSafeInteger(n) && n >= 0)) {
+        throw new TypeError("each entry is a [changeId, position] pair of non-negative integers");
+      }
+    }
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(redactPolicyEntries(refs));
+    }));
   }
 
   /**

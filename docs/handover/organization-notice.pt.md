@@ -111,8 +111,9 @@ conta deles.
   apagada, para que os possa informar, ou à pessoa, como a lei exige.
 - **O que a eliminação não alcança:** menções à pessoa dentro de outras
   mensagens, ou nas decisões dos seus agentes sobre outras mensagens; o
-  endereço dela na lista de autorizados (retire-o você; o histórico de
-  alterações da lista guarda-o enquanto a caixa existir); e os registos do
+  endereço dela na lista de autorizados (retire-o você, se a quiser
+  bloquear; um apagamento por remetente substitui-o no histórico de
+  alterações da lista); e os registos do
   serviço e do encaminhamento de correio, que guardam os endereços de
   remetente e destinatário (os do encaminhamento também o assunto) e expiram
   por si em 31 dias.
