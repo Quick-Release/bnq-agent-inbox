@@ -1,6 +1,7 @@
 /**
  * The stage's alerts (ADR 0011): Monitors (`CustomAlert`) on Workers Logs
- * (`logs.workersLogs`), declared in `alchemy.run.ts` the same on every stage.
+ * (`logs.workersLogs`), declared in `alchemy.run.ts` on the stages whose
+ * `monitors` flag is on (`stageMonitors`, #131).
  * Only Workers Logs: on `skeleton` (2026-12-09, #72) Monitors on
  * `events.queuesMessages` and `events.workersInvocations` never fired, though
  * their queries found the rows, while Monitors on Workers Logs did.

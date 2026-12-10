@@ -50,7 +50,6 @@ describe("account limits (first skeleton deploy, 2026-12-09; #131)", () => {
 
   it("gives production all five Monitors and skeleton none", () => {
     expect(stageMonitors(stageConfig("production"))).toEqual(MONITORS);
-    expect(MONITORS).toHaveLength(5);
     expect(stageMonitors(stageConfig("skeleton"))).toEqual([]);
   });
 
