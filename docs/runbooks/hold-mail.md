@@ -78,4 +78,17 @@ missing, put it back with
 
 ## Rehearsal
 
-Rehearsed on `skeleton` on 2026-12-10 (#134).
+Rehearsed on `skeleton` on 2026-12-10 (#134), with a token that had only
+`D1 Write`:
+
+1. Hold on at 11:25 UTC (`"changes": 1`, `hold_mail` 1).
+2. A test mail to `smoke-inbox@quickcloud.dev` through Email Sending was
+   tried at 11:25:27, 11:25:39 and 11:26:49. `emailSendingAdaptive` showed
+   each as `deliveryFailed` with `421 4.3.0 Upstream error`; Workers Logs
+   showed an `email.held` with only the inbox id each time, and nothing
+   stored. `skeleton`'s own alert mail to `alerts-agent@quickcloud.dev` was
+   held the same way.
+3. Hold off at 11:29:03.
+4. The sender's next retry came at 11:37:50, about 9 minutes after the
+   release: `email.accepted` and `consume.stored`. The held alert mail was
+   stored at 11:37:34.
