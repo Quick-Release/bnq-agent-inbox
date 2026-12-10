@@ -21,10 +21,17 @@ caller for a test, delete it afterwards through the API.
 
   Run that under `sigillo run` with the deploy token as
   `CLOUDFLARE_API_TOKEN`, as a script file: a `$(…)` inside `--command`
-  may not expand. A new deploy answers `401` for 10 to 20 seconds, edge by
-  edge, before every edge has the new hash: wait until a request with the
-  key gets something other than `401`, then 10 seconds more. A check that
-  started early fails on its first call, before any change.
+  may not expand.
+
+  A new deploy is not on every edge at once. For 10 to 20 seconds some edges
+  answer `401` (the old hash). Then, for minutes on 2026-12-10, some
+  answered a Cloudflare error page instead of running the caller: `404`
+  "Page not found" (code 1472), once a `500`. That happened even after three
+  good answers in a row. So:
+  - wait until a request with the key gets the caller's own `400` (no
+    method) three times in a row;
+  - call through `rpc.mjs`, which retries an error page (not JSON) with the
+    same `requestId`, so a create is never repeated.
 - `setup.mjs [localPart]`: inbox (or `INBOX_ID` to reuse one), a read-only and
   a read+act principal with grants, one credential each; tokens go to Sigillo
   `dev` as `AGENT_API_SMOKE_READER_TOKEN` and `AGENT_API_SMOKE_ACTOR_TOKEN`.
