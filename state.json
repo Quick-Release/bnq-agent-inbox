@@ -1,0 +1,207 @@
+{
+  "seen": [
+    "130L8UeOhaBg2UDFpUtDJA",
+    "1MWlJz9awOA9NnjgdAEbHF",
+    "1kqRG8q2Nyj4TXOq53njIV",
+    "33BRrZXybVAcNkuM4Mu0Zm",
+    "3DbCGJ81AvJYMwC0doLCtB",
+    "3XhZUtmtsM5xxfUylIgHv1",
+    "3aApiTRixeR11uBXBVdjez",
+    "3l6PinBEFc39eqk0XlAQRS",
+    "3olOrKPXXBvAxQ7NyMu8rp",
+    "5jaza8eJa0eNLoykJlR0qS",
+    "5riefcNlaUj3uzhLEA7cfs",
+    "72K3PmlMl8XhNiSlNsfIAX",
+    "734e4c09-667e-4e4f-baab-9b8a88e2b97b",
+    "7BCpvpw4Ln2DzuTyauD2b8",
+    "nnzKasHW4qHgV5nwZuOIq",
+    "x8j4S2gJNrNk4VZ8r1cCi"
+  ],
+  "rows": {
+    "services": [
+      {
+        "name": "Amazon Web Services (AWS)",
+        "activity": "Cloudflare Email Security (formerly Area 1)",
+        "location": "United States, European Economic Area"
+      },
+      {
+        "name": "Anthropic PBC",
+        "activity": "AI Gateway",
+        "location": "United States"
+      },
+      {
+        "name": "Area 1 Security, LLC",
+        "activity": "",
+        "location": "United States"
+      },
+      {
+        "name": "Cloudflare (Canada) Information Technology Co., Ltd.",
+        "activity": "",
+        "location": "Canada"
+      },
+      {
+        "name": "Cloudflare Australia Pty Ltd",
+        "activity": "",
+        "location": "Australia"
+      },
+      {
+        "name": "Cloudflare Capability Center (India) Private Limited",
+        "activity": "",
+        "location": "India"
+      },
+      {
+        "name": "Cloudflare France SAS",
+        "activity": "",
+        "location": "France"
+      },
+      {
+        "name": "Cloudflare Germany GmbH",
+        "activity": "",
+        "location": "Germany"
+      },
+      {
+        "name": "Cloudflare India Private Limited (for India customers only)",
+        "activity": "",
+        "location": "India"
+      },
+      {
+        "name": "Cloudflare Japan K.K.",
+        "activity": "",
+        "location": "Japan"
+      },
+      {
+        "name": "Cloudflare Korea LLC",
+        "activity": "",
+        "location": "South Korea"
+      },
+      {
+        "name": "Cloudflare Ltd.",
+        "activity": "",
+        "location": "United Kingdom"
+      },
+      {
+        "name": "Cloudflare Malaysia Sdn. Bhd.",
+        "activity": "",
+        "location": "Malaysia"
+      },
+      {
+        "name": "Cloudflare Mexico S. de R.L de C.V.",
+        "activity": "",
+        "location": "Mexico"
+      },
+      {
+        "name": "Cloudflare Middle East FZ-LLC",
+        "activity": "",
+        "location": "Dubai, U.A.E."
+      },
+      {
+        "name": "Cloudflare Netherlands B.V.",
+        "activity": "",
+        "location": "Netherlands"
+      },
+      {
+        "name": "Cloudflare Portugal, Unipessoal Lda.",
+        "activity": "",
+        "location": "Portugal"
+      },
+      {
+        "name": "Cloudflare Pte. Ltd.",
+        "activity": "",
+        "location": "Singapore"
+      },
+      {
+        "name": "Cloudflare Sweden AB",
+        "activity": "",
+        "location": "Sweden"
+      },
+      {
+        "name": "Cloudflare Switzerland GmbH",
+        "activity": "",
+        "location": "Switzerland"
+      },
+      {
+        "name": "CoreWeave, Inc.",
+        "activity": "Workers AI",
+        "location": "United States"
+      },
+      {
+        "name": "Google LLC",
+        "activity": "Cloudflare Developer Platform, Cloudflare Zero Trust and AI Gateway",
+        "location": "European Economic Area, United States, Australia, India"
+      },
+      {
+        "name": "Groq, Inc.",
+        "activity": "AI Gateway",
+        "location": "United States"
+      },
+      {
+        "name": "Nebius BV",
+        "activity": "Workers AI",
+        "location": "England"
+      },
+      {
+        "name": "OpenAI, Inc.",
+        "activity": "AI Gateway",
+        "location": "OpenAI operates servers globally using the cloud infrastructure providers as described here."
+      },
+      {
+        "name": "Oracle America, Inc.",
+        "activity": "Cloudflare Developer Platform and Cache Reserve",
+        "location": "United States, European Economic Area, UK, Japan, Australia, Canada, Singapore"
+      },
+      {
+        "name": "Salesforce, Inc.",
+        "activity": "Customer support and account management",
+        "location": "United States"
+      },
+      {
+        "name": "Slack Technologies, Inc.",
+        "activity": "Customer support communications",
+        "location": "United States"
+      },
+      {
+        "name": "X.AI Corp.",
+        "activity": "AI Gateway",
+        "location": "United States"
+      },
+      {
+        "name": "Zendesk, Inc.",
+        "activity": "Customer support and account management",
+        "location": "Zendesk operates servers globally using Amazon Web Services (AWS) as described here. Current hosting locations are the United States, the European Economic Area, Japan, and Australia"
+      }
+    ],
+    "professional": [
+      {
+        "name": "Accenture (UK) Limited",
+        "activity": "Professional services for EMEA",
+        "location": "United Kingdom"
+      },
+      {
+        "name": "Accenture LLP",
+        "activity": "Professional services for AMER and EMEA",
+        "location": "United States"
+      },
+      {
+        "name": "GlobalDots International Ltd.",
+        "activity": "Professional services for AMER and EMEA",
+        "location": "Cyprus"
+      },
+      {
+        "name": "Novacoast, Inc.",
+        "activity": "Professional services for AMER",
+        "location": "United States"
+      },
+      {
+        "name": "Techdirect Pte. Ltd.",
+        "activity": "Professional services for APJC",
+        "location": "Singapore"
+      },
+      {
+        "name": "Trantor, Inc.",
+        "activity": "Professional services for AMER and EMEA",
+        "location": "United States, India"
+      }
+    ]
+  },
+  "alerts": []
+}
