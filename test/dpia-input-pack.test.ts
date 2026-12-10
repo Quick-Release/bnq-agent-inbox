@@ -14,21 +14,13 @@ import packPt from "../docs/handover/dpia-input-pack.pt.md?raw";
 import notice from "../docs/handover/organization-notice.md?raw";
 import noticePt from "../docs/handover/organization-notice.pt.md?raw";
 import sheet from "../docs/data-protection/processing-facts-sheet.md?raw";
+import { section } from "./markdown-helpers.ts";
 
 /** The text the organization receives: everything below the first rule, on one line. */
 const body = (text: string) => {
   const at = text.indexOf("\n---\n");
   if (at < 0) throw new Error("no rule before the pack itself");
   return text.slice(at + 5).replace(/\s+/g, " ");
-};
-
-/** The section of a Markdown text from a heading to the next heading of its level or higher. */
-const section = (text: string, heading: string) => {
-  const at = text.indexOf(`\n${heading}\n`);
-  if (at < 0) throw new Error(`no heading ${heading}`);
-  const level = heading.match(/^#+/)?.[0].length ?? 2;
-  const next = text.slice(at + heading.length + 2).search(new RegExp(`\\n#{1,${level}} `));
-  return next < 0 ? text.slice(at) : text.slice(at, at + heading.length + 2 + next);
 };
 
 /** Each English duration, as "<n> <unit>" with the unit singular: "30 day", "48 hour". */

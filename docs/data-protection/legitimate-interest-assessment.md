@@ -25,13 +25,14 @@ stated and real now; (2) the processing is necessary for it, with no less
 intrusive way that works as well; (3) the interest is not overridden by the
 data subjects' interests, rights and freedoms, taking into account their
 reasonable expectations and the safeguards in place. The facts are the
-[processing facts sheet](processing-facts-sheet.md)'s and the code's; where
-this file states a period, `test/legitimate-interest-assessment.test.ts`
-checks it against the code or config that sets it.
+[processing facts sheet](processing-facts-sheet.md)'s and the code's.
+`test/legitimate-interest-assessment.test.ts` checks that each processing
+goes through the three steps, and checks the IP block's 60 seconds and the
+control audit's 365 days against the code and config that set them.
 
 **Review.** Again when any of these processings changes (data, period,
 recipients), when counsel answers, and before the service reaches
-large-scale, regular processing (the trigger the controller record sets for
+large-scale, regular monitoring (the trigger the controller record sets for
 the Art. 37(1) assessment).
 
 ## Change history
@@ -53,13 +54,15 @@ events about it (`agent_auth_failed`, `agent_auth_blocked`) carry no IP.
 Data subjects: whoever calls the agent API, mostly the organizations' agent
 operators, or anyone presenting a bad token.
 
-**1. Legitimate interest.** Keeping the agent API secure: stopping guessing
-of credentials and keeping failed requests from exhausting the database that
-holds the organizations' mail metadata. Recital 49 names ensuring network
-and information security, including preventing unauthorised access, as a
-legitimate interest. It is also part of the Provider's own duty as processor
-to secure the processing (Art. 32, DPA Annex II, "repeated failed
-authentication from an IP address is blocked").
+**1. Legitimate interest.** The Provider's own interest in keeping its
+service secure: stopping guessing of credentials, and keeping failed
+requests from exhausting the database that serves every organization at
+once. Recital 49 names ensuring network and information security, including
+preventing unauthorised access, as a legitimate interest. The block is
+described to organizations among the service's measures (DPA Annex II,
+"repeated failed authentication from an IP address is blocked"), but it
+protects the service as a whole, not one organization's processing: a
+failed caller has, by definition, no organization.
 
 **2. Necessity.** A block must be keyed on something the attacker presents
 before it authenticates; the client IP is the only such key. A credential
@@ -102,21 +105,22 @@ report no longer helps with either.
 
 **3. Balancing.** A reporter writes to the Provider to have something done
 and expects the report to be kept and acted on. A person named in a report
-did not choose to be, and a report can be wrong; the follow-up therefore
-goes to the organization that controls the inbox concerned and does not
-publish or pass on the report beyond what stopping the misuse needs. Access
-is limited to the co-founders (M03). **Outcome:** the interest is not
-overridden.
+did not choose to be, and a report can be wrong; this weighs against
+keeping reports beyond their follow-up, which is why the period is one
+year and not open-ended. Reports are kept privately, outside this
+repository (M02), and are used for nothing but their follow-up.
+**Outcome:** the interest is not overridden.
 
 ## T05. Address tombstones after termination
 
 **Processing.** When an organization's agreement ends, the Provider deletes
-its inboxes (DPA Clause S6(c)) but keeps, for good, the local part of each
-deleted inbox's address (`<name>` in `<name>@bnq.pt`) as a **tombstone**, so
+its inboxes (DPA Clause S6(c)) but keeps the local part of each deleted
+inbox's address (`<name>` in `<name>@bnq.pt`) as a **tombstone**, **kept for
+good**, so
 that the address is never given to anyone else (DPA Clause S6(f), ADR 0001,
-ADR 0005). Beside the local part, only the inbox row stays (ids, status,
-times, retention period, an empty purpose); the mail and everything the
-inbox held are purged. Mail to a tombstoned
+ADR 0005). The mail and everything the inbox held are purged; the inbox
+row that also stays (ids, status, times, retention period, an empty
+purpose) is covered by Clause S6(e), not by this test. Mail to a tombstoned
 address is refused with the same generic reason as an unknown address.
 Data subjects: a person whose name the local part is, when the organization
 chose a person's name.
@@ -175,7 +179,8 @@ Lei 58/2019 art. 21.º n.º 3 is not relied on for this period.
 expect a service provider to keep a record of what they asked it to do. The
 rows are not used for anything else: not for profiling, marketing, or any
 analysis of the users. Access is through the Provider's Cloudflare account,
-limited to the co-founders, and the rows end on a fixed date. **Outcome:**
+limited to the co-founders (DPA Annex II, controller record M05), and the
+rows end on a fixed date. **Outcome:**
 the interest is not overridden.
 
 ## Excluded: the invocation logs
@@ -210,6 +215,8 @@ would be a further reason for T01 and T04, and possibly a legal obligation
 The processings above rest on Art. 6(1)(f), so a data subject may object
 under Art. 21(1); an objection is weighed against these grounds case by
 case. Requests go to the Provider's contact in the DPA's Annex I. How
-people other than the organizations are told about T01, T05 and T06
-(Art. 13 and 14; the Provider has no privacy notice of its own for the
-service) is open, for counsel after launch.
+people other than the organizations are told about T01, T05 and T06, and
+the people a report names in T04 (Art. 13 and 14; the Provider has no
+privacy notice of its own for the service), is open, for counsel after
+launch. A reporter in T04 writes to the Provider directly and is answered
+by it.
