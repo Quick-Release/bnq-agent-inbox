@@ -32,6 +32,14 @@ interface StageRow {
    * policy stay on either way.
    */
   readonly monitors: boolean;
+  /**
+   * Whether the stack points the mail zone's catch-all at the Worker
+   * (`stageCatchAll`, ADR 0001). Off on production until the cutover's own PR
+   * turns it on: the first deploy can be smoke-tested and destroyed without
+   * touching `bnq.pt`'s mail, and turning it off again rolls the cutover's
+   * mail step back (#94, #95, #132).
+   */
+  readonly catchAll: boolean;
 }
 
 const STAGES = {
@@ -43,6 +51,7 @@ const STAGES = {
     releaseGuard: false,
     redactQueryString: true,
     monitors: false,
+    catchAll: true,
   },
   production: {
     mailDomain: "bnq.pt",
@@ -52,6 +61,7 @@ const STAGES = {
     releaseGuard: true,
     redactQueryString: true,
     monitors: true,
+    catchAll: false,
   },
 } as const satisfies Record<string, StageRow>;
 
