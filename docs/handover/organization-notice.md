@@ -102,8 +102,10 @@ them, you handle it in Banquinha. Only owners and admins of your organization
 can, and never while support is signed in as them.
 
 - **Find what you hold:** search an inbox by the person's address. You see
-  which messages exist (dates, size, whether delivered or quarantined), never
-  their content.
+  which messages exist (dates, size, whether delivered or quarantined), their
+  current labels, which of your agents read each one and when, and how many
+  decisions your agents recorded on it; never their content. The decisions
+  themselves you list through your own agent (`list_decisions`).
 - **Erase:** erase those messages, or everything from that address, in one
   step. It is gone from the live service at once, and from our backup copies
   within 30 days. Banquinha tells you which of your agents had read each

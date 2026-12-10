@@ -608,7 +608,12 @@ export const FOUND_MESSAGE_KINDS = ["delivered", "quarantined", "stub"] as const
 /** `quarantined` holds its content; a `stub` is a quarantined message whose content was dropped. */
 export type FoundMessageKindV1 = (typeof FOUND_MESSAGE_KINDS)[number];
 
-/** One message of an inbox as `findMessages` shows it: metadata only, never a subject, body or address. */
+/**
+ * One message of an inbox as `findMessages` shows it: metadata only, never a
+ * subject, body, address or decision text. `labels`, `readers` and
+ * `decisions` are missing only from a provider older than them: read a
+ * missing value as "not reported", not as empty or 0.
+ */
 export interface FoundMessageV1 {
   readonly messageId: string;
   readonly receivedAt: number;
@@ -620,6 +625,25 @@ export interface FoundMessageV1 {
   readonly attachments: number;
   /** The shared agent state of a delivered message; `null` otherwise. */
   readonly state: AgentStateV1 | null;
+  /**
+   * Current labels, by name (at most 32); empty unless delivered. Removed
+   * labels are not listed.
+   */
+  readonly labels?: ReadonlyArray<string>;
+  /** Agent principals that read its body or attachments, by principal id; empty unless delivered. */
+  readonly readers?: ReadonlyArray<FoundMessageReaderV1>;
+  /**
+   * How many decisions agents recorded on it; 0 unless delivered. Their text
+   * never comes here: the organization's own agent lists them (`list_decisions`).
+   */
+  readonly decisions?: number;
+}
+
+/** One agent principal's first and last read of a found message's body or attachments. */
+export interface FoundMessageReaderV1 {
+  readonly principalId: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
 }
 
 export interface FoundMessagesPageV1 {

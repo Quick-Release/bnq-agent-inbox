@@ -101,8 +101,8 @@ C-703/25 P.
 key of ours would not shorten recovery copies or keep data out of logs.
 
 **Subject access:** `findMessages` plus an operator runbook for raw copies;
-self-service export waits for the operator path (#4). (Amended 2026-12-09, #122,
-not built yet.) `findMessages` also returns each message's current labels,
+self-service export waits for the operator path (#4). (Amended 2026-12-09, #122;
+built in #136.) `findMessages` also returns each message's current labels,
 its readers (principal, first and last read) and its number of decisions;
 the decisions themselves come from the organization's own agent through
 `list_decisions` (`read` scope), so decision text still never reaches
