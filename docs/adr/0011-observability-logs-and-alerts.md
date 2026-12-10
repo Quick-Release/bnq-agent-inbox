@@ -29,8 +29,8 @@ datasets for invocations, queues and Durable Objects.
   and the envelope sender and recipient they record are Quick-Release's
   operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).
   Amended (go-live map, #86, 2026-12-09; built in #130, `observability.ts`):
-  - **The query string is never logged.** `redactQueryString` is on for every
-    stage, so an agent's search text (`q`) and sender filter (`from=`) never
+  - **The query string is never logged.** `redactQueryString` is pinned on in
+    the Worker's observability block for every stage (not a stage setting), so an agent's search text (`q`) and sender filter (`from=`) never
     reach Workers Logs or Traces. No Monitor reads the URL, so no alert is
     lost.
   - **Traces are pinned off** (`traces: { enabled: false }`), because a

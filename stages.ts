@@ -20,12 +20,6 @@ interface StageRow {
   /** Deploy only from a clean `main` at a commit whose CI passed (`production-guard.ts`). */
   readonly releaseGuard: boolean;
   /**
-   * Drop query strings (search text `q`, `from=`) from invocation logs and
-   * traces. On for every stage: the query string is never logged (ADR 0011,
-   * #86). Invocation logs stay on either way.
-   */
-  readonly redactQueryString: boolean;
-  /**
    * Whether the stack deploys the Monitors of `alerts.ts` (ADR 0011). The
    * account allows 5 (`ACCOUNT_MONITOR_LIMIT`), shared by every stage, so
    * only production has them (#82, #131). Workers Issues and its notification
@@ -49,7 +43,6 @@ const STAGES = {
     prefix: "bnq-agent-inbox-skeleton",
     testSendingSubdomain: true,
     releaseGuard: false,
-    redactQueryString: true,
     monitors: false,
     catchAll: true,
   },
@@ -59,7 +52,6 @@ const STAGES = {
     prefix: "bnq-agent-inbox-production",
     testSendingSubdomain: false,
     releaseGuard: true,
-    redactQueryString: true,
     monitors: true,
     catchAll: false,
   },

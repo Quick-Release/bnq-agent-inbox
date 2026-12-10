@@ -293,7 +293,7 @@ removed. **(working position: lawyer/DPO to confirm)**
   for every request record, per spike 0007 and ADR 0011, the **client IP**,
   the **envelope sender and recipient** of each mail. The request URL's
   query string, which holds the agent API's search text **`q`** and the
-  `from=` sender filter, is never logged: `redactQueryString` is on for
+  `from=` sender filter, is never logged: the query string is redacted on
   every stage, and Traces are pinned off (ADR 0011, #130). This is the
   **log position**: we treat the client IP and envelope addresses as
   Quick-Release's operational data, kept 7 days and disclosed; they would
