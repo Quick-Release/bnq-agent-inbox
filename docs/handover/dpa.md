@@ -641,8 +641,9 @@ described in Clause S6(b); there is no self-service export.
   choose a longer period.
 - **Impact assessments and prior consultation.** The Provider gives the
   organization a data protection impact assessment input pack describing the
-  processing ([DPIA input pack](dpia-input-pack.md)), and answers its questions about it. A DPIA is likely needed
-  under the CNPD's Regulamento n.º 1/2018 (item 9).
+  processing ([DPIA input pack](dpia-input-pack.md)), and answers its
+  questions about it. A DPIA is likely needed under the CNPD's Regulamento
+  n.º 1/2018 (item 9).
 - **Security (Article 32 GDPR).** This annex, and information about any
   incident.
 

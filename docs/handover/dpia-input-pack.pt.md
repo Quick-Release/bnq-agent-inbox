@@ -10,7 +10,8 @@ sua conta. A organização recebe-o com o
 [aviso à organização](organization-notice.pt.md) e o
 [acordo de subcontratação](dpa.pt.md), cujo anexo III o promete. Os seus
 factos são os da
-[ficha de factos do tratamento](../data-protection/processing-facts-sheet.md).
+[ficha de factos do tratamento](../data-protection/processing-facts-sheet.md),
+dos anexos II e III do acordo, do aviso à organização e dos ADR 0005 e 0007.
 Não é aconselhamento jurídico; um advogado revê-o depois do lançamento.
 
 ---
@@ -54,10 +55,10 @@ organização sabe:
 - a opinião do seu encarregado da proteção de dados, se o tiver, e das
   pessoas em causa ou dos seus representantes (artigo 35.º, n.os 2 e 9).
 
-Respondemos por escrito às suas perguntas sobre o tratamento (anexo III do
-acordo de subcontratação). Os factos abaixo são os do serviço tal como está
-construído; se um deles mudar de forma relevante para a sua AIPD,
-avisamo-la.
+Respondemos às suas perguntas sobre o tratamento (anexo III do acordo de
+subcontratação). Os factos abaixo são os do serviço tal como está construído
+na data em que recebe este conjunto; peça-nos a versão atual quando rever a
+sua AIPD.
 
 ## O que é o tratamento
 
@@ -80,8 +81,10 @@ caixa é eliminada.
   mensagem. Incluem pessoas que nunca escolheram este serviço e podem não
   saber que um agente lê o seu correio.
 - **Os seus utilizadores da Banquinha**, cujo identificador, função e
-  indicação de personificação ficam registados quando criam ou alteram
-  caixas, agentes, credenciais ou a política de remetentes.
+  indicação de personificação ficam registados quando chamam os métodos de
+  aprovisionamento (criar ou alterar caixas, agentes, credenciais e acessos,
+  encontrar e apagar correio) ou alteram a política de remetentes de uma
+  caixa.
 - **As pessoas cujo nome escreve** em campos que controla: a finalidade de
   uma caixa, a parte local de um endereço, o nome ou a descrição de um
   agente, a etiqueta de uma credencial.
@@ -93,7 +96,7 @@ Tudo o que o serviço guarda é conservado na jurisdição da UE.
 | Onde | O quê, como dados pessoais |
 | --- | --- |
 | Correio em bruto (Cloudflare R2) | A mensagem inteira tal como recebida, os seus anexos descodificados, e o remetente e o destinatário do envelope. |
-| O registo de cada mensagem (o armazenamento próprio da caixa) | Remetente e destinatário do envelope; os cabeçalhos `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date` e o identificador da mensagem; o endereço do autor; o texto do corpo; o resultado da autenticação, que contém o **endereço IP do servidor de envio**; um índice de pesquisa de texto integral sobre o assunto, o corpo, o autor e os nomes dos anexos. |
+| O registo de cada mensagem (o armazenamento próprio da caixa) | Remetente e destinatário do envelope; os cabeçalhos `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References` e `List-Id`; o endereço do autor; o texto do corpo; o resultado da autenticação, que contém o **endereço IP do servidor de envio**; um índice de pesquisa de texto integral sobre o assunto, o corpo, o autor e os nomes dos anexos. |
 | Correio em quarentena | O mesmo. Depois do seu prazo de quarentena passa a **registo mínimo**: o corpo, os anexos e o correio em bruto são apagados; ficam os cabeçalhos, os endereços, o veredicto e o IP de envio. |
 | O trabalho dos seus agentes | Etiquetas (nomes que os agentes escolhem), decisões (resumos e dados que os agentes escrevem, que podem citar o correio), estados das mensagens, e que agente leu o corpo ou o anexo de que mensagem, a primeira e a última vez. |
 | Registos da caixa | A auditoria das ações dos agentes (hora, agente, operação, identificador da mensagem, resultado, nomes de etiquetas, identificadores de decisões); contadores diários de leituras; a lista de remetentes autorizados (endereços ou domínios) e o seu histórico de alterações com o utilizador que as fez; respostas guardadas para ações repetidas. |
@@ -180,7 +183,7 @@ da execução seguinte.
 | Contadores diários de leituras | 90 dias | O seu dia |
 | Utilizador que alterou a lista de remetentes autorizados | 365 dias, depois substituído por `removed` | A alteração |
 | Histórico de alterações da lista de remetentes autorizados | Enquanto a caixa existir; um apagamento por remetente substitui nele esse endereço exato | A alteração |
-| Auditoria das instruções dos seus utilizadores | 365 dias | Cada chamada |
+| Auditoria das instruções dos seus utilizadores, com os seus detalhes (a parte local de um endereço, o nome de um agente), que não são anonimizados com o agente | 365 dias | Cada chamada |
 | Entregas falhadas | 14 dias | A chegada |
 | Correio em bruto aceite mas nunca guardado pela sua caixa | 14 dias | A chegada |
 | Nome, descrição, etiqueta e hash do token de agentes eliminados e credenciais terminadas | 365 dias, depois anonimizados | A eliminação, revogação ou expiração |
@@ -268,8 +271,9 @@ para as pessoas em causa:
   nenhum alcança o correio em quarentena nem a política de remetentes. As
   falhas repetidas de autenticação a partir de um endereço IP são
   bloqueadas. Os agentes de uma organização nunca veem o correio de outra.
-- **Quem chega aos seus agentes.** O correio novo fica em quarentena, a não
-  ser que o remetente esteja na lista de remetentes autorizados da caixa. Uma
+- **Quem chega aos seus agentes.** No modo de política por omissão, o correio
+  novo fica em quarentena, a não ser que o autor esteja na lista de
+  remetentes autorizados da caixa. Uma
   entrada de domínio confia em todos os que podem enviar desse domínio. A
   quarentena de uma caixa guarda no máximo 500 mensagens ou 100 MiB; para lá
   disso, as mensagens em quarentena mais antigas perdem o conteúdo mais
@@ -302,7 +306,7 @@ para as pessoas em causa:
   deixando-lhe tempo para as suas próprias 72 horas perante a CNPD. A
   GETQUICK não tem certificação; a Cloudflare tem certificação ISO/IEC
   27001, 27701 e 27018 e um relatório SOC 2 Tipo II, cujo âmbito não indica
-  o Email Routing.
+  o Email Routing, os Workflows nem os Workers Logs.
 
 ## Direitos das pessoas em causa
 
@@ -319,8 +323,8 @@ para as pessoas em causa:
   o artigo 19.º do RGPD.
 - **O que o apagamento não alcança**, divulgado para a sua avaliação: as
   menções à pessoa noutras mensagens, decisões ou nomes de etiquetas; o
-  remetente na lista atual de remetentes autorizados (retira-o à parte); as
-  entregas falhadas e o correio em bruto nunca guardado (até 14 dias); os
+  remetente na lista atual de remetentes autorizados (retira-o à parte); os
+  detalhes da auditoria das instruções; as entregas falhadas e o correio em bruto nunca guardado (até 14 dias); os
   registos e as análises da Cloudflare acima, incluindo o assunto. Use
   etiquetas que indiquem categorias, nunca pessoas, e nomes de funções nos
   endereços (`faturas`, `suporte`), não nomes de pessoas.

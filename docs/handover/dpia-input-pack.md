@@ -13,8 +13,10 @@ organization receives it with the [organization notice](organization-notice.md)
 and the [DPA](dpa.md), whose Annex III promises it.
 
 It is built from the
-[processing facts sheet](../data-protection/processing-facts-sheet.md) and
-says nothing the sheet does not. This English text is the source; the
+[processing facts sheet](../data-protection/processing-facts-sheet.md), with
+DPA Annexes II and III, and, for how mail moves, the organization notice,
+[ADR 0005](../adr/0005-ingestion-idempotency-and-limits.md) and
+[ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md). This English text is the source; the
 organization receives it in European Portuguese as well
 ([`dpia-input-pack.pt.md`](dpia-input-pack.pt.md)).
 `test/dpia-input-pack.test.ts` checks that every period it names is one the
@@ -60,9 +62,9 @@ those are your judgements. It also cannot describe what only you know:
 - the views of your data protection officer, if you have one, and of the
   people concerned or their representatives (Art. 35(2) and (9)).
 
-We answer your questions about the processing in writing (DPA Annex III).
-The facts below are those of the service as built; if one changes in a way
-that matters for your DPIA, we tell you.
+We answer your questions about the processing (DPA Annex III). The facts
+below are those of the service as built on the date you receive this pack;
+ask us for the current version when you review your DPIA.
 
 ## What the processing is
 
@@ -82,8 +84,9 @@ retention period ends, when you erase it, or when the inbox is deleted.
   message's headers, body or attachments. They include people who never
   chose this service and may not know an agent reads their mail.
 - **Your Banquinha users**, whose user id, role and impersonation flag are
-  recorded when they create or change inboxes, agents, credentials or the
-  sender policy.
+  recorded when they call the provisioning methods (creating or changing
+  inboxes, agents, credentials and grants, finding and erasing mail) or
+  change an inbox's sender policy.
 - **People whose name you write** into fields you control: an inbox's
   purpose, an address's local part, an agent's name or description, a
   credential's label.
@@ -95,7 +98,7 @@ Everything the service stores is stored in the EU jurisdiction.
 | Where | What, as personal data |
 | --- | --- |
 | Raw mail (Cloudflare R2) | The whole message as received, its decoded attachments, and the envelope sender and recipient. |
-| Each message's record (the inbox's own store) | Envelope sender and recipient; the `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date` and message-id headers; the author's address; the body text; the authentication result, which holds the **sending server's IP address**; a full-text search index over subject, body, author and attachment names. |
+| Each message's record (the inbox's own store) | Envelope sender and recipient; the `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References` and `List-Id` headers; the author's address; the body text; the authentication result, which holds the **sending server's IP address**; a full-text search index over subject, body, author and attachment names. |
 | Quarantined mail | The same. After its quarantine period it becomes a **stub**: body, attachments and raw mail are deleted; headers, addresses, the verdict and the sending IP stay. |
 | Your agents' work | Labels (names agents choose), decisions (summaries and data agents write, which may quote the mail), message states, and which agent read which message body or attachment, first and last time. |
 | Inbox records | The audit of agents' actions (time, agent, operation, message id, outcome, label names, decision ids); daily read counters; the sender allowlist (addresses or domains) and its change history with the acting user; stored replies for retried actions. |
@@ -175,7 +178,7 @@ already stored, from the next run.
 | Daily read counters | 90 days | Their day |
 | Acting user in allowlist changes | 365 days, then replaced with `removed` | The change |
 | Allowlist change history | While the inbox exists; an erasure by sender replaces that exact address in it | The change |
-| Control audit of your users' instructions | 365 days | Each call |
+| Control audit of your users' instructions, with its details (an address's local part, an agent's name), which are not anonymised with the agent | 365 days | Each call |
 | Failed deliveries | 14 days | Arrival |
 | Raw mail accepted but never stored by its inbox | 14 days | Arrival |
 | Name, description, label and token hash of deleted agents and ended credentials | 365 days, then anonymised | Deletion, revocation or expiry |
@@ -255,8 +258,8 @@ The measures that bear most on the risks to the people concerned:
   one inbox and one scope (`read` or `act`); none reaches quarantined mail or
   the sender policy. Repeated failed authentication from an IP address is
   blocked. One organization's agents never see another's mail.
-- **Who can reach your agents.** New mail is quarantined unless its sender
-  is on the inbox's allowlist. A domain entry trusts everyone who can send
+- **Who can reach your agents.** In the default policy mode, new mail is
+  quarantined unless its author is on the inbox's allowlist. A domain entry trusts everyone who can send
   from that domain. An inbox's quarantine holds at most 500 messages or
   100 MiB; past that, the oldest quarantined messages lose their content
   early. Agents still read untrusted text: mail from an allowed sender can
@@ -282,7 +285,8 @@ The measures that bear most on the risks to the people concerned:
   of a personal data breach without undue delay and at the latest within
   48 hours, leaving you time for your own 72 hours to the CNPD. GETQUICK
   holds no certification; Cloudflare holds ISO/IEC 27001, 27701 and 27018
-  and a SOC 2 Type II report, whose scope does not name Email Routing.
+  and a SOC 2 Type II report, whose scope does not name Email Routing,
+  Workflows or Workers Logs.
 
 ## Rights of the people concerned
 
@@ -297,7 +301,8 @@ The measures that bear most on the risks to the people concerned:
   GDPR.
 - **What erasure does not reach**, disclosed for your assessment: mentions of
   the person in other messages, decisions or label names; the sender in the
-  current allowlist (you remove it separately); failed deliveries and raw
+  current allowlist (you remove it separately); the control audit's details;
+  failed deliveries and raw
   mail never stored (up to 14 days); Cloudflare's logs and analytics above,
   the subject line included. Use labels that name categories, never people,
   and role names for addresses (`faturas`, `suporte`), not people's names.

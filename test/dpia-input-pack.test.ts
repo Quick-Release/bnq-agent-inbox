@@ -40,7 +40,11 @@ const numbers = (text: string) =>
   [...text.matchAll(/\d[\d,.]*\d|\d/g)].map(([n]) => n.replace(/[,.](?=\d{3}\b)/g, "")).sort();
 
 /** How many level-2 and level-3 headings the pack itself has. */
-const headings = (text: string) => text.slice(text.indexOf("\n---\n")).match(/^#{2,3} /gm)?.length ?? 0;
+const headings = (text: string) => {
+  const at = text.indexOf("\n---\n");
+  if (at < 0) throw new Error("no rule before the pack itself");
+  return text.slice(at).match(/^#{2,3} /gm)?.length ?? 0;
+};
 
 describe("the DPIA input pack", () => {
   const en = body(pack);
