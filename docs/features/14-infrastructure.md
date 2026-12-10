@@ -60,7 +60,8 @@ How to deploy, as done that day:
    <stage>` with the same env and token: Cloudflare refuses a Monitor query
    only when the deploy creates it, after the rest of the stack has changed.
    **At the account's Monitor limit** (`ACCOUNT_MONITOR_LIMIT`, 5, shared by
-   every stage in the account), a deploy that swaps a Monitor fails: Alchemy
+   every stage in the account, which production uses up and `skeleton`, with
+   `monitors` off, leaves alone), a deploy that swaps a Monitor fails: Alchemy
    creates the new one before it deletes the old. Delete the outgoing Monitor
    through the API first (`DELETE /accounts/<account>/alerting/v3/policies/<id>`,
    after checking its name); Alchemy's own delete is then a no-op.
@@ -78,13 +79,14 @@ How to deploy, as done that day:
 
 The stages are the table in `stages.ts`; `alchemy.run.ts` refuses any other
 stage name. Each row has the mail domain, the agent hostname, the resource
-prefix, whether the stack onboards a test sending subdomain, and whether the
-release guard applies:
+prefix, whether the stack onboards a test sending subdomain, whether the
+release guard applies, and whether the stage deploys the Monitors (#131;
+feature 13). Every stage redacts the query string (`redactQueryString`, #130):
 
-| Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard |
-| --- | --- | --- | --- | --- | --- |
-| `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no |
-| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes |
+| Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard | Monitors |
+| --- | --- | --- | --- | --- | --- | --- |
+| `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no | no |
+| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes | yes (all five) |
 
 The stage's Sigillo env must supply `MAIL_ZONE_ID` (its mail zone) and
 `ALERT_EMAIL` (its alert address). The stack refuses to run without either.

@@ -29,23 +29,34 @@ personal data in logs belong to feature 12 (step 6).
 
 ## Alerts (ADR 0011, #72)
 
-Declared in `alchemy.run.ts`, the same on every stage, all e-mailed to the
-stage's `ALERT_EMAIL` (Sigillo, never committed): Workers Issues on, one
-`workers_observability_real_time_issue` notification policy, one Issues
-automation after 1 occurrence on the stage's Worker, and the five Monitors of
-`alerts.ts` (`MONITORS`), whose thresholds come from `perMinute`. The account
+Declared in `alchemy.run.ts`, all e-mailed to the stage's `ALERT_EMAIL`
+(Sigillo, never committed): on every stage, Workers Issues on, one
+`workers_observability_real_time_issue` notification policy and one Issues
+automation after 1 occurrence on the stage's Worker; on a stage whose
+`monitors` flag is on (`stages.ts`), the five Monitors of `alerts.ts`
+(`stageMonitors`), whose thresholds come from `perMinute`. The account
 allows 5 Monitors, so dead letters and ingest lag share one
 (`ingest-trouble`); the e-mail does not say which of the two fired. The
 deploy token needs **Notifications Write** for the policies and Monitors and
 **Workers Observability Write** for the automation (`stages.ts`).
 
-**Production shares the limit.** Every stage deploys to the same Cloudflare
-account, and the limit is per account, so `skeleton`'s five Monitors leave
-production none. Settle this before production's first deploy.
+**Production has the Monitors (#82, #131).** Every stage deploys to the same
+Cloudflare account, and the limit (`ACCOUNT_MONITOR_LIMIT`) is per account, so
+only production has `monitors` on: it gets all five, and `skeleton` none.
+`skeleton` keeps Workers Issues, which still e-mails single failures to its
+alert addresses. A test (`test/deploy-permissions.test.ts`) sums the Monitors
+of every stage and fails if the total is over the limit, so a new stage or
+Monitor can't break a deploy at Cloudflare. `skeleton`'s Monitors were deleted
+by a `skeleton` deploy with the flag off before production's first deploy,
+because Alchemy creates before it deletes. A changed Monitor query is still
+checked against `skeleton`'s logs first (`scripts/alerts-check.mjs validate
+skeleton`, which runs every query whether or not the stage deploys it), then
+deployed to production. What follows about `skeleton`'s Monitors is the record
+from before #131.
 
 **An inbox an agent reads (`skeleton` only).** When Sigillo sets
 `ALERT_EMAIL_AGENT` to an inbox on the stage's mail domain, every alert also
-goes there, so an agent can confirm an alert e-mail through the agent API
+goes there (since #131 on `skeleton`, Workers Issues only), so an agent can confirm an alert e-mail through the agent API
 without asking the operator. The inbox and a read credential are created
 with the provisioning smoke caller (feature 14). It receives nothing while
 ingestion is down, so `ALERT_EMAIL` stays the one that matters, and

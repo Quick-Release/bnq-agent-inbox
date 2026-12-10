@@ -52,7 +52,8 @@ datasets for invocations, queues and Durable Objects.
   - Stores we cannot turn off are disclosed, not removed: Email Routing
     analytics, zone HTTP analytics and Security Events (31 days), and Issues
     occurrences (7 days).
-- **Alerts are declared in `alchemy.run.ts`, the same on every stage**, to one
+- **Alerts are declared in `alchemy.run.ts`** (the Monitors only on stages
+  with the `monitors` flag on; see "The Monitors are production's"), to one
   shared e-mail address per stage (no relay, no Discord):
   - Workers Issues on, with one automation at threshold 1;
   - Monitors, every threshold written as a per-minute rate, short windows
