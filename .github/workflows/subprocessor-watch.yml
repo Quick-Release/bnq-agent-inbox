@@ -1,0 +1,82 @@
+# The sub-processor watch (#138; decisions in #120, ADR 0010): every 6 hours,
+# compares Cloudflare's sub-processor feed and both list pages with the state
+# and opens one issue per change (labelled `subprocessor-watch`, assigned to
+# the watch owner), every deadline counted from Cloudflare's notice date. The
+# logic is scripts/subprocessor-watch.ts; scripts/run-subprocessor-watch.mjs
+# runs it. Touches nothing on bnq.pt and holds no Cloudflare credential.
+#
+# State: state.json on the orphan branch `subprocessor-watch-state`, the only
+# branch this workflow writes to. A missing state fails the run; the first run
+# is a manual dispatch with `baseline` ticked, which builds it and opens nothing.
+# Not named `check`: the production deploy guard counts only CI's job.
+name: subprocessor-watch
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Build the first state (only when the state branch doesn't exist); opens nothing
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: subprocessor-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: watch
+    if: github.repository == 'Quick-Release/bnq-agent-inbox'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      contents: write
+    env:
+      STATE_BRANCH: subprocessor-watch-state
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+      # No state branch leaves no file, and the watch then fails unless this is the baseline run.
+      - name: Read the state
+        id: state
+        run: |
+          if git ls-remote --exit-code origin "refs/heads/$STATE_BRANCH" > /dev/null; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$STATE_BRANCH"
+            git show FETCH_HEAD:state.json > "$RUNNER_TEMP/state.json"
+            echo "parent=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Watch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WATCH_ASSIGNEE: vvaz
+          BASELINE: ${{ inputs.baseline == true }}
+        run: |
+          args=(--state "$RUNNER_TEMP/state.json")
+          if [ "$BASELINE" = "true" ]; then args+=(--baseline); fi
+          node scripts/run-subprocessor-watch.mjs "${args[@]}"
+      # One commit on the state branch, only when the state changed (first parent: the state read above).
+      - name: Save the state
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PARENT: ${{ steps.state.outputs.parent }}
+        run: |
+          blob=$(git hash-object -w "$RUNNER_TEMP/state.json")
+          if [ -n "$PARENT" ] && [ "$blob" = "$(git rev-parse "$PARENT:state.json")" ]; then
+            echo "State unchanged."
+            exit 0
+          fi
+          tree=$(printf '100644 blob %s\tstate.json\n' "$blob" | git mktree)
+          commit=$(GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+            GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+            git commit-tree "$tree" ${PARENT:+-p "$PARENT"} -m "subprocessor-watch: state of run $GITHUB_RUN_ID")
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "$commit:refs/heads/$STATE_BRANCH"

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import workflow from "../.github/workflows/ci.yml?raw";
 import contractWorkflow from "../.github/workflows/contract.yml?raw";
+import watchWorkflow from "../.github/workflows/subprocessor-watch.yml?raw";
 
 /**
  * CI checks every push and pull request and never deploys (ADR 0012). The
@@ -60,5 +61,39 @@ describe("the contract workflow", () => {
   it("holds no secret and can only read the repository", () => {
     expect(contract).not.toMatch(/\bsecrets\b|CLOUDFLARE|ALCHEMY|SIGILLO|_TOKEN\b|API_KEY/i);
     expect(contract).toMatch(/^permissions:\n {2}contents: read\n(?! )/m);
+  });
+});
+
+describe("the sub-processor watch workflow (#138)", () => {
+  const watch = withoutCommentsOf(watchWorkflow);
+
+  it("runs every 6 hours and by hand", () => {
+    expect(watch).toMatch(/^ {2}schedule:\n {4}- cron: "\d+ \*\/6 \* \* \*"$/m);
+    expect(watch).toMatch(/^ {2}workflow_dispatch:$/m);
+  });
+
+  it("names no job `check`, which only the CI workflow may use", () => {
+    expect(watch).not.toMatch(/^ {4}name: check$/m);
+    expect(watch).not.toMatch(/^ {2}check:$/m);
+  });
+
+  it("grants nothing at the top and only issues and contents to the job", () => {
+    expect(watch).toMatch(/^permissions: \{\}$/m);
+    const grants = [...watch.matchAll(/^ {4}permissions:\n((?: {6}.*\n)+)/gm)].map((match) => match[1]);
+    expect(grants).toEqual([" ".repeat(6) + "issues: write\n" + " ".repeat(6) + "contents: write\n"]);
+    expect(watch).toContain("persist-credentials: false");
+  });
+
+  it("pushes only to the orphan state branch, and holds no Cloudflare credential", () => {
+    const pushes = [...watch.matchAll(/\bgit\b.*\bpush\b.*$/gm)].map((match) => match[0]);
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatch(/ push origin "\$commit:refs\/heads\/\$STATE_BRANCH"$/);
+    expect(watch).toMatch(/^ {6}STATE_BRANCH: subprocessor-watch-state$/m);
+    expect(watch).not.toMatch(/\bsecrets\b|CLOUDFLARE|ALCHEMY|SIGILLO|API_KEY/i);
+  });
+
+  it("runs the watch script on the state, with --baseline only when asked", () => {
+    expect(watch).toMatch(/node scripts\/run-subprocessor-watch\.mjs "\$\{args\[@\]\}"$/m);
+    expect(watch).toContain('if [ "$BASELINE" = "true" ]; then args+=(--baseline); fi');
   });
 });

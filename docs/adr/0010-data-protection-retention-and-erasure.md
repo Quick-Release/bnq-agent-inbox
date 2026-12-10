@@ -119,6 +119,25 @@ within 2 days, 7 days to object), transfer basis, every period above, the
 within 48 hours, and the platform's own copies (logs 7 days, Email Routing
 analytics 31 days).
 
+**Sub-processor changes are watched, not remembered.** (Amended 2026-12-10,
+#120; built in #138.) A scheduled GitHub Action
+(`.github/workflows/subprocessor-watch.yml`, every 6 hours) diffs
+Cloudflare's sub-processor feed and both list pages against state kept on the
+orphan branch `subprocessor-watch-state`, and opens one issue per change,
+assigned to the watch owner, with the EN/PT notice pre-filled
+([template](../handover/subprocessor-notice.md)). Every deadline counts from
+Cloudflare's notice date (the feed item's `pubDate`): pass on within 2 days,
+organizations object within min(7 days of our notice, Cloudflare's notice +
+9 days), our objection to Cloudflare by its notice + 10 days (DPA S4).
+**Additions and replacements** (a new sub-processor, or a new task or location
+for an existing one, on either page) are sent to every organization with no
+judgement on whether we use the service; a removal is recorded on an issue and
+not sent. A broken fetch (missing state, a challenge page, a short feed or
+table, a page redesign) fails the run and never opens an issue. Considered: a
+calendar reminder to read the list by hand (misses a change between readings
+and leaves the 2-day promise to memory) and the feed alone (it names neither
+the task nor the location).
+
 ## Consequences
 
 - An organization-level offboarding purge is promised in the DPA and built
