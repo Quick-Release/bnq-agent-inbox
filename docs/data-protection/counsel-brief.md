@@ -254,7 +254,8 @@ the organization notice:
 - **E-Q2** (new, #114). Is the service a "publicly available electronic communications
   service" under ePrivacy Art. 6 (traffic data)?
 - **E-Q3** (new, #114). Is the service within NIS2's scope? We haven't checked; we think
-  it is likely outside it, and the balancing test records that.
+  it is likely outside it, and the
+  [balancing test](legitimate-interest-assessment.md#nis2) records that.
 - **E-Q4.** Is disclosing the stores in E2 enough?
 
 ## F. Contract promises
