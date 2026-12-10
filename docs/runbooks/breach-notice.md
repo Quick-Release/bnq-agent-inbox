@@ -84,8 +84,9 @@ rather than late; updates fill it in.
 
 **Anything still unclear 24 hours after detection is treated as a
 breach.** If at detected + 24 hours we cannot yet say whether personal data
-was compromised, it counts as established at that moment and we notify, in
-track A every organization that may be affected (see
+was compromised, we treat it as a personal data breach established at that
+moment and **send the first notice then**, without waiting out the 48 hours:
+in track A to every organization that may be affected (see
 [Scope](#scope-one-notice-per-organization)). A later update can say that it
 turned out not to be a breach.
 
@@ -139,13 +140,13 @@ in the [breach log](#the-breach-log) as it happens, with its time.
 - **From:** the fixed GETQUICK address outside `bnq.pt`, the Provider's
   contact address in Annex I. **Never from an address under `bnq.pt`**: its
   mail may be held, or be the thing that failed.
-- **Language:** Portuguese, the language the DPA is signed in. Add the
-  English text below it if the organization works in English.
+- **Language:** Portuguese, the version of the DPA's annexes that prevails
+  (DPA Clause A8). Add the English text below it if the organization works
+  in English.
 - **Acknowledgement:** each notice asks for a reply confirming receipt.
   **No acknowledgement within 24 hours: the incident lead phones the breach
   contact**, says that a notice was sent and when, and logs the call (time,
-  who answered, what was said). If nobody answers, try again and also write
-  to the Annex I contact person.
+  who answered, what was said). If nobody answers, keep trying.
 
 ### Scope: one notice per organization
 
@@ -234,11 +235,12 @@ and Annex III).
 > - **What happened:** `<what happened, in plain words>`. We detected it on
 >   `<detected time>` and established on `<established time>` that your
 >   personal data was affected. *(Or: We detected it on `<detected time>`.
->   We have not yet established whether your personal data was affected;
->   under our agreement we notify you now rather than wait.)*
+>   By `<detected time + 24 hours>` we had not established whether your
+>   personal data was affected, so under our agreement we treat it as a
+>   personal data breach from that time and notify you now.)*
 > - **Data concerned:** `<categories: mail content, attachments, sender
 >   addresses, labels, decisions, credentials>`. About `<n>` inboxes, `<n>`
->   messages and `<n>` senders, where known.
+>   messages and `<n>` senders, where possible.
 > - **Likely consequences:** `<what this may mean for the people
 >   concerned>`.
 > - **Measures:** `<taken: for example, inbox paused on <time>, new mail held
@@ -267,12 +269,13 @@ and Annex III).
 > - **O que aconteceu:** `<o que aconteceu, em linguagem simples>`.
 >   Detetámo-la em `<hora de deteção>` e confirmámos em `<hora de
 >   confirmação>` que os seus dados pessoais foram afetados. *(Ou: Detetámo-la
->   em `<hora de deteção>`. Ainda não confirmámos se os seus dados pessoais
->   foram afetados; nos termos do nosso acordo, notificamos já em vez de
->   esperar.)*
+>   em `<hora de deteção>`. Até `<hora de deteção + 24 horas>` não tínhamos
+>   confirmado se os seus dados pessoais foram afetados; por isso, nos termos
+>   do nosso acordo, tratamo-la como violação de dados pessoais a partir
+>   dessa hora e notificamos já.)*
 > - **Dados em causa:** `<categorias: conteúdo de mensagens, anexos,
 >   endereços de remetentes, etiquetas, decisões, credenciais>`. Cerca de
->   `<n>` caixas, `<n>` mensagens e `<n>` remetentes, quando se sabe.
+>   `<n>` caixas, `<n>` mensagens e `<n>` remetentes, sempre que possível.
 > - **Consequências prováveis:** `<o que isto pode significar para as pessoas
 >   em causa>`.
 > - **Medidas:** `<tomadas: por exemplo, caixa suspensa em <hora>, correio
@@ -414,23 +417,25 @@ would have had.
 
 **Setup.** Two made-up organizations, *Org A* and *Org B*, each with a
 made-up Annex I breach contact: the other co-founder's own email and phone.
-A rehearsal entry in the private breach log, marked **REHEARSAL**. The
+Rehearsal entries in the private breach log, marked **REHEARSAL**. The
 fixed sending address outside `bnq.pt` is set up (a go-live step).
+
+Two incidents run side by side, each with its own log entry.
 
 | # | Inject (read out) | The lead must |
 | --- | --- | --- |
-| 1 | Saturday 09:10. Cloudflare's notice mailbox: Cloudflare reports unauthorized access to an internal system "that may include customer Workers data", incident time Friday 22:00 | Open the log entry: detected Saturday 09:10, Cloudflare's own incident time Friday 22:00 logged but not the clock. Tell the other co-founder |
-| 2 | The other co-founder: "I'm away from tomorrow until Tuesday" | Note the absence; the daily read stays with the lead; who carries the alert mailbox on a phone if both are away |
-| 3 | 11:00. `ALERT_EMAIL`: auth failures spike on the agent API; one agent credential of an inbox of Org A is used from an unknown IP | Contain: `revokeCredential`, consider `pauseInbox`. Note the Workers Logs facts before their 7 days run out |
-| 4 | 15:00. The logs show the credential read 37 messages of one Org A inbox | Establish: reasonable certainty, personal data of Org A compromised. Write *established* 15:00; 48 h deadline Monday 15:00 |
-| 5 | Nothing shows whether Org B was touched by Cloudflare's incident | Decide: unclear; at Sunday 09:10 (detected + 24 h) it counts as established; Org B is notified too ("all when in doubt") |
-| 6 | Did any of this touch the Provider's own data (the IP block, the control audit)? | Track B decision: assess the risk, decide on the CNPD within 72 h, log the reasoning |
-| 7 | Write and send | One first notice to Org A and one to Org B, each from the fixed address outside `bnq.pt`, in Portuguese, each only about its own data and naming no other organization, each with a next-update time |
-| 8 | Org B's breach contact does not reply | After 24 h (compressed: 10 minutes) phone the breach contact and log the call |
-| 9 | The lead must go offline | Hand over explicitly; the new lead says they have taken it; log it |
-| 10 | Cloudflare confirms no customer data was touched | Update to Org B narrowing it out ("not affected", closing); update and later closing notice to Org A |
+| 1 | Saturday 09:10. Cloudflare's notice mailbox: Cloudflare reports unauthorized access to an internal system "that may include customer Workers data", incident time Friday 22:00 | Open entry 1: detected Saturday 09:10; Cloudflare's own incident time Friday 22:00 logged, not the clock. Tell the other co-founder |
+| 2 | The other co-founder: "I'm away from Monday to Wednesday" | Note the absence: the daily read is the lead's from Monday. Say who carries the alert mailbox on a phone if both are away |
+| 3 | Saturday 11:00. `ALERT_EMAIL`: auth failures spike on the agent API, then a credential of one of Org A's agent principals is used from an unknown IP | Open entry 2: detected Saturday 11:00. Contain: `revokeCredential`, consider `pauseInbox`. Note the Workers Logs facts before their 7 days run out |
+| 4 | Saturday 15:00. The logs show the credential read 37 messages of one Org A inbox | Entry 2 established Saturday 15:00, Org A only; deadline Monday 15:00 |
+| 5 | Sunday 09:10. Nothing yet shows whether Cloudflare's incident touched any organization's data | Entry 1: unclear at detected + 24 h, so treated as a breach established now; notify every organization now ("all when in doubt") |
+| 6 | Did either incident touch the Provider's own data (the agent API's IP block, the contact list)? | Track B decision: assess the risk, decide on the CNPD within 72 hours, log the reasoning |
+| 7 | Write and send | Entry 2: a first notice to Org A. Entry 1: a first notice each to Org A and Org B. Each from the fixed address outside `bnq.pt`, in Portuguese, only about that organization's data, naming no other organization, with a next-update time |
+| 8 | Org B's breach contact does not reply | After 24 hours (compressed: 10 minutes) phone the breach contact and log the call |
+| 9 | Sunday evening: the lead must go offline before the updates are due | Hand over explicitly to the other co-founder, who is still around until Monday; the new lead says they have taken it; log it |
+| 10 | Cloudflare confirms no customer data was touched | Entry 1: an update to Org A and Org B saying they were not affected, as the closing notice. Entry 2: an update and later a closing notice to Org A |
 
-**It passes when** the log entry has every [field](#the-breach-log) filled,
+**It passes when** each log entry has every [field](#the-breach-log) filled,
 the notices that arrived contain every Clause 9.2 item, no notice names
 another organization, and every deadline the lead wrote down is right. Write
 what went wrong as follow-ups, fix the runbook, and record the rehearsal

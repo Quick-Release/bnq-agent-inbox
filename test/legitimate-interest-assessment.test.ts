@@ -12,10 +12,7 @@ import record from "../docs/data-protection/art30-controller-record.md?raw";
 import assessment from "../docs/data-protection/legitimate-interest-assessment.md?raw";
 import { retentionLimits } from "../retention-limits.ts";
 import { RETRY_AFTER_SECONDS } from "../src/agent-gate.ts";
-import { section as rawSection } from "./markdown-helpers.ts";
-
-/** A section on one line, so a phrase may cross a line break. */
-const section = (text: string, heading: string) => rawSection(text, heading).replace(/\s+/g, " ");
+import { flatSection as section } from "./markdown-helpers.ts";
 
 describe("the balancing test", () => {
   it.each([
