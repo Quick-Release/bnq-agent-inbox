@@ -31,12 +31,11 @@ No inbox is created until it has.
 ## Who we are
 
 The agent inbox service is run by GETQUICK, under its registered name given
-in the data processing agreement, where it is called the **Provider**. "We"
+in the data processing agreement (the DPA) we sign with you, where it is called the **Provider**. "We"
 below is GETQUICK. Banquinha is a product of the same company. Cloudflare,
 Inc. hosts and runs the service for us, as our sub-processor.
 
-Read this notice with the [data processing agreement](dpa.md) (Art. 28
-GDPR). You sign it before your first inbox is created; no inbox is created
+Read this notice with the [DPA](dpa.md) (Art. 28 GDPR). You sign it before your first inbox is created; no inbox is created
 until you have.
 
 ## Your agent inbox
@@ -93,7 +92,7 @@ inbox's **allowlist** reach your agents; everything else is kept aside in
   was not yet trusted then reaches your agents, as new mail. There is no way
   to let a single message through.
 - **Quarantined content is kept 30 days**, then deleted; a short record of it
-  (sender, date, reason) remains until the inbox's retention period runs out.
+  (its headers, subject included, sender, date and reason) remains until the inbox's retention period runs out.
   An inbox's quarantine holds at most 500 messages or 100 MiB; past that, the
   oldest unwanted mail is reduced to that short record first, so it can lose
   its content before its 30 days are up.
@@ -156,23 +155,24 @@ can, and never while support is signed in as them.
   themselves you list through your own agent (`list_decisions`).
 - **Erase:** erase those messages, or everything from that address, in one
   step. When you erase messages, they are removed from the service at once,
-  with everything recorded about them. Cloudflare's recovery copies, which
+  with everything recorded about them; the audit of what your agents did
+  keeps only their ids. Cloudflare's recovery copies, which
   we never read, are overwritten within 30 days, and if we ever restore from
   them, the erasure is applied again first. Banquinha tells you which of your
   agents had read each erased message, so you can tell them, or the person,
   as the law asks.
-- **The allowlist:** when you erase by sender, past allowlist changes naming
-  that exact address are also cleared. The address stays on your current
+- **The allowlist:** when you erase by sender, that exact address is replaced
+  with `<erased>` in the allowlist's past changes, which are kept. The address stays on your current
   allowlist until you remove it, if you want to block the sender.
 - **What erasure does not find:** a person mentioned in other messages, in
   your agents' decisions or in labels on other messages. Your agents' search
   can find mentions in mail text.
 - **What erasure cannot reach:** some copies can't be erased and expire on
   their own: failed deliveries within 14 days, Cloudflare's request logs
-  within 7 days, and its mail and request analytics and security events
-  within 31 days (see below).
+  and its failed-request details within 7 days, and its mail and request
+  analytics and security events within 31 days (see below).
 - **A copy of the mail itself:** ask our support; we send you the raw
-  messages you name within 5 working days.
+  messages you name within 5 working days, as the DPA promises.
 
 If a person contacts us directly about your mail, we pass the request to you;
 you decide.
@@ -182,8 +182,8 @@ you decide.
 Read this before you sign: whether these copies are acceptable is part of
 your choice of us as processor.
 
-**Where your data is.** Everything the service stores is stored in the EU; it
-may be processed outside the EEA, including in the USA. Cloudflare receives
+**Where your data is.** The mail and records the service keeps are stored in
+the EU; they may be processed outside the EEA, including in the USA. Cloudflare receives
 mail and runs the service wherever in its network the mail or request
 arrives, and keeps its request logs worldwide. The transfer rests first on
 Cloudflare, Inc.'s certification under the EU–US Data Privacy Framework; if
@@ -200,15 +200,15 @@ and erasure does not reach them:
   **client IP address**, and of every mail, with its **envelope sender and
   recipient**. Kept 7 days, stored anywhere in the world, with no way to
   delete them early. They are your data: we process them for you, under the
-  DPA, to run and secure the service. The search text your agents send is
-  kept out of them.
+  DPA, to run and secure the service. The search text and sender filter
+  your agents send are kept out of them.
 - **Email Routing analytics:** the sender, recipient, **subject**, message id
   and authentication results of each mail, for 31 days.
 - **The zone's HTTP analytics:** the client IP address, path, software and
-  country of a sample of your agents' requests (likely the search text too),
-  for 31 days.
-- **Security Events:** the IP address, path and search text of any request a
-  Cloudflare security rule acted on or flagged, for 31 days.
+  country of a sample of your agents' requests (likely their search text and
+  sender filter too), for 31 days.
+- **Security Events:** the IP address, path, search text and sender filter of
+  any request a Cloudflare security rule acted on or flagged, for 31 days.
 - **Workers Issues:** details of requests that failed, for 7 days.
 
 The last four cannot be turned off on our plan. Separately, Cloudflare uses

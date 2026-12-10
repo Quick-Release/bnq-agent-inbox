@@ -181,10 +181,10 @@ describe("the organization notice", () => {
   });
 
   it.each([
-    ["names the Provider, never Quick-Release", /GETQUICK/, /GETQUICK/],
+    ["names the Provider", /GETQUICK/, /GETQUICK/],
     ["promises the breach notice as decided", /personal data breach.*without undue delay and at the latest within 48 hours/, /violação de dados pessoais.*sem demora injustificada e, o mais tardar, no prazo de 48 horas/],
     ["names the CNPD list item for the DPIA", /Regulamento n\.º 1\/2018 \(item 9\)/, /Regulamento n\.º 1\/2018 \(ponto 9\)/],
-    ["says where data is stored and processed", /stored in the EU; it may be processed outside the EEA, including in the USA/, /conservados na UE; podem ser tratados fora do EEE, incluindo nos EUA/],
+    ["says where data is stored and processed", /stored in the EU; they may be processed outside the EEA, including in the USA/, /conservados na UE; podem ser tratados fora do EEE, incluindo nos EUA/],
     ["names the transfer basis in order", /Data Privacy Framework.*Standard Contractual Clauses/, /Quadro de Privacidade de Dados.*cláusulas contratuais-tipo/],
     ["discloses the logs and the stores", /Workers Logs.*Email Routing analytics.*HTTP analytics.*Security Events.*Workers Issues.*Network Data/, /Workers Logs.*Email Routing.*Análise HTTP.*Security Events.*Workers Issues.*Network Data/],
     ["names the possible hold's reply", /`421`/, /`421`/],
@@ -192,6 +192,9 @@ describe("the organization notice", () => {
   ])("%s", (_, english, portuguese) => {
     expect(en).toMatch(english);
     expect(pt).toMatch(portuguese);
+  });
+
+  it("never names Quick-Release as a party", () => {
     expect(en + pt).not.toMatch(/Quick-Release/);
   });
 });

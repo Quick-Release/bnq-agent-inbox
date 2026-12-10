@@ -19,7 +19,7 @@ Cloudflare, Inc. aloja e executa o serviço por nossa conta, como nosso
 subcontratante ulterior.
 
 Leia este aviso juntamente com o [acordo de subcontratação](dpa.pt.md)
-(art. 28.º do RGPD). Assina-o antes de ser criada a sua primeira caixa;
+(art. 28.º do RGPD) que assinamos consigo. Assina-o antes de ser criada a sua primeira caixa;
 nenhuma caixa é criada antes disso.
 
 ## A sua caixa para agentes
@@ -81,7 +81,8 @@ agentes; tudo o resto fica de parte, em **quarentena**.
   apenas por ele ainda não ser de confiança chegam então aos seus agentes,
   como correio novo. Não é possível deixar passar uma única mensagem.
 - **O conteúdo em quarentena é guardado 30 dias** e depois apagado; fica um
-  registo curto (remetente, data, motivo) até terminar o prazo de conservação
+  registo curto (os cabeçalhos, incluindo o assunto, o remetente, a data e o
+  motivo) até terminar o prazo de conservação
   da caixa. A quarentena de uma caixa guarda no máximo 500 mensagens ou
   100 MiB; acima disso, o correio indesejado mais antigo é reduzido primeiro a
   esse registo curto, pelo que pode perder o conteúdo antes de passarem os
@@ -150,43 +151,47 @@ conta deles.
   (`list_decisions`).
 - **Apagar:** apague essas mensagens, ou tudo o que veio desse endereço, num só
   passo. As mensagens que apaga desaparecem do serviço de imediato, com tudo o
-  que está registado sobre elas. As cópias de recuperação da Cloudflare, que
+  que está registado sobre elas; a auditoria do que os seus agentes fizeram
+  guarda apenas os seus identificadores. As cópias de recuperação da Cloudflare, que
   nunca lemos, são substituídas em 30 dias e, se alguma vez repusermos dados a
   partir delas, o apagamento é aplicado de novo primeiro. O Banquinha
   indica-lhe que agentes tinham lido cada mensagem apagada, para que os possa
   informar, ou à pessoa, como a lei exige.
-- **A lista de autorizados:** quando apaga por remetente, as alterações
-  anteriores da lista que referem esse endereço exato são também limpas. O
+- **A lista de autorizados:** quando apaga por remetente, esse endereço exato
+  é substituído por `<erased>` nas alterações anteriores da lista, que se
+  mantêm. O
   endereço continua na lista atual até o retirar, se quiser bloquear o
   remetente.
 - **O que o apagamento não encontra:** uma pessoa mencionada noutras
   mensagens, nas decisões dos seus agentes ou em etiquetas de outras
-  mensagens. A pesquisa dos seus agentes encontra menções no texto do
+  mensagens. A pesquisa dos seus agentes pode encontrar menções no texto do
   correio.
 - **O que o apagamento não alcança:** algumas cópias não podem ser apagadas e
-  expiram por si: as entregas falhadas em 14 dias, os registos de pedidos da
-  Cloudflare em 7 dias, e as suas análises de correio e de pedidos e os seus
-  eventos de segurança em 31 dias (ver abaixo).
+  expiram por si: as entregas falhadas em 14 dias, os registos de pedidos e
+  os dados de pedidos falhados da Cloudflare em 7 dias, e as análises de
+  correio e de pedidos e os eventos de segurança da Cloudflare em 31 dias
+  (ver abaixo).
 - **Uma cópia do próprio correio:** peça ao nosso suporte; enviamos-lhe as
-  mensagens originais que indicar em 5 dias úteis.
+  mensagens originais que indicar em 5 dias úteis, como o acordo de
+  subcontratação prevê.
 
 Se uma pessoa nos contactar diretamente sobre o seu correio, passamos-lhe o
 pedido; a decisão é sua.
 
 ## Onde estão os seus dados, e as cópias que a Cloudflare guarda
 
-Leia esta parte antes de assinar: aceitar estas cópias faz parte da sua
-escolha de nós como subcontratante.
+Leia esta parte antes de assinar: decidir se estas cópias são aceitáveis faz
+parte da sua escolha de nós como subcontratante.
 
-**Onde estão os seus dados.** Os dados que o serviço guarda são conservados
-na UE; podem ser tratados fora do EEE, incluindo nos EUA. A Cloudflare recebe o correio e executa o serviço no ponto da sua rede
+**Onde estão os seus dados.** O correio e os registos que o serviço guarda
+são conservados na UE; podem ser tratados fora do EEE, incluindo nos EUA. A Cloudflare recebe o correio e executa o serviço no ponto da sua rede
 onde o correio ou o pedido chega, e guarda os seus registos de pedidos em
 qualquer parte do mundo. A transferência assenta primeiro na certificação da
 Cloudflare, Inc. ao abrigo do Quadro de Privacidade de Dados UE-EUA; se esse
 fundamento não estiver disponível, o acordo de tratamento de dados da
 Cloudflare aplica as cláusulas contratuais-tipo da UE. Se o Quadro for
-suspenso ou anulado, ou a certificação da Cloudflare caducar, informamo-lo
-em 10 dias úteis do fundamento que passa a aplicar-se, e pode suspender as
+suspenso ou anulado, ou a certificação da Cloudflare caducar, informamo-lo,
+no prazo de 10 dias úteis, do fundamento que passa a aplicar-se, e pode suspender as
 suas caixas ou fazer cessar o acordo sem penalização.
 
 **Cópias que a Cloudflare guarda e que não conseguimos apagar.** Expiram por
@@ -197,26 +202,27 @@ si, e o apagamento não as alcança:
   destinatário do envelope**. Guardados 7 dias, em qualquer parte do mundo,
   sem forma de os apagar antes. São dados seus: tratamo-los por sua conta,
   nos termos do acordo de subcontratação, para operar e proteger o serviço.
-  O texto que os seus agentes pesquisam fica fora deles.
+  O texto pesquisado e o filtro de remetente que os seus agentes enviam
+  ficam fora deles.
 - **Análise do Email Routing:** o remetente, o destinatário, o **assunto**, o
   identificador e os resultados de autenticação de cada mensagem, durante
   31 dias.
 - **Análise HTTP da zona:** o endereço IP do cliente, o caminho, o software e
   o país de uma amostra dos pedidos dos seus agentes (provavelmente também o
-  texto pesquisado), durante 31 dias.
-- **Security Events:** o endereço IP, o caminho e o texto pesquisado de
-  qualquer pedido sobre o qual uma regra de segurança da Cloudflare atuou ou
+  texto pesquisado e o filtro de remetente), durante 31 dias.
+- **Security Events:** o endereço IP, o caminho, o texto pesquisado e o
+  filtro de remetente de qualquer pedido sobre o qual uma regra de segurança da Cloudflare atuou ou
   que assinalou, durante 31 dias.
 - **Workers Issues:** dados dos pedidos que falharam, durante 7 dias.
 
 As últimas quatro não podem ser desligadas no nosso plano. Separadamente, a
 Cloudflare usa os dados de tráfego que passam pela sua rede (**Network
 Data**) como responsável pelo tratamento, para finalidades próprias, como
-proteger a sua rede, nos seus próprios termos, não nos nossos.
+proteger a rede, nos termos da própria Cloudflare, não nos nossos.
 
 **O assunto.** O assunto pode, por si só, revelar dados sensíveis (uma
 questão de saúde, por exemplo) e fica na análise do Email Routing durante
-31 dias, faça o que fizer a sua organização ou nós. Peça aos seus remetentes
+31 dias, façamos o que fizermos, nós ou a sua organização. Peça aos seus remetentes
 que não ponham esses dados no assunto, e trate disto na sua AIPD.
 
 ## O que o serviço ainda não faz
