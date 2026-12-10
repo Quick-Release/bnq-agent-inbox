@@ -187,8 +187,10 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 - Changes flow down actively: we watch Cloudflare's list (it has an RSS
   feed), pass a change on to organizations within 2 days of Cloudflare's
   notice, and give them 7 days to object, so an objection reaches us inside
-  the 10 days Cloudflare allows us. Nothing in the repo automates the watch;
-  it is an operational duty.
+  the 10 days Cloudflare allows us. A scheduled GitHub Action watches the
+  feed and both list pages and opens an issue per change with the notice
+  pre-filled (#138, ADR 0010, `docs/handover/subprocessor-notice.md`);
+  sending it stays a person's duty.
 
 ## Transfers
 
