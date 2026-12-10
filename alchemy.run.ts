@@ -153,7 +153,7 @@ export default Stack(
       domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
       // Mail is swept only after an hour, so every 15 minutes is enough.
       crons: ["*/15 * * * *"],
-      // Logs on, Issues on, query string redacted, Traces pinned off (ADR 0011).
+      // ADR 0011; what each setting is for is in observability.ts.
       observability: workerObservability(config),
       env: workerEnv,
     });

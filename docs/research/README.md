@@ -253,7 +253,7 @@ item links the decision ticket that settled how it is done. Steps on
       can be created in the EU (step 5). Workers Logs are stored globally
       unless a Customer Metadata Boundary (Enterprise) is set, kept up to 7
       days; Analytics Engine is not used (step 6). Log minimisation decided
-      in #85 and #86 (ADR 0011 amended); building it is the next item.
+      in #85 and #86 (ADR 0011 amended) and built in #130.
 - [x] Build the log-minimisation decision (#86): query-string redaction
       on both stages and Traces pinned off (`observability.ts`, #130),
       deployed to `skeleton` 2026-12-10, where a search's `q` and `from=`

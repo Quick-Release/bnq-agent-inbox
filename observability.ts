@@ -1,12 +1,14 @@
 /**
- * The Worker's observability block (ADR 0011), the same on every stage.
- * Only type imports, so the tests read it without Alchemy's runtime.
+ * The Worker's observability block (ADR 0011). Every stage gets the same
+ * block; `redactQueryString` comes from the stage table, where it is on for
+ * every stage. Only type imports, so the tests read it without Alchemy's runtime.
  */
 import type { WorkerObservability } from "@alchemy.run/cloudflare/Workers";
 import type { StageConfig } from "./stages.ts";
 
 /**
- * - Invocation logs on, head sampling at 1: sampling drops whole invocations,
+ * - Invocation logs on, head sampling at 1 (pinned at both levels the API
+ *   takes, the Worker's and the logs'): sampling drops whole invocations,
  *   our events with them, so the `> 0` Monitors would miss failures and the
  *   heartbeat would raise false alarms (#86).
  * - Workers Issues: error-level events and failed invocations.

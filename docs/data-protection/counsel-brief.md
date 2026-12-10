@@ -155,25 +155,27 @@ store not bound to the EU: global, up to 7 days, no delete. See E1.
 
 **E1. What Cloudflare's invocation logs keep.** For every mail and every API
 request, Cloudflare's own invocation logs record the **client IP**, the
-**envelope sender and recipient**, and the request's **query string**, which
-includes an agent's search text (`q`) and a sender filter (`from=`). They
-are kept 7 days, stored globally and cannot be deleted. Our own log events
+**envelope sender and recipient**. They are kept 7 days, stored globally and cannot be deleted. Our own log events
 carry no addresses, IPs, subjects, bodies or search text, but the platform
 attaches the envelope addresses to them. Our position: these are
 Quick-Release's operational data (security and operations), kept 7 days and
 disclosed.
 
-Decided since the facts sheet was written
+The request's **query string**, which holds an agent's search text (`q`)
+and a sender filter (`from=`), is **not logged**
 ([Log minimisation](https://github.com/Quick-Release/bnq-agent-inbox/issues/86),
-ADR 0011): the **query string will not be logged** at go-live (a setting,
-no cost to alerts), so `q` and `from=` never reach the logs. The client IP
+ADR 0011; built in #130, a setting at no cost to alerts), and Traces are
+pinned off. The client IP
 and envelope addresses stay: Cloudflare offers no way to drop them short of
 turning invocation logs off, which would blind two of our alerts.
 
 Is keeping the client IP and envelope addresses for 7 days, disclosed,
 acceptable?
-_If not:_ we move the agent API into a separate Worker without invocation
-logs, a design change before go-live.
+_If not:_ after launch, we can move the agent API into a separate Worker
+without invocation logs. That removes the client IP from Workers Logs
+only: zone HTTP analytics and Security Events keep it 31 days, and the
+envelope addresses stay in the `email()` logs. Not a change before go-live
+([#114](https://github.com/Quick-Release/bnq-agent-inbox/issues/114), E1).
 
 **E2. Other platform stores we cannot turn off.** On our plan Cloudflare
 also keeps, and none of it can be configured:
