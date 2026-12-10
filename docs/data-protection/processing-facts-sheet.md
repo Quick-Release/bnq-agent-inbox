@@ -118,6 +118,12 @@ Facts the implementation added that matter for the DPA:
   7 days). A message released from quarantine counts as delivered on
   release, so it can live the quarantine period plus the retention period;
   the R2 backstop is sized for that (730 + 30 days).
+- **An inbox's quarantine holds at most 500 messages or 100 MiB**
+  (`ingestionLimits.quarantineBudget`). Past that, the oldest
+  non-releasable quarantined messages are evicted (reduced to a quarantine
+  stub) to make room; if evicting them all would not make room, none is
+  evicted and the new message is kept as a stub (ADR 0007). So unwanted mail
+  can lose its content before its quarantine period ends.
 - **Retention deletes mail whatever its message state**, `needs_human` included.
 - **Everything derived from a message goes with it**: attachments, labels,
   decisions, `message_access`, the search index row, stored act responses

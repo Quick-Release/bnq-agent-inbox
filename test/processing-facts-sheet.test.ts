@@ -11,9 +11,14 @@
  * 3. every duration the sheet mentions anywhere is either one of those rows
  *    or a row of its "Periods not set by our config" table, so the prose
  *    cannot name a period the code (or the platform list) doesn't have.
+ *
+ * It also checks that the quarantine budget the sheet and the organization
+ * notice quote is the one in the config (#133).
  */
 import { describe, expect, it } from "vitest";
 import sheet from "../docs/data-protection/processing-facts-sheet.md?raw";
+import notice from "../docs/handover/organization-notice.md?raw";
+import noticePt from "../docs/handover/organization-notice.pt.md?raw";
 import { agentActionLimits, identityLimits } from "../identity-limits.ts";
 import { ingestionLimits } from "../ingestion-limits.ts";
 import { retentionLimits } from "../retention-limits.ts";
@@ -118,5 +123,19 @@ describe("the processing facts sheet", () => {
     ]);
     const unknown = durationsIn(sheet).filter(({ seconds }) => !known.has(seconds)).map(({ text }) => text);
     expect(unknown).toEqual([]);
+  });
+
+  it("quotes the quarantine budget the config sets, as does the organization notice", () => {
+    const { messages, bytes } = ingestionLimits.quarantineBudget;
+    const budgets = (text: string, messagesOr: string) =>
+      [...text.replace(/\s+/g, " ").matchAll(new RegExp(`(\\d[\\d,]*) ${messagesOr} (\\d+) MiB`, "g"))]
+        .map(([, n, mib]) => ({ messages: Number(n!.replaceAll(",", "")), bytes: Number(mib) * 1024 ** 2 }));
+    for (const [name, text, messagesOr] of [
+      ["facts sheet", sheet, "messages or"],
+      ["notice", notice, "messages or"],
+      ["notice (PT)", noticePt, "mensagens ou"],
+    ] as const) {
+      expect({ name, budgets: budgets(text, messagesOr) }).toEqual({ name, budgets: [{ messages, bytes }] });
+    }
   });
 });
