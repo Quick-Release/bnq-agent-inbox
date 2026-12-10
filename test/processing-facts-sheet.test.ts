@@ -127,15 +127,15 @@ describe("the processing facts sheet", () => {
 
   it("quotes the quarantine budget the config sets, as does the organization notice", () => {
     const { messages, bytes } = ingestionLimits.quarantineBudget;
-    const budgets = (text: string, words: string) =>
-      [...text.replace(/\s+/g, " ").matchAll(new RegExp(`(\\d[\\d,]*) ${words} (\\d+) MiB`, "g"))]
+    const budgets = (text: string, messagesOr: string) =>
+      [...text.replace(/\s+/g, " ").matchAll(new RegExp(`(\\d[\\d,]*) ${messagesOr} (\\d+) MiB`, "g"))]
         .map(([, n, mib]) => ({ messages: Number(n!.replaceAll(",", "")), bytes: Number(mib) * 1024 ** 2 }));
-    for (const [name, text, words] of [
+    for (const [name, text, messagesOr] of [
       ["facts sheet", sheet, "messages or"],
       ["notice", notice, "messages or"],
       ["notice (PT)", noticePt, "mensagens ou"],
     ] as const) {
-      expect({ name, budgets: budgets(text, words) }).toEqual({ name, budgets: [{ messages, bytes }] });
+      expect({ name, budgets: budgets(text, messagesOr) }).toEqual({ name, budgets: [{ messages, bytes }] });
     }
   });
 });

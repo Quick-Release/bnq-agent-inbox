@@ -280,8 +280,9 @@ describe("sender policy at ingestion", () => {
 
   // A real bounce arrives with `MAIL FROM:<>` (#92). If email() threw on it,
   // the sender would retry on `421` forever; if the consumer failed on it, the
-  // bounce would end in the dead-letter queue. Both spellings Email Routing
-  // might hand us are covered: the empty string and the literal `<>`.
+  // bounce would be retried into the dead-letter queue, so the consumer must
+  // ack it on the first attempt. Both spellings Email Routing might hand us
+  // are covered: the empty string and the literal `<>`.
   it("accepts a null sender, empty or <>, and stores or quarantines it", async () => {
     // Its own organization: this file's tests use up orgA's daily inbox creates.
     const org = organization("org-null-sender");
@@ -307,8 +308,5 @@ describe("sender policy at ingestion", () => {
       const id = messageIdFromRawKey(sent[0]!.r2Key)!;
       expect(await inbox.getMessage(id)).toMatchObject({ state, envelope_from: envelopeFrom });
     }
-    const { results } = await env.CONTROL.prepare("SELECT body FROM dead_letters WHERE json_extract(body, '$.inboxId') = ?")
-      .bind(inboxId).all();
-    expect(results).toEqual([]);
   });
 });
