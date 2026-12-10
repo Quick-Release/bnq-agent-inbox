@@ -23,9 +23,9 @@ the hand-over to a real organization (A2, B7), Banquinha stopping access
 | --- | --- | --- |
 | A | Agree the deadline and whether the organization wants its mail back | Support channel |
 | B | **Return**, if chosen: every stored raw `.eml`, one archive | [access-copy.md, "Whole inboxes"](access-copy.md#whole-inboxes-return-at-termination) |
-| C | **Deletion**: principals, then inboxes, through the provisioning service | Caller Worker |
-| D | Wait for every inbox's purge | Caller Worker |
-| E | **Hand-deletion** of principals and credentials in D1 | Wrangler |
+| C | **Deletion**: principals, then inboxes, through the provisioning service | Caller Worker (**person-only** on production) |
+| D | Wait for every inbox's purge | Caller Worker (**person-only** on production) |
+| E | **Hand-deletion** of principals and credentials in D1 | Wrangler (**person-only** on production) |
 | F | **Written confirmation** to the organization | Support channel |
 
 Return covers the raw mail only: no message state, labels, decisions or
@@ -88,6 +88,13 @@ stand-in for Banquinha used by the live deletion check (#70) and the
 runbook rehearsals. Its `rpc` operation allows `getInbox`, `deleteInbox`,
 `revokeCredential` and `deletePrincipal`, among others. It is never part of
 the Alchemy stack and is deleted at the end of step D.
+
+**The operator caller Worker on production is person-only.** Deploying it
+next to `bnq-agent-inbox-production`, and every call through it, is done by
+one of the co-founders by hand, never by an agent. It is a standing
+procedure for each offboarding, not a go-live step. It goes away when
+Banquinha gains a "terminate organization" action or the operator path
+(#4) exists.
 
 1. **Mint a token** for the deploy and the D1 reads (see
    [cloudflare-credentials.md](../agents/cloudflare-credentials.md)), with
@@ -259,7 +266,8 @@ Grants are already gone: `deletePrincipal` and `deleteInbox` removed them.
    zero, and `inboxes` and `principals` equal to the counts in step C2. If
    more appeared, run step C again for them.
 
-2. **Delete**, credentials first (they reference their principal):
+2. **Delete** grants, then credentials, then principals (grants and
+   credentials reference their principal):
 
    ```sh
    npx wrangler d1 execute "$DB" --remote --json --command "
@@ -291,6 +299,10 @@ Grants are already gone: `deletePrincipal` and `deleteInbox` removed them.
 | Recovery copies (D1 Time Travel, Durable Object point-in-time recovery) | Everything as it was | 30 days after the deletion date | Cloudflare keeps them; we never read them, and a restore re-applies the deletion first (C1) |
 | Cloudflare's logs and analytics | Addresses, client IP, subject in routing records | 7 days (Workers Logs), 31 days (the rest) | Cannot be deleted; disclosed in the notice |
 
+Principal names stay in the control audit's `details` (`createPrincipal`,
+`deletePrincipal`) for that year; the confirmation says so. Redacting them
+at offboarding is not built: it stays an option for counsel.
+
 **After a restore:** a D1 restore within 30 days of step E brings the
 principals and credentials back (revoked, so unusable). The ledger does not
 record this hand-deletion: after any D1 restore, repeat step E for every
@@ -299,8 +311,12 @@ organization offboarded since the restore point, from the support record.
 ## F. Written confirmation
 
 Send it to the organization's owner (or the contact in the DPA), from
-outside `bnq.pt`, in the DPA's language, by the deadline. Fill in from the
-support record and steps C–E. Template:
+outside `bnq.pt`, by the deadline, in Portuguese: the DPA's Portuguese
+version prevails (its Clause A8). Add the English text below it if the
+organization works in English. Fill in both from the support record and
+steps C–E. Dates in Portuguese are written `<dia> de <mês> de <ano>`.
+
+### English
 
 > **Subject: Deletion of your data in the agent inbox service**
 >
@@ -331,6 +347,46 @@ support record and steps C–E. Template:
 >   `<deletion date + 31 days>` at the latest.
 >
 > Nothing else of yours remains in the service.
+
+### Português (europeu)
+
+Tradução do modelo inglês acima, que é o texto de origem: uma alteração
+faz-se primeiro lá. Os termos são os do [acordo de subcontratação](../handover/dpa.pt.md)
+(cláusula S6).
+
+> **Assunto: Apagamento dos seus dados no serviço de caixas para agentes**
+>
+> Na sequência da cessação do nosso contrato em `<data de cessação>`,
+> apagámos os dados que tratámos por conta de `<organização>` no serviço de
+> caixas para agentes, como o acordo de subcontratação exige.
+>
+> - **Devolvido:** `<n>` mensagens de `<m>` caixas, em ficheiros `.eml` em
+>   bruto, exportadas em `<hora da exportação, UTC>` e entregues em
+>   `<data>`. *(Ou: optou por não receber a devolução do seu correio.)*
+> - **Apagado** em `<data do apagamento>`: `<m>` caixas, com todo o seu
+>   correio, anexos, etiquetas, decisões, listas de remetentes autorizados e
+>   registos de atividade; `<p>` identidades de agente, com as suas `<c>`
+>   credenciais e concessões de acesso.
+> - **Guardado, e porquê:**
+>   - os endereços das caixas (`<endereços>`), marcados como extintos, para
+>     sempre, para que nunca sejam dados a outra pessoa e o correio destinado
+>     a si não possa chegar a outra organização;
+>   - o registo das alterações feitas às suas caixas e aos seus agentes
+>     (quem fez cada alteração e quando, os endereços das caixas e os nomes
+>     que deu aos seus agentes, nunca o conteúdo do correio), até
+>     `<última linha da auditoria de controlo + 1 ano>`, para podermos
+>     responder a questões sobre elas;
+>   - uma lista dos identificadores das caixas apagadas, até
+>     `<data do apagamento + 60 dias>`, para que o apagamento volte a ser
+>     aplicado se alguma vez repusermos uma cópia de recuperação.
+> - **Cópias de recuperação:** as cópias de recuperação das nossas bases de
+>   dados na Cloudflare ainda contêm os seus dados até
+>   `<data do apagamento + 30 dias>`. Nunca as lemos e, se repusermos a partir
+>   delas, o apagamento é aplicado primeiro. Os registos de pedidos e de
+>   encaminhamento de correio da Cloudflare expiraram por si, o mais tardar,
+>   em `<data do apagamento + 31 dias>`.
+>
+> Não resta mais nenhum dado seu no serviço.
 
 Record the confirmation, its date and the counts in the organization's
 support record, never in this repository or a GitHub issue. Then delete
