@@ -5,9 +5,26 @@ Smoke tests for a deployed stack (first used for the Agent API test deploy,
 caller for a test, delete it afterwards through the API.
 
 - `wrangler.jsonc`, `src/index.ts`: a Worker that stands in for Banquinha on
-  the provisioning service binding (ADR 0004). Deploy from this folder with
-  `npx --prefix ../.. wrangler deploy --var PROBE_KEY_SHA256:<hex>`; the probe
-  key itself lives only in Sigillo `dev` (`AGENT_API_SMOKE_PROBE_KEY`).
+  the provisioning service binding (ADR 0004), for the methods in its
+  `METHODS` list (the data-subject methods `findMessages` and `eraseMessages`
+  included). Deploy from this folder with
+  `npx --prefix ../.. wrangler deploy --var PROBE_KEY_SHA256:<hex>`.
+- **The probe key is not kept.** Make a fresh one for each test, in the one
+  shell (script) that deploys the caller and runs the checks, so it is
+  never written down:
+
+  ```sh
+  export AGENT_API_SMOKE_PROBE_KEY=$(openssl rand -hex 32)
+  H=$(printf %s "$AGENT_API_SMOKE_PROBE_KEY" | sha256sum | cut -d' ' -f1)
+  npx --prefix ../.. wrangler deploy --var "PROBE_KEY_SHA256:$H"
+  ```
+
+  Run that under `sigillo run` with the deploy token as
+  `CLOUDFLARE_API_TOKEN`, as a script file: a `$(…)` inside `--command`
+  may not expand. A new deploy answers `401` for 10 to 20 seconds, edge by
+  edge, before every edge has the new hash: wait until a request with the
+  key gets something other than `401`, then 10 seconds more. A check that
+  started early fails on its first call, before any change.
 - `setup.mjs [localPart]`: inbox (or `INBOX_ID` to reuse one), a read-only and
   a read+act principal with grants, one credential each; tokens go to Sigillo
   `dev` as `AGENT_API_SMOKE_READER_TOKEN` and `AGENT_API_SMOKE_ACTOR_TOKEN`.
@@ -17,6 +34,10 @@ caller for a test, delete it afterwards through the API.
   `invoice…` attachment).
 
 Every script runs under `sigillo run -p <project> --env dev` with
-`SMOKE_CALLER_URL` (the caller's `workers.dev` URL) and `INBOX_ID` set.
+`SMOKE_CALLER_URL` (the caller's `workers.dev` URL), `INBOX_ID` and
+`AGENT_API_SMOKE_PROBE_KEY` set. Don't filter a script's output before you
+have read it: a check that creates data and whose output you lost has to be
+found again (`listInboxes` for the smoke organization) before it is
+repeated.
 A DNS wildcard on the zone no longer blocks `createInbox` (#49); site names
 with their own records are still `reserved`.
