@@ -223,9 +223,13 @@ DPA's.
 
   So we always keep one day to raise an objection with Cloudflare, and late
   detection shortens only the organizations' window; the issue warns when
-  it happens. If an objection can't be resolved, the organization may
-  terminate without penalty; its mail is returned if it asks, and its data
-  deleted before the new sub-processor starts.
+  it happens. The notice also goes at least 14 days before the new
+  sub-processor starts (DPA S4(a)). If an objection isn't resolved before
+  then, the Provider doesn't use the new sub-processor for that
+  organization's data: it pauses the organization's inboxes and removes its
+  agents' access, and unless the objection is withdrawn the agreement ends
+  without penalty, its mail is returned if it asks, and its data is deleted
+  before the new sub-processor starts (DPA S4(c), S6).
 - **What is sent:** additions and replacements (a new sub-processor, or a
   new task or location for an existing one, on either page), with no
   judgement on whether we use the service. A removal is recorded on an
@@ -354,8 +358,9 @@ breach happened ([#119](https://github.com/Quick-Release/bnq-agent-inbox/issues/
 
 Copies Cloudflare keeps that our code cannot delete, disclosed rather than
 removed. **(decided; counsel reviews after launch)** The organization notice
-discloses all of them before the organization signs, because the log
-position rests on its informed choice of processor.
+must disclose all of them before the organization signs, because the log
+position rests on its informed choice of processor; the notice is brought
+in line in the go-live spec (#129).
 
 - **Workers Logs (7 days, stored globally, no delete).** Our own events carry
   ids, counts and reasons only. The platform attaches each invocation's event
@@ -365,8 +370,8 @@ position rests on its informed choice of processor.
   for every request record, per spike 0007 and ADR 0011, the **client IP**,
   the **envelope sender and recipient** of each mail. The request URL's
   query string, which holds the agent API's search text **`q`** and the
-  `from=` sender filter, is never logged: the query string is redacted on
-  every stage, and Traces are pinned off (ADR 0011, #130). This is the
+  `from=` sender filter, is not logged in Workers Logs or Traces: the query
+  string is redacted on every stage, and Traces are pinned off (ADR 0011, #130). This is the
   **log position**: the invocation logs (client IP, envelope addresses) are
   **the organization's data**, processed by the Provider as its processor
   under its instruction to run and secure the service (Art. 32), kept 7 days,
@@ -397,7 +402,8 @@ position rests on its informed choice of processor.
 The co-founders decided every position above on 2026-12-09 (#112–#114,
 #119): the roles, the retention numbers and their reasons, the transfer and
 residency wording, the log position (client IP and envelope addresses kept
-7 days as the organization's data; the query string not logged), the
+7 days as the organization's data; the query string kept out of Workers
+Logs and Traces), the
 48-hour breach notice, and the sub-processor notice and objection flow. A
 lawyer or DPO reviews them after launch, starting with the questions in the
 [counsel brief](counsel-brief.md). The live deletion check (#70) passed on

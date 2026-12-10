@@ -2,8 +2,9 @@
 
 **Status:** accepted as the design basis (Operations unit grilling,
 2026-12-08), from [data-protection.md](../research/data-protection.md) (step
-6). Points marked **(lawyer/DPO)** are working positions that a lawyer or DPO
-must confirm before go-live; they are not final.
+6). Points marked **(lawyer/DPO)** were working positions; the co-founders
+decided them before go-live (2026-12-09, #112–#114, #119), and a lawyer or
+DPO reviews them after launch ([counsel brief](../data-protection/counsel-brief.md)).
 
 ## Context
 
@@ -107,8 +108,9 @@ claimed only after a live check on the test stage passes. It passed on
 
 **Residency (lawyer/DPO).** EU storage for every store we choose (ADR 0002),
 processing anywhere under Cloudflare's Data Privacy Framework certification,
-with its automatic fallback to the SCCs (amended 2026-12-10, #114: "stored in
-the EU; may be processed outside the EEA, including in the USA"). No Regional Services or Customer Metadata Boundary (Enterprise;
+with its automatic fallback to the SCCs. (Amended 2026-12-10, #114: the
+wording is "stored in the EU; may be processed outside the EEA, including in
+the USA".) No Regional Services or Customer Metadata Boundary (Enterprise;
 Regional Services does not apply to Email Routing). Workers Logs are the one
 store not bound to the EU: global, up to 7 days, disclosed. Watch the appeal
 C-703/25 P.
@@ -177,7 +179,9 @@ run, and a missing state would have none).
 
 - An organization's offboarding (return on request, deletion within 30 days,
   written confirmation) is a runbook, not code (amended 2026-12-10, #112 F3;
-  [offboarding](../runbooks/offboarding.md)).
+  [offboarding](../runbooks/offboarding.md)). This is a deliberate exception
+  to CODING_STANDARDS.md "Every promise has an enforcer": the promise is
+  enforced by a rehearsed runbook, because it runs once per organization.
 - Spike 0008 is superseded: its log questions were answered by spike 0007,
   the wording assumes the worst case for point-in-time recovery, and the rest
   are settings we declare plus one read in the go-live checks.

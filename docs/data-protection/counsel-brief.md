@@ -30,6 +30,13 @@ the facts sheet once these answers are in.
 
 ## A. Roles and parties
 
+_Decided (#112 A, 2026-12-09); the questions below are kept as first
+asked:_ one company, the one trading as GETQUICK under its registered name
+(the **Provider**), signs, runs the service and holds the Cloudflare
+account; "Quick-Release" below means the Provider. The roles in A1 stand,
+with a standing rule in ADR 0010. A3 rests on Art. 6(1)(f) with a written
+balancing test, and A4 goes into the DPA.
+
 **A1. Roles.** Each organization (Banquinha's client) is the **controller**
 of the mail in its inboxes, its agents' decisions and the access records: it
 chooses the purpose, who reads and how long mail is kept. Quick-Release is
@@ -209,8 +216,8 @@ search text, but the platform attaches the envelope addresses to them.
   (the organization notice). The balancing test for the Provider's own
   service data excludes them and says why.
 - **Minimised:** the query string, which holds an agent's search text (`q`)
-  and sender filter (`from=`), is **never logged** on any stage, and Traces
-  are pinned off (ADR 0011; built in #130). Head sampling stays at 1: it is
+  and sender filter (`from=`), is **not logged** in Workers Logs on any
+  stage, and Traces are pinned off (ADR 0011; built in #130). Head sampling stays at 1: it is
   not a privacy lever.
 - **Kept:** the client IP and envelope addresses. Cloudflare offers no way to
   drop them short of turning invocation logs off, which would blind two of
@@ -229,13 +236,15 @@ the organization notice:
   recipient, **subject**, message id and SPF/DKIM/DMARC results. Disclosure
   is enough for subject lines: the notice warns that a subject can hold
   special category data, and the DPIA input pack flags it;
-- **zone HTTP analytics** (31 days): the client IP and path of sampled agent
-  API requests;
+- **zone HTTP analytics** (31 days): the client IP, path, user agent and
+  country of sampled agent API requests (the query string likely too);
 - **Security Events** (31 days): the IP, path and query of any request a
   security rule acted on or flagged. We don't try to keep it empty;
 - **Workers Issues occurrences** (7 days): request details of failed
   invocations;
-- **Network Data:** Cloudflare's own use of traffic data as a controller.
+- **Network Data:** Cloudflare's own use, as a controller under its own
+  terms, of the traffic data passing through its network (security and
+  network operation).
 
 **For counsel:**
 
@@ -265,6 +274,9 @@ audits at once) is promised in the DPA and built before the first
 organization leaves. Is a promise without the feature acceptable at
 go-live?
 _If changed:_ the organization purge moves into scope before go-live.
+_Decided (#112 F3):_ no coded purge for go-live; the
+[offboarding runbook](../runbooks/offboarding.md) returns and deletes within
+30 days of termination, with a written confirmation.
 
 **F4. No encryption key of our own.** Cloudflare encrypts at rest; we hold
 no application-level key (it would not shorten recovery copies or keep data
