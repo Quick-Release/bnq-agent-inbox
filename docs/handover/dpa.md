@@ -291,20 +291,21 @@ transfers and its logs.
 **S4. Changes to sub-processors (Clause 7.7).**
 
 - (a) The Provider informs the organization by email to its Annex I contact
-  person within 2 days of Cloudflare's notice that it adds or replaces a
-  sub-processor, and in any case at least 14 days before the new
+  person within 2 days of Cloudflare's notice that it intends to add or
+  replace a sub-processor, and in any case at least 14 days before the new
   sub-processor starts processing. The notice names the sub-processor, its
-  location, what it will do, and the earliest date it may start. The same applies to any
-  sub-processor the Provider itself adds.
-- (b) The organization may object in writing within 7 days of the notice,
-  and no later than 9 days after Cloudflare's notice, giving its reasons. The Provider raises the objection with Cloudflare.
+  location, what it will do, and the earliest date it may start. The same
+  applies to any sub-processor the Provider itself adds.
+- (b) The organization may object in writing within 7 days of the notice, and
+  no later than 9 days after Cloudflare's notice, giving its reasons. The
+  Provider raises the objection with Cloudflare.
 - (c) If the objection is not resolved before the new sub-processor starts,
   the Provider does not use it for the organization's data. To that end the
   Provider pauses the organization's inboxes and removes its agents' access.
   Unless the organization withdraws its objection, this agreement and the
-  Service Agreement then end without penalty to the organization, and
-  Clause S6 applies, with the deletion finished before the new sub-processor
-  starts processing.
+  Service Agreement then end without penalty to the organization, and Clause
+  S6 applies, with the deletion finished before the new sub-processor starts
+  processing.
 
 **S5. Transfers (Clause 7.8).**
 
