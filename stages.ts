@@ -25,6 +25,13 @@ interface StageRow {
    * #86). Invocation logs stay on either way.
    */
   readonly redactQueryString: boolean;
+  /**
+   * Whether the stack deploys the Monitors of `alerts.ts` (ADR 0011). The
+   * account allows 5 (`ACCOUNT_MONITOR_LIMIT`), shared by every stage, so
+   * only production has them (#82, #131). Workers Issues and its notification
+   * policy stay on either way.
+   */
+  readonly monitors: boolean;
 }
 
 const STAGES = {
@@ -35,6 +42,7 @@ const STAGES = {
     testSendingSubdomain: true,
     releaseGuard: false,
     redactQueryString: true,
+    monitors: false,
   },
   production: {
     mailDomain: "bnq.pt",
@@ -43,6 +51,7 @@ const STAGES = {
     testSendingSubdomain: false,
     releaseGuard: true,
     redactQueryString: true,
+    monitors: true,
   },
 } as const satisfies Record<string, StageRow>;
 

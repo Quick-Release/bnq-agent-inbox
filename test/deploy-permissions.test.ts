@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import stack from "../alchemy.run.ts?raw";
-import { ACCOUNT_MONITOR_LIMIT, MONITORS } from "../alerts.ts";
+import { ACCOUNT_MONITOR_LIMIT, stageMonitors } from "../alerts.ts";
 import { deployTokenPermissions, resolveStage, STAGE_NAMES } from "../stages.ts";
 
 /**
  * Account facts the first `skeleton` deploy (2026-12-09) found only live: the
- * account allows 5 Monitors, and the Issues automation needs Workers
- * Observability Write. These tests hold them before a deploy does.
+ * account allows 5 Monitors, shared by every stage, and the Issues automation
+ * needs Workers Observability Write. These tests hold them before a deploy does.
  *
  * Each Alchemy resource kind `alchemy.run.ts` names maps to the permission
  * groups its create needs. A kind missing here fails the test: find what it
@@ -39,9 +39,34 @@ const NEEDS: Record<string, Needs> = {
 
 const kindsInStack = [...new Set(stack.match(/Cloudflare\.[A-Z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*/g) ?? [])];
 
-describe("account limits (first skeleton deploy, 2026-12-09)", () => {
-  it("declares no more Monitors than the account allows", () => {
-    expect(MONITORS.length).toBeLessThanOrEqual(ACCOUNT_MONITOR_LIMIT);
+const stageConfig = (stage: (typeof STAGE_NAMES)[number]) =>
+  resolveStage(stage, { MAIL_ZONE_ID: "zone", ALERT_EMAIL: "alerts@example.test" });
+
+describe("account limits (first skeleton deploy, 2026-12-09; #131)", () => {
+  it("declares no more Monitors over every stage in the account than the account allows", () => {
+    const total = STAGE_NAMES.reduce((sum, stage) => sum + stageMonitors(stageConfig(stage)).length, 0);
+    expect(total).toBeLessThanOrEqual(ACCOUNT_MONITOR_LIMIT);
+  });
+
+  it("gives production all five Monitors and skeleton none", () => {
+    expect(stageMonitors(stageConfig("production")).map((m) => m.key)).toEqual([
+      "email-failures",
+      "ingest-trouble",
+      "heartbeat",
+      "auth-failures",
+      "provisioning-failures",
+    ]);
+    expect(stageMonitors(stageConfig("skeleton"))).toEqual([]);
+  });
+
+  it("declares only the stage's Monitors, and the Issues policy on every stage", () => {
+    expect(stack).toContain("for (const monitor of stageMonitors(config))");
+    expect(stack).not.toMatch(/\bMONITORS\b/);
+    // The flag acts only through `stageMonitors`: nothing else, the Issues
+    // policy and automation included, is conditional on it.
+    expect(stack).not.toContain("config.monitors");
+    expect(stack).toContain('Cloudflare.Alerting.NotificationPolicy("IssuePolicy"');
+    expect(stack).toContain('Cloudflare.Workers.IssueAutomation("IssueAutomation"');
   });
 });
 
@@ -53,7 +78,7 @@ describe("deploy-token permissions cover the stack", () => {
 
   for (const stage of STAGE_NAMES) {
     it(`gives the ${stage} token every group its resources need`, () => {
-      const config = resolveStage(stage, { MAIL_ZONE_ID: "zone", ALERT_EMAIL: "alerts@example.test" });
+      const config = stageConfig(stage);
       const token = deployTokenPermissions(stage);
       const missing = kindsInStack.flatMap((kind) => {
         const needs = NEEDS[kind];

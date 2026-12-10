@@ -11,7 +11,7 @@ import { Stack, Stage } from "alchemy";
 import * as Output from "alchemy/Output";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
-import { MONITORS } from "./alerts.ts";
+import { stageMonitors } from "./alerts.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { workerObservability } from "./observability.ts";
@@ -183,9 +183,10 @@ export default Stack(
       ? yield* Cloudflare.Email.SendingSubdomain("Sending", { zoneId: ZONE_ID, name: `send.${MAIL_DOMAIN}` })
       : undefined;
 
-    // Alerts as code (ADR 0011), the same on every stage, all e-mailed to the
-    // stage's alert address (from Sigillo, never committed), and on `skeleton`
-    // optionally to an inbox an agent reads (`agentAlertEmail`).
+    // Alerts as code (ADR 0011), all e-mailed to the stage's alert address
+    // (from Sigillo, never committed), and on `skeleton` optionally to an inbox
+    // an agent reads (`agentAlertEmail`). Workers Issues on every stage; the
+    // Monitors only where the stage's `monitors` flag is on (#131).
     const alertAddresses = config.agentAlertEmail === undefined ? [config.alertEmail] : [config.alertEmail, config.agentAlertEmail];
     const alertMail = { email: alertAddresses.map((id) => ({ id })) };
     const issuePolicy = yield* Cloudflare.Alerting.NotificationPolicy("IssuePolicy", {
@@ -201,7 +202,7 @@ export default Stack(
     });
     // The queries name the account and the Worker, known once the Worker exists.
     const monitorTargets = Output.all(worker.accountId, worker.workerName);
-    for (const monitor of MONITORS) {
+    for (const monitor of stageMonitors(config)) {
       yield* Cloudflare.Alerting.CustomAlert(`Monitor-${monitor.key}`, {
         name: `${PREFIX} ${monitor.key}`,
         description: monitor.description,

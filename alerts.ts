@@ -8,6 +8,7 @@
  */
 import type { CustomAlertTrigger } from "@alchemy.run/cloudflare/Alerting/CustomAlert";
 import type { LogEvent } from "./src/log.ts";
+import type { StageConfig } from "./stages.ts";
 
 /**
  * A Monitor threshold for `count` events in a window of `windowMinutes`.
@@ -85,7 +86,8 @@ const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 /**
  * Custom analytics alert policies (Monitors) the account allows: 5, found by
  * the first `skeleton` deploy (2026-12-09). It is per account, and every
- * stage deploys to the same account, so the stages share it. At the limit, a
+ * stage deploys to the same account, so the stages share it: only stages with
+ * `monitors` on deploy any (`stageMonitors`, #131). At the limit, a
  * deploy that swaps a Monitor must delete the outgoing one first: Alchemy
  * creates before it deletes (docs/features/14-infrastructure.md).
  */
@@ -95,8 +97,7 @@ export const ACCOUNT_MONITOR_LIMIT = 5;
 const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
 
 /**
- * The Monitors of ADR 0011, the same on every stage: five, the account's
- * limit, with dead letters and ingest lag sharing one. Thresholds are
+ * The Monitors of ADR 0011: five, the account's limit, with dead letters and ingest lag sharing one. Thresholds are
  * per-minute rates from `perMinute`; an ungrouped `COUNT` over an empty
  * window reads `0` (spike 0007), so `> 0` and `<` triggers both work.
  */
@@ -162,3 +163,6 @@ export const MONITORS: ReadonlyArray<Monitor> = [
       "AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'",
   },
 ];
+
+/** The Monitors a stage deploys: all of them with `monitors` on, none otherwise. */
+export const stageMonitors = (config: Pick<StageConfig, "monitors">): ReadonlyArray<Monitor> => (config.monitors ? MONITORS : []);
