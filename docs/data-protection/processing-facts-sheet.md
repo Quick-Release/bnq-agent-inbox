@@ -359,8 +359,8 @@ breach happened ([#119](https://github.com/Quick-Release/bnq-agent-inbox/issues/
 Copies Cloudflare keeps that our code cannot delete, disclosed rather than
 removed. **(decided; counsel reviews after launch)** The organization notice
 must disclose all of them before the organization signs, because the log
-position rests on its informed choice of processor; the notice is brought
-in line in the go-live spec (#129).
+position rests on its informed choice of processor; the notice discloses
+them (#141).
 
 - **Workers Logs (7 days, stored globally, no delete).** Our own events carry
   ids, counts and reasons only. The platform attaches each invocation's event

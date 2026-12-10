@@ -2,11 +2,25 @@
 
 Tradução para português europeu de
 [`organization-notice.md`](organization-notice.md), que é o texto de origem:
-uma alteração faz-se primeiro lá. A organização recebe o texto abaixo da linha,
-juntamente com o [acordo de subcontratação](dpa.pt.md) (art. 28.º do RGPD), antes de ser
-criada a sua primeira caixa em `bnq.pt`.
+uma alteração faz-se primeiro lá, e os números das duas versões têm de
+coincidir (`test/processing-facts-sheet.test.ts` verifica-o). A organização
+recebe o texto abaixo da linha, juntamente com o
+[acordo de subcontratação](dpa.pt.md) (art. 28.º do RGPD), antes de o
+assinar e antes de ser criada a sua primeira caixa em `bnq.pt`.
 
 ---
+
+## Quem somos
+
+O serviço de caixas para agentes é prestado pela GETQUICK, com a denominação
+social indicada no acordo de subcontratação, onde é designada **Prestador**.
+"Nós", abaixo, é a GETQUICK. O Banquinha é um produto da mesma empresa. A
+Cloudflare, Inc. aloja e executa o serviço por nossa conta, como nosso
+subcontratante ulterior.
+
+Leia este aviso juntamente com o [acordo de subcontratação](dpa.pt.md)
+(art. 28.º do RGPD). Assina-o antes de ser criada a sua primeira caixa;
+nenhuma caixa é criada antes disso.
 
 ## A sua caixa para agentes
 
@@ -16,12 +30,29 @@ para que serve a caixa. Os seus agentes veem essa frase como uma descrição,
 nunca como uma instrução; por isso, escreva para que serve a caixa, não o que
 um agente deve fazer, e não inclua nomes de pessoas.
 
+**Dê ao endereço o nome de uma função, nunca de uma pessoa:** `faturas`,
+`suporte`, não o nome de alguém. Um endereço, uma vez usado, fica guardado
+para sempre, para nunca ser atribuído a outra caixa e o correio de outros não
+lhe poder chegar; o nome de uma pessoa nele ficaria também guardado para
+sempre.
+
 A sua organização é responsável pelo tratamento do correio nas suas caixas:
 escolhe para que serve cada caixa, que agentes a leem e durante quanto tempo o
 correio é guardado. Nós tratamo-lo por sua conta, nos termos do acordo de
-subcontratação. Informe quem escreve para o endereço, na sua própria
-informação sobre privacidade, de que o correio é lido por agentes de software
-e guardado durante o prazo indicado abaixo.
+subcontratação, e nunca para finalidades próprias. Informe quem escreve para
+o endereço, na sua própria informação sobre privacidade, de que o correio é
+lido por agentes de software e guardado durante o prazo indicado abaixo.
+
+## A sua avaliação de impacto
+
+Como responsável pelo tratamento, é muito provável que precise de uma
+avaliação de impacto sobre a proteção de dados (AIPD) antes de chegar o
+primeiro correio: a lista da CNPD dos tratamentos que a exigem, o
+Regulamento n.º 1/2018 (ponto 9), provavelmente abrange-o. A AIPD cabe-lhe a
+si. Com o acordo de subcontratação damos-lhe um conjunto de elementos que
+descreve o tratamento para a AIPD, e respondemos às suas perguntas sobre ele.
+Não use uma caixa principalmente para categorias especiais de dados (de
+saúde, por exemplo) sem uma AIPD que o abranja.
 
 ## Quem chega aos seus agentes: a lista de remetentes autorizados e a quarentena
 
@@ -53,7 +84,8 @@ agentes; tudo o resto fica de parte, em **quarentena**.
   registo curto (remetente, data, motivo) até terminar o prazo de conservação
   da caixa. A quarentena de uma caixa guarda no máximo 500 mensagens ou
   100 MiB; acima disso, o correio indesejado mais antigo é reduzido primeiro a
-  esse registo curto.
+  esse registo curto, pelo que pode perder o conteúdo antes de passarem os
+  seus 30 dias.
 
 ## Credenciais dos agentes
 
@@ -72,6 +104,10 @@ alterar a lista de autorizados ou apagar correio.
 - **Revogue de imediato** uma credencial que suspeite ter sido exposta; o
   pedido seguinte com ela é recusado. Apagar um agente revoga todas as suas
   credenciais.
+- **As etiquetas nomeiam categorias, nunca pessoas.** Os seus agentes devem
+  etiquetar o correio pelo que é (`fatura`, `urgente`), não por quem diz
+  respeito: apagar o correio de uma pessoa remove as etiquetas dessas
+  mensagens, mas não uma etiqueta com o nome dela noutras mensagens.
 - **O que o seu agente faz com o correio é tratamento seu.** Se ele enviar
   correio para outro serviço (um fornecedor de modelos de IA, por exemplo),
   esse serviço trabalha para si, não para nós, e aplicam-se os seus próprios
@@ -86,14 +122,18 @@ feito com ele, incluindo correio marcado como precisando de uma pessoa. Tudo o
 que deriva de uma mensagem (os anexos, as etiquetas e as decisões dos seus
 agentes sobre ela) é apagado com ela.
 
+Uma caixa é uma fila de trabalho, não um arquivo: guarde as faturas e outros
+documentos fiscais (CIVA, art. 52.º) no seu próprio arquivo. A caixa apaga-os
+quando o prazo termina.
+
 **Na primeira caixa o prazo fica fixo** depois de criada: alterá-lo obriga a
 apagar a caixa e a criar outra, com um endereço novo (um endereço apagado
 nunca volta a ser atribuído). Escolha-o antes de criar a caixa.
 
 Apagar uma caixa remove tudo o que ela guardava. O Banquinha mostra a caixa
 como «a apagar» até confirmarmos que desapareceu, e essa é a sua prova de
-eliminação. Garantimos que a eliminação termina em 2 dias; as nossas cópias
-de segurança expiram nos 30 dias seguintes.
+eliminação. Garantimos que a eliminação termina em 2 dias; as cópias de
+recuperação da Cloudflare expiram nos 30 dias seguintes.
 
 ## Pedidos das pessoas cujo correio guarda
 
@@ -104,24 +144,80 @@ conta deles.
 
 - **Saber o que guarda:** pesquise uma caixa pelo endereço da pessoa. Vê que
   mensagens existem (datas, tamanho, se foram entregues ou estão em
-  quarentena), nunca o seu conteúdo.
+  quarentena), as etiquetas que têm, que agentes seus leram cada uma e
+  quando, e quantas decisões os seus agentes registaram sobre ela; nunca o
+  conteúdo. As próprias decisões obtém-nas através do seu agente
+  (`list_decisions`).
 - **Apagar:** apague essas mensagens, ou tudo o que veio desse endereço, num só
-  passo. Desaparecem do serviço de imediato e das nossas cópias de segurança
-  em 30 dias. O Banquinha indica-lhe que agentes tinham lido cada mensagem
-  apagada, para que os possa informar, ou à pessoa, como a lei exige.
-- **O que a eliminação não alcança:** menções à pessoa dentro de outras
-  mensagens, ou nas decisões dos seus agentes sobre outras mensagens; o
-  endereço dela na lista de autorizados (retire-o você, se a quiser
-  bloquear; um apagamento por remetente substitui-o no histórico de
-  alterações da lista); e os registos do
-  serviço e do encaminhamento de correio, que guardam os endereços de
-  remetente e destinatário (os do encaminhamento também o assunto) e expiram
-  por si em 31 dias.
+  passo. As mensagens que apaga desaparecem do serviço de imediato, com tudo o
+  que está registado sobre elas. As cópias de recuperação da Cloudflare, que
+  nunca lemos, são substituídas em 30 dias e, se alguma vez repusermos dados a
+  partir delas, o apagamento é aplicado de novo primeiro. O Banquinha
+  indica-lhe que agentes tinham lido cada mensagem apagada, para que os possa
+  informar, ou à pessoa, como a lei exige.
+- **A lista de autorizados:** quando apaga por remetente, as alterações
+  anteriores da lista que referem esse endereço exato são também limpas. O
+  endereço continua na lista atual até o retirar, se quiser bloquear o
+  remetente.
+- **O que o apagamento não encontra:** uma pessoa mencionada noutras
+  mensagens, nas decisões dos seus agentes ou em etiquetas de outras
+  mensagens. A pesquisa dos seus agentes encontra menções no texto do
+  correio.
+- **O que o apagamento não alcança:** algumas cópias não podem ser apagadas e
+  expiram por si: as entregas falhadas em 14 dias, os registos de pedidos da
+  Cloudflare em 7 dias, e as suas análises de correio e de pedidos e os seus
+  eventos de segurança em 31 dias (ver abaixo).
 - **Uma cópia do próprio correio:** peça ao nosso suporte; enviamos-lhe as
-  mensagens originais que indicar.
+  mensagens originais que indicar em 5 dias úteis.
 
 Se uma pessoa nos contactar diretamente sobre o seu correio, passamos-lhe o
 pedido; a decisão é sua.
+
+## Onde estão os seus dados, e as cópias que a Cloudflare guarda
+
+Leia esta parte antes de assinar: aceitar estas cópias faz parte da sua
+escolha de nós como subcontratante.
+
+**Onde estão os seus dados.** Os dados que o serviço guarda são conservados
+na UE; podem ser tratados fora do EEE, incluindo nos EUA. A Cloudflare recebe o correio e executa o serviço no ponto da sua rede
+onde o correio ou o pedido chega, e guarda os seus registos de pedidos em
+qualquer parte do mundo. A transferência assenta primeiro na certificação da
+Cloudflare, Inc. ao abrigo do Quadro de Privacidade de Dados UE-EUA; se esse
+fundamento não estiver disponível, o acordo de tratamento de dados da
+Cloudflare aplica as cláusulas contratuais-tipo da UE. Se o Quadro for
+suspenso ou anulado, ou a certificação da Cloudflare caducar, informamo-lo
+em 10 dias úteis do fundamento que passa a aplicar-se, e pode suspender as
+suas caixas ou fazer cessar o acordo sem penalização.
+
+**Cópias que a Cloudflare guarda e que não conseguimos apagar.** Expiram por
+si, e o apagamento não as alcança:
+
+- **Workers Logs:** um registo de cada pedido dos seus agentes, com o
+  **endereço IP do cliente**, e de cada mensagem, com o **remetente e o
+  destinatário do envelope**. Guardados 7 dias, em qualquer parte do mundo,
+  sem forma de os apagar antes. São dados seus: tratamo-los por sua conta,
+  nos termos do acordo de subcontratação, para operar e proteger o serviço.
+  O texto que os seus agentes pesquisam fica fora deles.
+- **Análise do Email Routing:** o remetente, o destinatário, o **assunto**, o
+  identificador e os resultados de autenticação de cada mensagem, durante
+  31 dias.
+- **Análise HTTP da zona:** o endereço IP do cliente, o caminho, o software e
+  o país de uma amostra dos pedidos dos seus agentes (provavelmente também o
+  texto pesquisado), durante 31 dias.
+- **Security Events:** o endereço IP, o caminho e o texto pesquisado de
+  qualquer pedido sobre o qual uma regra de segurança da Cloudflare atuou ou
+  que assinalou, durante 31 dias.
+- **Workers Issues:** dados dos pedidos que falharam, durante 7 dias.
+
+As últimas quatro não podem ser desligadas no nosso plano. Separadamente, a
+Cloudflare usa os dados de tráfego que passam pela sua rede (**Network
+Data**) como responsável pelo tratamento, para finalidades próprias, como
+proteger a sua rede, nos seus próprios termos, não nos nossos.
+
+**O assunto.** O assunto pode, por si só, revelar dados sensíveis (uma
+questão de saúde, por exemplo) e fica na análise do Email Routing durante
+31 dias, faça o que fizer a sua organização ou nós. Peça aos seus remetentes
+que não ponham esses dados no assunto, e trate disto na sua AIPD.
 
 ## O que o serviço ainda não faz
 
@@ -136,11 +232,17 @@ pedido; a decisão é sua.
 - **São aceites mensagens até 15 MiB**; as maiores são recusadas e o
   remetente é avisado.
 
-## A primeira semana
+## A primeira semana, e se algo correr mal
 
 Acompanhamos o serviço de perto durante a primeira semana após a chegada do
 seu primeiro correio. Se algo correr mal, podemos reter o correio recebido
-durante algum tempo: os servidores de correio dos remetentes são instruídos a
-tentar mais tarde e entregam-no quando retomarmos, por isso o correio chega
-atrasado, mas não é devolvido. Avisamo-lo se o fizermos. Se houver um
-incidente de segurança que afete os seus dados, informamo-lo em 48 horas.
+durante algum tempo: os servidores de correio dos remetentes recebem uma
+recusa temporária (`421`), tentam mais tarde e entregam o correio quando
+retomarmos, por isso o correio chega atrasado, mas não é devolvido.
+Avisamo-lo se o fizermos.
+
+Se houver uma **violação de dados pessoais** que afete os seus dados,
+informamo-lo sem demora injustificada e, o mais tardar, no prazo de 48 horas
+a contar do momento em que dela tomarmos conhecimento, através do contacto
+para violações que indicar no acordo de subcontratação, para que tenha tempo
+de fazer a sua própria notificação à CNPD.
