@@ -457,6 +457,52 @@ export const renderIssue = (event: ChangeEvent): { readonly title: string; reado
   return { title, body };
 };
 
+/** A watch issue as GitHub lists it: its body and how many comments it has. */
+export interface ListedIssue {
+  readonly number: number;
+  readonly body: string | null;
+  readonly comments: number;
+}
+
+/**
+ * The issue-key search of one run (#170): the watch's labelled issues (open
+ * or closed) are listed once, and each issue's comments fetched at most once
+ * and only when a key isn't found in an earlier place, however many keys the
+ * run looks for. What the run posts afterwards is added with `posted`, so it
+ * is found without listing again. Exact, unlike GitHub's search, whose index
+ * lags behind a new issue. The workflow's DPF check, watch and broken-watch
+ * report stay separate steps, each listing at most once: the report must run
+ * after any failed step, and the DPF check even when the watch can't.
+ */
+export const issueKeyIndex = (github: {
+  readonly listIssues: () => Promise<ReadonlyArray<ListedIssue>>;
+  readonly listComments: (issue: number) => Promise<ReadonlyArray<string | null>>;
+}): { readonly findByKey: (key: string) => Promise<number | null>; readonly posted: (issue: number, text: string) => void } => {
+  let issues: Promise<ReadonlyArray<ListedIssue>> | null = null;
+  const comments = new Map<number, Promise<ReadonlyArray<string | null>>>();
+  const ours: Array<{ readonly issue: number; readonly text: string }> = [];
+  return {
+    findByKey: async (key) => {
+      const marker = keyMarker(key);
+      const mine = ours.find((post) => post.text.includes(marker));
+      if (mine) return mine.issue;
+      issues ??= github.listIssues();
+      const listed = await issues;
+      const inBody = listed.find((issue) => issue.body?.includes(marker));
+      if (inBody) return inBody.number;
+      for (const issue of listed) {
+        if (issue.comments === 0) continue;
+        if (!comments.has(issue.number)) comments.set(issue.number, github.listComments(issue.number));
+        if ((await comments.get(issue.number)!).some((text) => text?.includes(marker))) return issue.number;
+      }
+      return null;
+    },
+    posted: (issue, text) => {
+      ours.push({ issue, text });
+    },
+  };
+};
+
 /** The outside world of one run. */
 export interface WatchPorts {
   readonly readState: () => Promise<WatchState | null>;

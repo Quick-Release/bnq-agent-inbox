@@ -20,7 +20,7 @@
 // A missing state, a challenge page or a fake-alarm guard fails the run.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { FEED_URL, LABEL, PAGES, WatchFailure, keyMarker, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
+import { FEED_URL, LABEL, PAGES, WatchFailure, issueKeyIndex, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
 
 const { values } = parseArgs({
   options: {
@@ -74,15 +74,11 @@ const all = async (path) => {
   }
 };
 
-/** The issue-key search: the watch's labelled issues (open or closed), their bodies and comments. */
-const findByKey = async (key) => {
-  const marker = keyMarker(key);
-  for (const issue of await all(`/repos/${repository}/issues?labels=${LABEL}&state=all`)) {
-    if (issue.body?.includes(marker)) return issue.number;
-    if (issue.comments > 0 && (await all(`/repos/${repository}/issues/${issue.number}/comments`)).some((comment) => comment.body?.includes(marker))) return issue.number;
-  }
-  return null;
-};
+/** The issue-key search, listing the watch's labelled issues (open or closed) once per run. */
+const keys = issueKeyIndex({
+  listIssues: () => all(`/repos/${repository}/issues?labels=${LABEL}&state=all`),
+  listComments: async (issue) => (await all(`/repos/${repository}/issues/${issue}/comments`)).map((comment) => comment.body),
+});
 
 const ensureLabel = async () => {
   try {
@@ -117,13 +113,16 @@ const ports = {
         comment: async (issue, body) => console.log(`--- would comment on #${issue}:\n\n${body}\n`),
       }
     : {
-        findByKey,
+        findByKey: keys.findByKey,
         openIssue: async (issue) => {
           await ensureLabel();
-          return (await github("POST", `/repos/${repository}/issues`, issue)).number;
+          const { number } = await github("POST", `/repos/${repository}/issues`, issue);
+          keys.posted(number, issue.body);
+          return number;
         },
         comment: async (issue, body) => {
           await github("POST", `/repos/${repository}/issues/${issue}/comments`, { body });
+          keys.posted(issue, body);
         },
       },
   now: () => Date.now(),
