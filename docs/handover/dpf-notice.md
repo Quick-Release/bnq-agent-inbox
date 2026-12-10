@@ -33,8 +33,10 @@ The watch's code (`scripts/subprocessor-watch.ts`) holds the same text, and
 ## Template
 
 Keep the one alternative in `{…/…/…}` that happened and delete the others.
-`{date}` is the day the event took effect; `{assessmentBy}` is the date we
-promise the transfer impact assessment. Dates are `YYYY-MM-DD`.
+`{date}` (PT `{data}`) is the day the event took effect; `{assessmentBy}`
+(PT `{data da avaliação}`) is the date we promise the transfer impact
+assessment; #120's accepted text called both `{date}`. Dates are
+`YYYY-MM-DD`.
 
 ### English
 

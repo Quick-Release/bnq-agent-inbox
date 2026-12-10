@@ -122,8 +122,8 @@ describe("the sub-processor watch workflow (#138)", () => {
     expect(watch).toContain('message="subprocessor-watch: keep-alive, run $GITHUB_RUN_ID"');
   });
 
-  it("opens the monthly DPF check on every run, even when the watch can't run", () => {
-    expect(step("Monthly DPF check")).toMatchObject({ if: expression("!cancelled()"), run: "node scripts/run-subprocessor-watch.mjs --dpf-check" });
+  it("opens the monthly DPF check on every run but a baseline, even when the watch can't run", () => {
+    expect(step("Monthly DPF check")).toMatchObject({ if: expression("!cancelled() && inputs.baseline != true"), run: "node scripts/run-subprocessor-watch.mjs --dpf-check" });
     expect(steps.findIndex((s) => s.name === "Monthly DPF check")).toBeLessThan(steps.findIndex((s) => s.name === "Watch"));
   });
 

@@ -132,34 +132,32 @@ const ports = {
 
 /** This workflow, as GitHub's Actions API names it. */
 const WORKFLOW = `/repos/${repository}/actions/workflows/subprocessor-watch.yml`;
+const owner = { assignee: assignee ?? "" };
+const numbers = (list = []) => list.map((n) => `#${n}`).join(", ") || "none";
 
-if (mode === "dpf-check") {
-  const { opened } = await runDpfCheck(ports, { assignee: assignee ?? "" });
-  console.log(`opened: ${opened.map((n) => `#${n}`).join(", ") || "none"}`);
-  process.exit(0);
-}
-if (mode === "broken") {
-  const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  const { opened, commented } = await runBrokenWatch(
-    {
-      ...ports,
-      lastSuccess: async () => {
-        const { workflow_runs: runs } = await github("GET", `${WORKFLOW}/runs?status=success&per_page=1`);
-        return runs.length === 0 ? null : Date.parse(runs[0].run_started_at ?? runs[0].created_at);
+const run = {
+  watch: () => runWatch(ports, { ...owner, baseline: values.baseline }),
+  "dpf-check": () => runDpfCheck(ports, owner),
+  broken: () =>
+    runBrokenWatch(
+      {
+        ...ports,
+        // Runs on the default branch only: a dispatch on another branch says nothing about the scheduled watch.
+        lastSuccess: async () => {
+          const { workflow_runs: runs } = await github("GET", `${WORKFLOW}/runs?status=success&branch=main&per_page=1`);
+          return runs.length === 0 ? null : Date.parse(runs[0].run_started_at ?? runs[0].created_at);
+        },
+        workflowCreated: async () => Date.parse((await github("GET", WORKFLOW)).created_at),
       },
-      workflowCreated: async () => Date.parse((await github("GET", WORKFLOW)).created_at),
-    },
-    { assignee: assignee ?? "", runUrl },
-  );
-  console.log(`opened: ${opened.map((n) => `#${n}`).join(", ") || "none"}; commented: ${commented.map((n) => `#${n}`).join(", ") || "none"}`);
-  process.exit(0);
-}
+      { ...owner, runUrl: `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}` },
+    ),
+}[mode];
 
 try {
-  const { opened, commented } = await runWatch(ports, { baseline: values.baseline, assignee: assignee ?? "" });
-  console.log(`opened: ${opened.map((n) => `#${n}`).join(", ") || "none"}; commented: ${commented.map((n) => `#${n}`).join(", ") || "none"}`);
+  const { opened, commented } = await run();
+  console.log(`opened: ${numbers(opened)}; commented: ${numbers(commented)}`);
 } catch (error) {
+  console.error(`::error::sub-processor watch (${mode}): ${error.message}`);
   if (!(error instanceof WatchFailure)) throw error;
-  console.error(`::error::sub-processor watch: ${error.message}`);
   process.exit(1);
 }

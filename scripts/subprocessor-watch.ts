@@ -486,8 +486,16 @@ export class WatchFailure extends Error {
   }
 }
 
+/** The issues a run opened and commented on. */
+export interface Posted {
+  readonly opened: ReadonlyArray<number>;
+  readonly commented: ReadonlyArray<number>;
+}
+/** The ports of the upkeep runs, which only talk to GitHub. */
+export type IssuePorts = Pick<WatchPorts, "github" | "now" | "log">;
+
 /** One scheduled pass. Throws `WatchFailure` for a run that must fail. */
-export const runWatch = async (ports: WatchPorts, options: WatchOptions): Promise<{ readonly opened: ReadonlyArray<number>; readonly commented: ReadonlyArray<number> }> => {
+export const runWatch = async (ports: WatchPorts, options: WatchOptions): Promise<Posted> => {
   const state = await ports.readState();
   if (options.baseline && state) throw new WatchFailure("the state already exists: a baseline would hide changes since it was saved");
   if (!options.baseline && !state)
@@ -584,26 +592,26 @@ export const renderDpfCheck = (month: string): { readonly key: string; readonly 
 };
 
 /** Opens this month's DPF check if no issue carries its key yet: on the first run on or after the 1st, so a missed run only delays it. */
-export const runDpfCheck = async (ports: Pick<WatchPorts, "github" | "now" | "log">, options: Pick<WatchOptions, "assignee">): Promise<{ readonly opened: ReadonlyArray<number> }> => {
-  const month = new Date(ports.now()).toISOString().slice(0, 7);
-  if (month < FIRST_DPF_MONTH) return { opened: [] };
+export const runDpfCheck = async (ports: IssuePorts, options: Pick<WatchOptions, "assignee">): Promise<Posted> => {
+  const month = new Date(ports.now()).toISOString().slice(0, 7); // YYYY-MM, which sorts as it reads
+  if (month < FIRST_DPF_MONTH) return { opened: [], commented: [] };
   const { key, title, body } = renderDpfCheck(month);
   const existing = await ports.github.findByKey(key);
   if (existing !== null) {
     ports.log(`${key}: already on #${existing}`);
-    return { opened: [] };
+    return { opened: [], commented: [] };
   }
   const issue = await ports.github.openIssue({ title, body, labels: [LABEL], assignees: [options.assignee] });
   ports.log(`${key}: opened #${issue}`);
-  return { opened: [issue] };
+  return { opened: [issue], commented: [] };
 };
 
 /** Failed runs in a row for this long, from the last successful run, open the "watch is broken" issue (#120). */
 export const BROKEN_AFTER_HOURS = 24;
 
 /** What a failed run needs to know: GitHub's own record of the workflow's runs. */
-export interface BrokenWatchPorts extends Pick<WatchPorts, "github" | "now" | "log"> {
-  /** When the workflow's last successful run started, or null if none ever succeeded. */
+export interface BrokenWatchPorts extends IssuePorts {
+  /** When the workflow's last successful run on the default branch started, or null if none ever succeeded. */
   readonly lastSuccess: () => Promise<number | null>;
   /** When the workflow was added: where the count starts before its first success. */
   readonly workflowCreated: () => Promise<number>;
@@ -619,7 +627,7 @@ const isoMinute = (ms: number): string => `${new Date(ms).toISOString().slice(0,
 export const runBrokenWatch = async (
   ports: BrokenWatchPorts,
   options: Pick<WatchOptions, "assignee"> & { readonly runUrl: string },
-): Promise<{ readonly opened: ReadonlyArray<number>; readonly commented: ReadonlyArray<number> }> => {
+): Promise<Posted> => {
   const lastSuccess = await ports.lastSuccess();
   const since = lastSuccess ?? (await ports.workflowCreated());
   const now = ports.now();
