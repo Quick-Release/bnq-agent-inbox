@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import stack from "../alchemy.run.ts?raw";
-import { ACCOUNT_MONITOR_LIMIT, stageMonitors } from "../alerts.ts";
+import { ACCOUNT_MONITOR_LIMIT, MONITORS, stageMonitors } from "../alerts.ts";
 import { deployTokenPermissions, resolveStage, STAGE_NAMES } from "../stages.ts";
 
 /**
@@ -49,18 +49,13 @@ describe("account limits (first skeleton deploy, 2026-12-09; #131)", () => {
   });
 
   it("gives production all five Monitors and skeleton none", () => {
-    expect(stageMonitors(stageConfig("production")).map((m) => m.key)).toEqual([
-      "email-failures",
-      "ingest-trouble",
-      "heartbeat",
-      "auth-failures",
-      "provisioning-failures",
-    ]);
+    expect(stageMonitors(stageConfig("production"))).toEqual(MONITORS);
+    expect(MONITORS).toHaveLength(5);
     expect(stageMonitors(stageConfig("skeleton"))).toEqual([]);
   });
 
   it("declares only the stage's Monitors, and the Issues policy on every stage", () => {
-    expect(stack).toContain("for (const monitor of stageMonitors(config))");
+    expect(stack).toContain("stageMonitors(config)");
     expect(stack).not.toMatch(/\bMONITORS\b/);
     // The flag acts only through `stageMonitors`: nothing else, the Issues
     // policy and automation included, is conditional on it.

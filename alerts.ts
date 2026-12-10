@@ -97,9 +97,10 @@ export const ACCOUNT_MONITOR_LIMIT = 5;
 const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
 
 /**
- * The Monitors of ADR 0011: five, the account's limit, with dead letters and ingest lag sharing one. Thresholds are
- * per-minute rates from `perMinute`; an ungrouped `COUNT` over an empty
- * window reads `0` (spike 0007), so `> 0` and `<` triggers both work.
+ * The Monitors of ADR 0011: five, the account's limit, with dead letters
+ * and ingest lag sharing one. Thresholds are per-minute rates from
+ * `perMinute`; an ungrouped `COUNT` over an empty window reads `0`
+ * (spike 0007), so `> 0` and `<` triggers both work.
  */
 export const MONITORS: ReadonlyArray<Monitor> = [
   {

@@ -56,7 +56,7 @@ from before #131.
 
 **An inbox an agent reads (`skeleton` only).** When Sigillo sets
 `ALERT_EMAIL_AGENT` to an inbox on the stage's mail domain, every alert also
-goes there, so an agent can confirm an alert e-mail through the agent API
+goes there (since #131 on `skeleton`, Workers Issues only), so an agent can confirm an alert e-mail through the agent API
 without asking the operator. The inbox and a read credential are created
 with the provisioning smoke caller (feature 14). It receives nothing while
 ingestion is down, so `ALERT_EMAIL` stays the one that matters, and
