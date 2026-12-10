@@ -294,7 +294,8 @@ esse correio.
 que escrevem para as suas caixas, e as pessoas mencionadas nesse correio, na
 sua própria informação sobre privacidade (artigos 13.º e 14.º do RGPD). O
 Prestador dá à organização um texto-modelo para essa informação, em português
-e em inglês, que cobre o serviço, as suas transferências e os seus registos.
+e em inglês, que cobre o serviço, as suas transferências e os seus registos
+([`privacy-notice-template.pt.md`](privacy-notice-template.pt.md)).
 
 **S4. Alterações de subcontratantes ulteriores (cláusula 7.7).**
 
