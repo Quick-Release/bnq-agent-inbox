@@ -20,7 +20,7 @@
 // A missing state, a challenge page or a fake-alarm guard fails the run.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { FEED_URL, LABEL, PAGES, WatchFailure, issueKeyIndex, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
+import { FEED_URL, LABEL, PAGES, WatchFailure, watchIssues, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
 
 const { values } = parseArgs({
   options: {
@@ -74,12 +74,6 @@ const all = async (path) => {
   }
 };
 
-/** The issue-key search, listing the watch's labelled issues (open or closed) once per run. */
-const keys = issueKeyIndex({
-  listIssues: () => all(`/repos/${repository}/issues?labels=${LABEL}&state=all`),
-  listComments: async (issue) => (await all(`/repos/${repository}/issues/${issue}/comments`)).map((comment) => comment.body),
-});
-
 const ensureLabel = async () => {
   try {
     await github("GET", `/repos/${repository}/labels/${LABEL}`);
@@ -112,19 +106,20 @@ const ports = {
         openIssue: async ({ title, body }) => (console.log(`--- would open: ${title}\n\n${body}\n`), 0),
         comment: async (issue, body) => console.log(`--- would comment on #${issue}:\n\n${body}\n`),
       }
-    : {
-        findByKey: keys.findByKey,
+    : // Each workflow step (DPF check, watch, broken-watch report) is its own process, so it lists at
+      // most once; they stay separate because the report must run after any failed step and the DPF
+      // check even when the watch can't.
+      watchIssues({
+        listIssues: () => all(`/repos/${repository}/issues?labels=${LABEL}&state=all`),
+        listComments: async (issue) => (await all(`/repos/${repository}/issues/${issue}/comments`)).map((comment) => comment.body),
         openIssue: async (issue) => {
           await ensureLabel();
-          const { number } = await github("POST", `/repos/${repository}/issues`, issue);
-          keys.posted(number, issue.body);
-          return number;
+          return (await github("POST", `/repos/${repository}/issues`, issue)).number;
         },
         comment: async (issue, body) => {
           await github("POST", `/repos/${repository}/issues/${issue}/comments`, { body });
-          keys.posted(issue, body);
         },
-      },
+      }),
   now: () => Date.now(),
   log: (line) => console.log(line),
 };

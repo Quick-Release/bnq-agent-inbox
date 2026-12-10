@@ -463,42 +463,64 @@ export interface ListedIssue {
   readonly body: string | null;
   readonly comments: number;
 }
-
-/**
- * The issue-key search of one run (#170): the watch's labelled issues (open
- * or closed) are listed once, and each issue's comments fetched at most once
- * and only when a key isn't found in an earlier place, however many keys the
- * run looks for. What the run posts afterwards is added with `posted`, so it
- * is found without listing again. Exact, unlike GitHub's search, whose index
- * lags behind a new issue. The workflow's DPF check, watch and broken-watch
- * report stay separate steps, each listing at most once: the report must run
- * after any failed step, and the DPF check even when the watch can't.
- */
-export const issueKeyIndex = (github: {
+/** An issue the watch opens. */
+export interface NewIssue {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly assignees: ReadonlyArray<string>;
+}
+/** GitHub's issue API as the watch uses it. `listIssues` lists the watch's labelled issues, open and closed. */
+export interface IssueApi {
   readonly listIssues: () => Promise<ReadonlyArray<ListedIssue>>;
   readonly listComments: (issue: number) => Promise<ReadonlyArray<string | null>>;
-}): { readonly findByKey: (key: string) => Promise<number | null>; readonly posted: (issue: number, text: string) => void } => {
-  let issues: Promise<ReadonlyArray<ListedIssue>> | null = null;
-  const comments = new Map<number, Promise<ReadonlyArray<string | null>>>();
-  const ours: Array<{ readonly issue: number; readonly text: string }> = [];
+  readonly openIssue: (issue: NewIssue) => Promise<number>;
+  readonly comment: (issue: number, body: string) => Promise<void>;
+}
+
+/**
+ * The watch's issues for one run, with an exact issue-key search (#170): the
+ * labelled issues are listed once, and each issue's comments fetched at most
+ * once and only when a key isn't in an earlier place, however many keys the
+ * run looks for. What the run opens or comments is remembered, so it is found
+ * without listing again. A failed listing isn't kept, so a retry lists anew.
+ * Exact, unlike GitHub's search, whose index lags behind a new issue.
+ */
+export const watchIssues = (api: IssueApi): WatchPorts["github"] => {
+  let listing: Promise<ReadonlyArray<ListedIssue>> | null = null;
+  const commentsOf = new Map<number, Promise<ReadonlyArray<string | null>>>();
+  const postedThisRun: Array<{ readonly issue: number; readonly text: string }> = [];
+  /** A promise cached until it fails. */
+  const unlessFailed = <T>(promise: Promise<T>, forget: () => void): Promise<T> => {
+    promise.catch(forget);
+    return promise;
+  };
+  const listed = () => (listing ??= unlessFailed(api.listIssues(), () => { listing = null; }));
+  const comments = (issue: number) => {
+    const cached = commentsOf.get(issue) ?? unlessFailed(api.listComments(issue), () => commentsOf.delete(issue));
+    commentsOf.set(issue, cached);
+    return cached;
+  };
   return {
     findByKey: async (key) => {
       const marker = keyMarker(key);
-      const mine = ours.find((post) => post.text.includes(marker));
-      if (mine) return mine.issue;
-      issues ??= github.listIssues();
-      const listed = await issues;
-      const inBody = listed.find((issue) => issue.body?.includes(marker));
+      const own = postedThisRun.find((post) => post.text.includes(marker));
+      if (own) return own.issue;
+      const issues = await listed();
+      const inBody = issues.find((issue) => issue.body?.includes(marker));
       if (inBody) return inBody.number;
-      for (const issue of listed) {
-        if (issue.comments === 0) continue;
-        if (!comments.has(issue.number)) comments.set(issue.number, github.listComments(issue.number));
-        if ((await comments.get(issue.number)!).some((text) => text?.includes(marker))) return issue.number;
-      }
+      for (const issue of issues)
+        if (issue.comments > 0 && (await comments(issue.number)).some((text) => text?.includes(marker))) return issue.number;
       return null;
     },
-    posted: (issue, text) => {
-      ours.push({ issue, text });
+    openIssue: async (issue) => {
+      const number = await api.openIssue(issue);
+      postedThisRun.push({ issue: number, text: issue.body });
+      return number;
+    },
+    comment: async (issue, body) => {
+      await api.comment(issue, body);
+      postedThisRun.push({ issue, text: body });
     },
   };
 };
@@ -511,7 +533,7 @@ export interface WatchPorts {
   readonly github: {
     /** The issue whose body or one of whose comments carries `keyMarker(key)`, or null. */
     readonly findByKey: (key: string) => Promise<number | null>;
-    readonly openIssue: (issue: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string>; readonly assignees: ReadonlyArray<string> }) => Promise<number>;
+    readonly openIssue: (issue: NewIssue) => Promise<number>;
     readonly comment: (issue: number, body: string) => Promise<void>;
   };
   readonly now: () => number;
