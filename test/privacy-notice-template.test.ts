@@ -28,8 +28,8 @@ const body = (text: string) => {
   return text.slice(at + 5).replace(/\s+/g, " ");
 };
 
-/** Each "<n> days" (or "<n> dias") in the text, as a number of days. */
-const days = (text: string) => [...text.matchAll(/\b(\d+) (?:days?|dias?)\b/g)].map(([, n]) => Number(n));
+/** Each English duration in the text, as "<n> <unit>" with the unit singular: "30 day", "48 hour". */
+const periods = (text: string) => [...text.matchAll(/\b(\d+) (second|minute|hour|day|week|month|year)s?\b/g)].map(([, n, unit]) => `${n} ${unit}`);
 
 /** Every number in the text, as written, sorted. */
 const numbers = (text: string) => [...text.matchAll(/\d+/g)].map(([n]) => n).sort();
@@ -42,9 +42,9 @@ describe("the Art. 13/14 template", () => {
   const pt = body(templatePt);
 
   it("names only periods the facts sheet states", () => {
-    const known = new Set(days(sheet.replace(/\s+/g, " ")));
-    expect(days(en).length).toBeGreaterThan(0);
-    expect(days(en).filter((d) => !known.has(d))).toEqual([]);
+    const known = new Set(periods(sheet.replace(/\s+/g, " ")));
+    expect(periods(en).length).toBeGreaterThan(0);
+    expect(periods(en).filter((period) => !known.has(period))).toEqual([]);
   });
 
   it("carries the same numbers in Portuguese as in English", () => {
@@ -71,9 +71,18 @@ describe("the Art. 13/14 template", () => {
   });
 
   it("gives Cloudflare's logs the periods the organization notice gives them", () => {
-    // Workers Logs (envelope sender and recipient) 7 days worldwide; Email Routing analytics (with the subject) 31 days.
-    expect(body(notice)).toMatch(/envelope sender and recipient\*\*\. Kept 7 days, stored anywhere in the world/);
-    expect(body(notice)).toMatch(/Email Routing analytics:\*\* the sender, recipient, \*\*subject\*\*.* for 31 days/);
+    const period = (text: string, pattern: RegExp) => {
+      const found = pattern.exec(text)?.[1];
+      if (found === undefined) throw new Error(`no match for ${pattern}`);
+      return found;
+    };
+    const noticeEn = body(notice);
+    // Workers Logs: envelope sender and recipient, worldwide.
+    const workersLogs = period(noticeEn, /envelope sender and recipient\*\*\. Kept (\d+ days), stored anywhere in the world/);
+    expect(en).toContain(`sender and recipient for ${workersLogs}, stored anywhere in the world`);
+    // Email Routing analytics: the subject too.
+    const analytics = period(noticeEn, /Email Routing analytics:\*\* the sender, recipient, \*\*subject\*\*[^.]*, for (\d+ days)/);
+    expect(en).toContain(`sender, recipient and subject for ${analytics}`);
   });
 
   it("never names Quick-Release as a party", () => {
