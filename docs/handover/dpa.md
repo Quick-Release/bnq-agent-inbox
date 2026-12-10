@@ -286,7 +286,8 @@ documented by that email.
 to its inboxes, and the people named in that mail, in its own privacy notice
 (Articles 13 and 14 GDPR). The Provider gives the organization template wording
 for that notice, in Portuguese and English, covering the service, its
-transfers and its logs.
+transfers and its logs
+([`privacy-notice-template.md`](privacy-notice-template.md)).
 
 **S4. Changes to sub-processors (Clause 7.7).**
 

@@ -40,8 +40,11 @@ A sua organização é responsável pelo tratamento do correio nas suas caixas:
 escolhe para que serve cada caixa, que agentes a leem e durante quanto tempo o
 correio é guardado. Nós tratamo-lo por sua conta, nos termos do acordo de
 subcontratação, e nunca para finalidades próprias. Informe quem escreve para
-o endereço, na sua própria informação sobre privacidade, de que o correio é
-lido por agentes de software e guardado durante o prazo indicado abaixo.
+o endereço, e as pessoas mencionadas nesse correio, na sua própria informação
+sobre privacidade, de que o correio é lido por agentes de software e guardado
+durante o prazo indicado abaixo. Damos-lhe um texto para adaptar, que diz o
+mesmo que este aviso sobre as transferências e os registos da Cloudflare:
+[informação sobre privacidade](privacy-notice-template.pt.md).
 
 ## A sua avaliação de impacto
 

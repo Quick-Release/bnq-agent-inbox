@@ -54,8 +54,11 @@ in it would be kept for good too.
 You are the controller of the mail in your inboxes: you choose what each inbox
 is for, which agents read it and how long mail is kept. We process it for you,
 under the DPA, and never for purposes of our own. Tell the people who write to
-the address, in your own privacy notice, that their mail is read by software
-agents and kept for the period below.
+the address, and the people named in their mail, in your own privacy notice,
+that their mail is read by software agents and kept for the period below. We
+give you wording to adapt for it, which matches what this notice says about
+transfers and Cloudflare's logs:
+[privacy notice wording](privacy-notice-template.md).
 
 ## Your impact assessment
 
