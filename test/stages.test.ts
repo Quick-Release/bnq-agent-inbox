@@ -4,7 +4,7 @@ import { deployTokenPermissions, resolveStage } from "../stages.ts";
 const env = { MAIL_ZONE_ID: "zone-123", ALERT_EMAIL: "alerts@example.test" };
 
 describe("stage table (ADR 0012)", () => {
-  it("resolves skeleton on the test zone, with a test sending subdomain and no Monitors", () => {
+  it("resolves skeleton on the test zone, with a test sending subdomain, no Monitors and the catch-all", () => {
     expect(resolveStage("skeleton", env)).toEqual({
       name: "skeleton",
       mailDomain: "quickcloud.dev",
@@ -14,12 +14,13 @@ describe("stage table (ADR 0012)", () => {
       releaseGuard: false,
       redactQueryString: true,
       monitors: false,
+      catchAll: true,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });
   });
 
-  it("resolves production on bnq.pt, without a sending subdomain, behind the release guard and with the Monitors", () => {
+  it("resolves production on bnq.pt, without a sending subdomain, behind the release guard, with the Monitors and no catch-all", () => {
     expect(resolveStage("production", env)).toEqual({
       name: "production",
       mailDomain: "bnq.pt",
@@ -29,6 +30,7 @@ describe("stage table (ADR 0012)", () => {
       releaseGuard: true,
       redactQueryString: true,
       monitors: true,
+      catchAll: false,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });

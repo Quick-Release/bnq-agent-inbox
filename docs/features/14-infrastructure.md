@@ -80,13 +80,24 @@ How to deploy, as done that day:
 The stages are the table in `stages.ts`; `alchemy.run.ts` refuses any other
 stage name. Each row has the mail domain, the agent hostname, the resource
 prefix, whether the stack onboards a test sending subdomain, whether the
-release guard applies, and whether the stage deploys the Monitors (#131;
-feature 13). Every stage redacts the query string (`redactQueryString`, #130):
+release guard applies, whether the stage deploys the Monitors (#131;
+feature 13), and whether the stack points the zone's catch-all at the Worker
+(#132). Every stage redacts the query string (`redactQueryString`, #130):
 
-| Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard | Monitors |
-| --- | --- | --- | --- | --- | --- | --- |
-| `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no | no |
-| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes | yes (all five) |
+| Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard | Monitors | Catch-all |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no | no | yes |
+| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes | yes (all five) | no, until the cutover |
+
+**Catch-all flag (#132).** With `catchAll` off the stack declares no
+`Email.CatchAll`, so production's first deploy (#94) can be deployed,
+smoke-tested and destroyed without touching `bnq.pt`'s mail. The cutover's
+mail step (#95) is its own PR that sets `catchAll: true` for production,
+followed by a deploy; rolling it back is a PR that sets it to `false` and
+another deploy, which deletes the resource, and Alchemy then restores the
+catch-all to its state before Alchemy managed it (ADR 0003). The rule
+(`stageCatchAll` in `catch-all.ts`) keeps the logical id, name and props it
+had before the flag, so `skeleton` redeploys with no change to its catch-all.
 
 The stage's Sigillo env must supply `MAIL_ZONE_ID` (its mail zone) and
 `ALERT_EMAIL` (its alert address). The stack refuses to run without either.

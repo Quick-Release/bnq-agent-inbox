@@ -12,6 +12,7 @@ import * as Output from "alchemy/Output";
 import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
 import { stageMonitors } from "./alerts.ts";
+import { stageCatchAll } from "./catch-all.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { workerObservability } from "./observability.ts";
@@ -170,13 +171,11 @@ export default Stack(
       settings: { batchSize: 1 },
     });
 
-    // Points the zone's catch-all at the Worker. On destroy Alchemy restores
-    // the catch-all to its state before it managed it.
-    yield* Cloudflare.Email.CatchAll("CatchAll", {
-      zone: ZONE_ID,
-      name: `bnq-agent-inbox ${stage}`,
-      actions: [{ type: "worker", value: [worker.workerName] }],
-    });
+    // Points the zone's catch-all at the Worker where the stage's `catchAll`
+    // flag is on (#132). Removing it, by destroy or by turning the flag off,
+    // restores the catch-all to its state before Alchemy managed it.
+    const catchAll = stageCatchAll(config, worker.workerName);
+    if (catchAll !== undefined) yield* Cloudflare.Email.CatchAll("CatchAll", catchAll);
 
     // Sending domain for self-sent test mail; records live under send.<mail domain> only. Never on production.
     const sending = config.testSendingSubdomain
