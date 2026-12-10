@@ -607,10 +607,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = targetDetails;
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
-      const { erased, skipped, more, readers, unrecorded, allowlistEntriesErased, quota, ...rest } =
-        await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
+      const result = await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
+      const { erased, skipped, more, readers, unrecorded, allowlistEntriesErased, quota } = result;
       // The RPC stub's type widens each pair to an array; the object returns pairs.
-      const unrecordedPolicyEntries = rest.unrecordedPolicyEntries as ReadonlyArray<PolicyEntryRef>;
+      const unrecordedPolicyEntries = result.unrecordedPolicyEntries as ReadonlyArray<PolicyEntryRef>;
       note.details = { ...targetDetails, erased, skipped, readers: readers.length, more, allowlistEntriesErased };
       if (unrecorded.length > 0 || unrecordedPolicyEntries.length > 0) {
         const entry = { at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId };

@@ -652,7 +652,9 @@ export interface ErasedMessagesV1 {
   /**
    * Allowlist-history entries naming the sender (exactly, case ignored) that
    * this call replaced with `<erased>`: 0 for an erasure by ids, when nothing
-   * matched, and on later calls for the same sender.
+   * matched, and on later calls for the same sender. After an `unavailable`
+   * answer, the repeated call reports 0: the first call's replacements
+   * stand, and the repeated call records them in the erasure ledger.
    */
   readonly allowlistEntriesErased: number;
 }

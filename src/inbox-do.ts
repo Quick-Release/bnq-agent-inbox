@@ -1730,19 +1730,19 @@ export class InboxDO extends DurableObject<Env> {
   /** The erasure ledger now holds these ids and allowlist-history entries. */
   erasuresRecorded(ids: ReadonlyArray<string>, policyEntries: ReadonlyArray<PolicyEntryRef> = []): void {
     this.#assertProvisioned();
-    const recordedEntries = new Set(policyEntries.map((ref) => ref.join(":")));
-    const entriesLeft = (this.ctx.storage.kv.get<ReadonlyArray<PolicyEntryRef>>(UNRECORDED_POLICY_ENTRIES_KEY) ?? [])
-      .filter((ref) => !recordedEntries.has(ref.join(":")));
-    if (entriesLeft.length > 0) this.ctx.storage.kv.put(UNRECORDED_POLICY_ENTRIES_KEY, entriesLeft);
-    else this.ctx.storage.kv.delete(UNRECORDED_POLICY_ENTRIES_KEY);
+    const kv = this.ctx.storage.kv;
+    /** Keeps only the values under `key` that `keep` accepts; no key once none is left. */
+    const keepUnrecorded = <T>(key: string, keep: (value: T) => boolean) => {
+      const left = (kv.get<ReadonlyArray<T>>(key) ?? []).filter(keep);
+      if (left.length > 0) kv.put(key, left);
+      else kv.delete(key);
+    };
     const recorded = new Set(ids);
-    const left = (this.ctx.storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? []).filter((id) => !recorded.has(id));
-    if (left.length > 0) this.ctx.storage.kv.put(UNRECORDED_ERASURES_KEY, left);
-    else this.ctx.storage.kv.delete(UNRECORDED_ERASURES_KEY);
-    const readersLeft = (this.ctx.storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [])
-      .filter(({ messageId }) => !recorded.has(messageId));
-    if (readersLeft.length > 0) this.ctx.storage.kv.put(UNRECORDED_READERS_KEY, readersLeft);
-    else this.ctx.storage.kv.delete(UNRECORDED_READERS_KEY);
+    const pairKey = ([changeId, position]: PolicyEntryRef) => `${changeId}:${position}`;
+    const recordedEntries = new Set(policyEntries.map(pairKey));
+    keepUnrecorded<string>(UNRECORDED_ERASURES_KEY, (id) => !recorded.has(id));
+    keepUnrecorded<MessageReader>(UNRECORDED_READERS_KEY, ({ messageId }) => !recorded.has(messageId));
+    keepUnrecorded<PolicyEntryRef>(UNRECORDED_POLICY_ENTRIES_KEY, (ref) => !recordedEntries.has(pairKey(ref)));
   }
 
   /**

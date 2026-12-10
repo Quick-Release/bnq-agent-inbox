@@ -203,7 +203,14 @@ rules:
    pass them, through the reviewed change, to the restored object's
    `redactPolicyEntries(pairs)`. It returns how many entries it erased again;
    a pair already erased, or naming no entry, counts 0. It writes no ledger
-   entry: the ones read here stay. The current allowlist is not touched, as
+   entry: the ones read here stay.
+
+   Run it straight after the restore, before anyone changes the inbox's
+   allowlist. Change ids are not reserved: a row written after the restore
+   point is gone, and a new allowlist change could take its id, so a pair
+   applied late could blank an entry of that new change instead. If the
+   allowlist did change in between, compare the history rows the pairs name
+   with their `changed_at` before applying. The current allowlist is not touched, as
    the erasure never touched it.
 
 4. **R2 is not restored** (it has no versioning), so a restored message whose

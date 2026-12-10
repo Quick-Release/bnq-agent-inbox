@@ -344,10 +344,12 @@ describe("paging", () => {
       sent.push(messageIdFromRawKey((await acceptAndConsume(inbox.address, plainMail(inbox.address, `Mail ${i}`, "Body"), unlimited)).r2Key)!);
     }
 
-    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toMatchObject({ erased: 500, more: true });
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
+      .toMatchObject({ erased: 500, more: true, allowlistEntriesErased: 1 });
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages.map(({ messageId }) => messageId))
       .toEqual([sent[500]]);
-    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toMatchObject({ erased: 1, more: false });
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
+      .toMatchObject({ erased: 1, more: false, allowlistEntriesErased: 0 });
 
     // A by-sender erasure stores the ids it resolved to, one entry per call;
     // the allowlist history is erased by the first call.
