@@ -53,7 +53,8 @@ avaliação de impacto sobre a proteção de dados (AIPD) antes de chegar o
 primeiro correio: a lista da CNPD dos tratamentos que a exigem, o
 Regulamento n.º 1/2018 (ponto 9), provavelmente abrange-o. A AIPD cabe-lhe a
 si. Com o acordo de subcontratação damos-lhe um conjunto de elementos que
-descreve o tratamento para a AIPD, e respondemos às suas perguntas sobre ele.
+descreve o tratamento para a AIPD
+([elementos para a AIPD](dpia-input-pack.pt.md)), e respondemos às suas perguntas sobre ele.
 Não use uma caixa principalmente para categorias especiais de dados (de
 saúde, por exemplo) sem uma AIPD que o abranja.
 
