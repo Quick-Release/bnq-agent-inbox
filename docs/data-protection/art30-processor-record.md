@@ -36,6 +36,7 @@ which is still open. They are filled, or confirmed, when that DPA is decided.
 | Date | Version | Recorded by | Sections changed |
 | --- | --- | --- | --- |
 | 2026-12-09 | 1.0 | Co-founders | All |
+| 2026-12-10 | 1.1 | Co-founders | 6 (M10 links the breach-notice runbook) |
 
 ## 1. Processor (subcontratante)
 
@@ -182,6 +183,6 @@ Stated as built. The Annex III wording is ⟨DPA⟩; these are its facts.
 | M07 | Retention and erasure | Scheduled run every 15 minutes enforces the periods; erasure by message or by sender, live at once; erasure ledger re-applied after any restore; inbox purge confirmed by `purgedAt` | Ledger 60 days | All |
 | M08 | Backup and restore | Cloudflare point-in-time recovery for D1 and Durable Objects; a rehearsed [restore runbook](../runbooks/point-in-time-restore.md) | 30 days | All |
 | M09 | Secrets and deployment | Secrets in Cloudflare Secrets Store, sourced from Sigillo, never in the repository (ADR 0008). CI checks but never deploys; operators deploy production from a clean `main` with a short-lived token; no DNS write in production tokens; deploy state encrypted in our account (ADR 0012) | — | All |
-| M10 | Monitoring and incident response | Alert Monitors to an address outside `bnq.pt`, read every day; a breach-notice runbook with a 48-hour notice to each affected organization and a tabletop rehearsal before go-live ([Decide the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)) | Breach log: see the [controller record](art30-controller-record.md) | All |
+| M10 | Monitoring and incident response | Alert Monitors to an address outside `bnq.pt`, read every day; a [breach-notice runbook](../runbooks/breach-notice.md) with a 48-hour notice to each affected organization and a tabletop rehearsal before go-live ([Decide the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)) | Breach log: see the [controller record](art30-controller-record.md) | All |
 | M11 | Physical security and infrastructure | Cloudflare's measures under its DPA (Annex 2) | — | All |
 | M12 | Purpose limitation | Standing rule: the Provider never uses mail content for purposes of its own (no analytics, training or cross-organization signals) and never runs, selects or pays for an LLM that reads mail (ADR 0010) | — | All |

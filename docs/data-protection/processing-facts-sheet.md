@@ -351,9 +351,13 @@ at the latest within 48 hours of becoming aware of it, leaving the
 organization time for its own 72-hour notice to the CNPD. The first notice
 carries DPA Clause 9.2's minimum content and the rest follows in phases.
 Cloudflare promises notice "without undue delay" with no hour count
-(Cloudflare DPA §3.1(e)). For a breach at Cloudflare, our clock starts
-when its notice reaches us (that is when we become aware), not when the
-breach happened ([#119](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)).
+(Cloudflare DPA §3.1(e)). Cloudflare's notice counts as a *detected*
+security incident when it reaches us; our 48 hours start when the breach is
+*established* (reasonable certainty that personal data was compromised), and
+anything still unclear 24 hours after detection is treated as a breach.
+Cloudflare's own incident time is recorded but doesn't start our clock
+([#119](https://github.com/Quick-Release/bnq-agent-inbox/issues/119);
+[the runbook](../runbooks/breach-notice.md#the-clock)).
 
 ## The platform's own copies
 

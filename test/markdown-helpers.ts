@@ -6,3 +6,6 @@ export const section = (text: string, heading: string) => {
   const next = text.slice(at + heading.length + 2).search(new RegExp(`\\n#{1,${level}} `));
   return next < 0 ? text.slice(at) : text.slice(at, at + heading.length + 2 + next);
 };
+
+/** A section on one line, so a phrase may cross a line break. */
+export const flatSection = (text: string, heading: string) => section(text, heading).replace(/\s+/g, " ");
