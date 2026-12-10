@@ -7,8 +7,15 @@ text comes from the organization's own agent through `list_decisions`). When it 
 copies of the message ids it names (ADR 0010). Self-service export waits for
 the operator path (#4).
 
-**Not rehearsed yet.** Nobody has run these steps on `skeleton`; rehearsing
-them is a go-live check ([docs/research/README.md](../research/README.md#before-go-live)).
+**Rehearsed on `skeleton` on 2026-12-09**
+([Rehearse the access-copy runbook on skeleton](https://github.com/Quick-Release/bnq-agent-inbox/issues/91)):
+steps 1–4 and 6 with a delivered message (with an attachment) and a
+quarantined one, each copy's size equal to its `rawSize`, and a missing id;
+its fixes are in. The empty-token and missing-id paths were re-run on
+2026-12-10 with the fixed commands
+([Runbook fixes from the restore, access-copy and offboarding rehearsals](https://github.com/Quick-Release/bnq-agent-inbox/issues/137)).
+Not exercised: the hand-over (step 5), a `stub`, and a deleted but unpurged
+inbox.
 
 ## The request
 
@@ -27,25 +34,36 @@ them is a go-live check ([docs/research/README.md](../research/README.md#before-
 
 `<stage>` is `production` (or `skeleton` for the rehearsal). The mail bucket
 is `bnq-agent-inbox-<stage>-mail` and the control database
-`bnq-agent-inbox-<stage>-control`, both in the EU jurisdiction.
+`bnq-agent-inbox-<stage>-control`, both in the EU jurisdiction. Run the
+commands from the repository root, after `npm ci`, so Wrangler is the
+pinned version.
 
 1. **Mint a token that can only read, and expires** (see
    [cloudflare-credentials.md](../agents/cloudflare-credentials.md)):
 
    ```sh
+   set -o pipefail
+   export CLOUDFLARE_ACCOUNT_ID="$(sigillo secrets get CLOUDFLARE_ACCOUNT_ID -p <SIGILLO_PROJECT_ID> --env dev --raw)"
    sigillo secrets get CLOUDFLARE_TOKEN_MANAGER_API_TOKEN -p <SIGILLO_PROJECT_ID> --env ops --raw \
      | node scripts/mint-token.mjs --name "access copy" --hours 1 \
          --account "Workers R2 Storage Read" --account "D1 Read" \
      | sigillo secrets set ACCESS_COPY_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev
+   export CLOUDFLARE_API_TOKEN="$(sigillo secrets get ACCESS_COPY_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev --raw)"
+   test -n "$CLOUDFLARE_API_TOKEN" && echo "token set"
    ```
 
-   The permission groups are account-wide: the token can read every bucket
-   and database in the account for its hour, which is why it expires fast
-   and is revoked in step 6. Until the `production` Sigillo env exists, the
-   token is kept in `dev`. Keep the token id it prints on stderr, for
-   step 6. In the shell you work
-   in, set `CLOUDFLARE_ACCOUNT_ID` and
-   `CLOUDFLARE_API_TOKEN="$(sigillo secrets get ACCESS_COPY_CLOUDFLARE_API_TOKEN -p <SIGILLO_PROJECT_ID> --env dev --raw)"`.
+   **Set `CLOUDFLARE_ACCOUNT_ID` first and keep `pipefail` on.** Without
+   the account id, `mint-token.mjs` refuses and exits non-zero, but
+   `sigillo secrets set` still stores what it got: an **empty** secret.
+   Without `pipefail` the pipeline then reports success. If the pipeline
+   fails or `token set` is not printed, stop: remove the secret, fix the
+   cause and mint again.
+
+   R2 Storage Read and D1 Read are all it needs. The permission groups are
+   account-wide: the token can read every bucket and database in the
+   account for its hour, which is why it expires fast and is revoked in
+   step 6. Until the `production` Sigillo env exists, the token is kept in
+   `dev`. Keep the token id it prints on stderr, for step 6.
 
 2. **Check the inbox belongs to the requesting organization:**
 
@@ -58,19 +76,52 @@ is `bnq-agent-inbox-<stage>-mail` and the control database
    until its purge; a purged one holds none.
 
 3. **Check every id is a UUID** (`8-4-4-4-12` hexadecimal) before it goes into
-   an object path, so a malformed id cannot name another object.
-
-4. **Copy each message** into a new, empty directory outside the repository
-   (it is public):
+   an object path, so a malformed id cannot name another object:
 
    ```sh
-   npx wrangler r2 object get "bnq-agent-inbox-<stage>-mail/<inboxId>/<messageId>/raw.eml" \
-     --remote --jurisdiction eu --file "<directory>/<messageId>.eml"
+   INBOX='<inboxId>'
+   IDS=('<messageId>' '<messageId>' …)
+   for id in "$INBOX" "${IDS[@]}"; do
+     printf %s "$id" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' \
+       || echo "NOT A UUID: $id"
+   done
    ```
 
+   Stop if it prints anything, and ask the organization for the right id.
+   (`IDS` is an array, so the loops work the same in bash and zsh.)
+
+4. **Copy each message** into a new, private directory outside the
+   repository (it is public):
+
+   ```sh
+   DIR='<a new directory outside the repository>'
+   mkdir -m 700 "$DIR"
+   getfacl -p "$DIR" | grep '^default:'   # must print nothing
+   for id in "${IDS[@]}"; do
+     out="$DIR/$id.eml"
+     if npx wrangler r2 object get "bnq-agent-inbox-<stage>-mail/$INBOX/$id/raw.eml" \
+          --remote --jurisdiction eu --file "$out" > "$DIR/wrangler.log" 2>&1; then
+       echo "copied $id $(wc -c < "$out")"
+     elif grep -q 'The specified key does not exist' "$DIR/wrangler.log"; then
+       rm -f "$out"; echo "not held $id"
+     else
+       rm -f "$out"; echo "FAILED $id, then retry:"; cat "$DIR/wrangler.log"; break
+     fi
+   done
+   rm -f "$DIR/wrangler.log"
+   ```
+
+   `mkdir -m 700` matters: Wrangler writes the files group-readable. A
+   parent directory with **default ACLs** overrides the mode for every file
+   inside, so the `getfacl` check must print nothing; otherwise choose
+   another parent.
+
    The raw message holds its attachments. An object that is not found was
-   erased, expired, stubbed or never stored: report it as not held, not as
-   an error.
+   erased, expired, stubbed or never stored: report it as **not held**, not
+   as an error. Wrangler exits 1 for it and leaves an empty `.eml` behind;
+   the loop deletes it, so an empty file never reaches the organization.
+   Optionally compare each copied size with the message's `rawSize` from
+   `findMessages`: they are equal.
 
    The copies are **untrusted mail** (ADR 0007): never open them in a mail
    client or browser on the operator's machine.
@@ -112,10 +163,10 @@ all exported with matching sizes, the checksums verified after unzipping,
 and a missing key reported as failed with no file left behind. Paging was
 checked with a small page size. The hand-over was not exercised.
 
-1. **Mint a read-only token** as in step 1 above, with `set -o pipefail`
-   and `CLOUDFLARE_ACCOUNT_ID` exported first, so a failed mint cannot
-   store an empty token. Give it a few hours if the inboxes are large.
-   Check `test -n "$CLOUDFLARE_API_TOKEN"` once it is set.
+1. **Mint a read-only token** as in step 1 above, with `set -o pipefail`,
+   `CLOUDFLARE_ACCOUNT_ID` exported first and the `test -n` check, so a
+   failed mint cannot leave an empty token in use. Give it a few hours if
+   the inboxes are large.
 
 2. **Make a private working directory** outside the repository and put the
    token in a header file there, so no command line carries it:
@@ -123,7 +174,7 @@ checked with a small page size. The hand-over was not exercised.
    ```sh
    REPO="$PWD"   # the repository root, after npm ci
    WORK="$(mktemp -d)"; cd "$WORK"; umask 077
-   getfacl "$WORK" | grep default   # must print nothing
+   getfacl -p "$WORK" | grep '^default:'   # must print nothing
    printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" > token.h
    BUCKET=bnq-agent-inbox-<stage>-mail
    R2="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/$BUCKET/objects"
