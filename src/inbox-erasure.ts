@@ -84,7 +84,8 @@ export const findBySender = Effect.fnUntraced(function* (sender: string, limit: 
   const page = rows.slice(0, limit);
   const delivered = page.filter((row) => row.state === "delivered").map(({ id }) => id);
   const labels = yield* labelsOf(delivered);
-  const readers = yield* readersOf(delivered);
+  const readers = new Map<string, Array<FoundMessageReader>>();
+  for (const { messageId, ...reader } of yield* readersOf(delivered)) readers.set(messageId, [...(readers.get(messageId) ?? []), reader]);
   const decisions = yield* decisionCountsOf(delivered);
   const messages = page.map((row): FoundMessage => {
     const isDelivered = row.state === "delivered";
@@ -97,8 +98,7 @@ export const findBySender = Effect.fnUntraced(function* (sender: string, limit: 
       attachments: row.attachments,
       state: isDelivered ? row.agent_state : null,
       labels: labels.get(row.id) ?? [],
-      readers: readers.filter(({ messageId }) => messageId === row.id)
-        .map(({ principalId, firstAt, lastAt }) => ({ principalId, firstAt, lastAt })),
+      readers: readers.get(row.id) ?? [],
       decisions: decisions.get(row.id) ?? 0,
     };
   });

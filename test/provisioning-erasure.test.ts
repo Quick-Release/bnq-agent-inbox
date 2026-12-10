@@ -152,7 +152,7 @@ describe("findMessages", () => {
       }),
       expect.objectContaining({ messageId: untouched, state: "new", labels: [], readers: [], decisions: 0 }),
     ]);
-    const { firstAt, lastAt } = page.messages[0]!.readers[0]!;
+    const { firstAt, lastAt } = page.messages[0]!.readers![0]!;
     expect(firstAt).toBeGreaterThanOrEqual(before);
     expect(firstAt).toBeLessThanOrEqual(lastAt);
     // Decision text and removed labels never reach Banquinha.
