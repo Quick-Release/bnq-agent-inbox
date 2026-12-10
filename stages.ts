@@ -21,8 +21,8 @@ interface StageRow {
   readonly releaseGuard: boolean;
   /**
    * Drop query strings (search text `q`, `from=`) from invocation logs and
-   * traces. Off by default; invocation logs stay on either way (ADR 0011).
-   * The switch to flip if the lawyer/DPO objects to keeping them 7 days.
+   * traces. On for every stage: the query string is never logged (ADR 0011,
+   * #86). Invocation logs stay on either way.
    */
   readonly redactQueryString: boolean;
 }
@@ -34,7 +34,7 @@ const STAGES = {
     prefix: "bnq-agent-inbox-skeleton",
     testSendingSubdomain: true,
     releaseGuard: false,
-    redactQueryString: false,
+    redactQueryString: true,
   },
   production: {
     mailDomain: "bnq.pt",
@@ -42,7 +42,7 @@ const STAGES = {
     prefix: "bnq-agent-inbox-production",
     testSendingSubdomain: false,
     releaseGuard: true,
-    redactQueryString: false,
+    redactQueryString: true,
   },
 } as const satisfies Record<string, StageRow>;
 

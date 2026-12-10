@@ -253,13 +253,12 @@ item links the decision ticket that settled how it is done. Steps on
       can be created in the EU (step 5). Workers Logs are stored globally
       unless a Customer Metadata Boundary (Enterprise) is set, kept up to 7
       days; Analytics Engine is not used (step 6). Log minimisation decided
-      in #85 and #86 (ADR 0011 amended); building it is the next item.
-- [ ] Build the log-minimisation decision (#86) with the go-live spec:
-      query-string redaction on both stages (`redactQueryString` is still
-      `false` in `stages.ts`), Traces pinned off, and the processing facts
-      sheet and data-protection note updated with the client IP and
-      envelope addresses kept 7 days and the platform stores that can't be
-      turned off. Counsel may still object (#87).
+      in #85 and #86 (ADR 0011 amended) and built in #130.
+- [x] Build the log-minimisation decision (#86): query-string redaction
+      on both stages and Traces pinned off (`observability.ts`, #130),
+      deployed to `skeleton` 2026-12-10, where a search's `q` and `from=`
+      were absent from Workers Logs. The processing facts sheet says so.
+      Counsel may still object after launch (#114, E1).
 - [x] First deploy of the Ingestion code (archive PR #17), on `skeleton`
       2026-12-08: `1_init` applied on a new inbox; mail accepted (375–518 ms
       wall, 2–7 ms CPU), unknown address rejected (48 ms, the sender saw
@@ -400,3 +399,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | Index audit: Operations unit and features 12–14 marked **shipped**; Next up is the go-live map; Before go-live list brought in line with the map's decisions; README's Durable Object deletion marked proven (#70). Replaces PR #80 | (this commit) |
 | 2026-12-09 | Go-live map: the pilot organization and what it is told (#101) grilled and closed. Pilot chosen by criteria and named only privately; first inbox 30 days; allowlist and grant rules; [organization notice](../handover/organization-notice.md) written (English source, Portuguese copy), sent with the DPA; signed DPA (#88) before the first inbox. Open: the legal tasks (#87–#89) | (this commit) |
 | 2026-12-09 | Go-live map redrawn: counsel reviews after launch, so the co-founders decide the data-protection positions, the DPA and the Art. 30 records before it. #87–#89 replaced by research #105–#111 (all done, notes on `research/legal-*`), grillings #112–#114, the DPA #115 (also a grilling) and the Art. 30 task #116 | (this commit) |
+| 2026-12-10 | Log minimisation built (#130): `redactQueryString` on for both stages, Traces pinned off, head sampling 1, in `observability.ts` with a per-stage test; ADR 0011's counsel line reworded per #114 E1. Deployed to `skeleton`: live settings confirmed, a search's `q` and `from=` absent from Workers Logs | (this commit) |

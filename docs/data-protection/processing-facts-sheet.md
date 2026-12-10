@@ -285,14 +285,13 @@ removed. **(working position: lawyer/DPO to confirm)**
   (`email.accepted`) carry the envelope sender and recipient beside our
   fields (checked live in #70). The **invocation logs** the platform writes
   for every request record, per spike 0007 and ADR 0011, the **client IP**,
-  the **envelope sender and recipient** of each mail, and the request URL's
-  query string, which includes the agent API's search text **`q`** and the
-  `from=` sender filter. This is the **log position**: we treat these as
-  Quick-Release's operational data, kept 7 days and disclosed. If the lawyer
-  objects to the query string, each stage has a switch
-  (`redactQueryString` in `stages.ts`, off today) that drops it from
-  invocation logs; the client IP and envelope addresses would stay unless
-  invocation logs are turned off.
+  the **envelope sender and recipient** of each mail. The request URL's
+  query string, which holds the agent API's search text **`q`** and the
+  `from=` sender filter, is never logged: `redactQueryString` is on for
+  every stage, and Traces are pinned off (ADR 0011, #130). This is the
+  **log position**: we treat the client IP and envelope addresses as
+  Quick-Release's operational data, kept 7 days and disclosed; they would
+  stay unless invocation logs are turned off.
 - **Email Routing analytics (31 days):** per-message events with sender,
   recipient, subject and message id.
 - **Point-in-time recovery copies of D1 and Durable Objects (30 days).**
