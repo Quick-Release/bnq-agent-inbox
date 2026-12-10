@@ -14,6 +14,7 @@ import { Config, Effect, Redacted } from "effect";
 import { MONITORS } from "./alerts.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
+import { workerObservability } from "./observability.ts";
 import { mailBackstopRule, retentionLimits } from "./retention-limits.ts";
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
@@ -152,12 +153,8 @@ export default Stack(
       domain: { name: AGENT_HOSTNAME, zoneId: ZONE_ID },
       // Mail is swept only after an hour, so every 15 minutes is enough.
       crons: ["*/15 * * * *"],
-      observability: {
-        logs: { enabled: true, invocationLogs: true },
-        // Workers Issues: error-level events and failed invocations (ADR 0011).
-        issues: { enabled: true },
-        redactQueryString: config.redactQueryString,
-      },
+      // Logs on, Issues on, query string redacted, Traces pinned off (ADR 0011).
+      observability: workerObservability(config),
       env: workerEnv,
     });
 

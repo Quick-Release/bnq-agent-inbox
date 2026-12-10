@@ -28,8 +28,7 @@ datasets for invocations, queues and Durable Objects.
 - **Platform invocation logs stay on** (step 10, decision 5). The client IP
   and the envelope sender and recipient they record are Quick-Release's
   operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).
-  Amended (go-live map, #86, 2026-12-09; the settings land with the go-live
-  spec):
+  Amended (go-live map, #86, 2026-12-09; built in #130, `observability.ts`):
   - **The query string is never logged.** `redactQueryString` is on for every
     stage, so an agent's search text (`q`) and sender filter (`from=`) never
     reach Workers Logs or Traces. No Monitor reads the URL, so no alert is
@@ -40,14 +39,16 @@ datasets for invocations, queues and Durable Objects.
   - **Head sampling stays at 1.** Sampling drops whole invocations, our events
     with them, so the `> 0` Monitors would miss failures and the heartbeat
     would raise false alarms. It is not a privacy lever.
-  - **If counsel rejects keeping the client IP and envelope addresses**, the
-    fallback is to move the agent HTTP API into its own Worker with invocation
-    logs off, keeping `email()` and provisioning (and the Monitors that read
-    their invocations) here. First check whether our own lines still carry
-    the platform's event fields with invocation logs off
+  - **If counsel objects after launch** to keeping the client IP and
+    envelope addresses, one option, after launch only, is to move the agent
+    HTTP API into its own Worker with invocation logs off, keeping `email()`
+    and provisioning (and the Monitors that read their invocations) here. It
+    removes the IP from Workers Logs only: zone HTTP analytics and Security
+    Events keep it 31 days, and the envelope addresses stay in the `email()`
+    logs (#114, E1). Before building it, check whether our own lines still
+    carry the platform's event fields with invocation logs off
     ([research note](https://github.com/Quick-Release/bnq-agent-inbox/blob/research/cloudflare-log-retention/docs/research/cloudflare-own-logs.md),
-    open question 1). Not built unless counsel asks
-    for it.
+    open question 1). Not a change before go-live.
   - Stores we cannot turn off are disclosed, not removed: Email Routing
     analytics, zone HTTP analytics and Security Events (31 days), and Issues
     occurrences (7 days).
