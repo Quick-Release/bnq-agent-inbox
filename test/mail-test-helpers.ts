@@ -30,11 +30,14 @@ export const createAllowlistedInbox = async (client: TestOrganization, localPart
   return inboxId;
 };
 
-export const fakeEmail = (to: string, raw: string) => {
+/** The envelope sender (`MAIL FROM`) every test mail uses unless it names its own. */
+const OUTSIDE_ENVELOPE_FROM = "bounce@outside.test";
+
+export const fakeEmail = (to: string, raw: string, from: string = OUTSIDE_ENVELOPE_FROM) => {
   const bytes = new TextEncoder().encode(raw);
   const rejected: string[] = [];
   const message = {
-    from: "bounce@outside.test",
+    from,
     to,
     raw: new Response(bytes).body!,
     rawSize: bytes.length,
@@ -59,9 +62,9 @@ export const captureEnqueuedMail = (base: Env = env) => {
   return { sent, testEnv };
 };
 
-export const accept = async (to: string, raw: string, base?: Env) => {
+export const accept = async (to: string, raw: string, base?: Env, from?: string) => {
   const { sent, testEnv } = captureEnqueuedMail(base);
-  const { message, rejected } = fakeEmail(to, raw);
+  const { message, rejected } = fakeEmail(to, raw, from);
   await worker.email(message, testEnv);
   return { sent, rejected };
 };

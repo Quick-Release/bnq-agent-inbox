@@ -4,8 +4,8 @@ import { inboxStub } from "../src/inbox-do.ts";
 import { messageIdFromRawKey } from "../src/mail-keys.ts";
 import type { ProvisioningEntrypoint } from "../src/provisioning.ts";
 import { GMAIL_AUTH, NO_DMARC_AUTH, OUTLOOK_AUTH, SPIKE_0004_FORGED_BLOCK } from "./mail-auth-fixtures.ts";
-import { acceptAndConsume, authenticatedMime, cloudflareAuth, consume, inboxIdOf, mime } from "./mail-test-helpers.ts";
-import { invalidInput, listDelivered, notFound, orgA, orgB, searchDelivered } from "./provisioning-test-helpers.ts";
+import { accept, acceptAndConsume, authenticatedMime, cloudflareAuth, consume, inboxIdOf, mime } from "./mail-test-helpers.ts";
+import { invalidInput, listDelivered, notFound, orgA, orgB, organization, searchDelivered } from "./provisioning-test-helpers.ts";
 
 const provision = async (localPart: string) => {
   const inboxId = inboxIdOf(await orgA.createInbox(localPart));
@@ -276,5 +276,39 @@ describe("sender policy at ingestion", () => {
       state: "quarantined", quarantine_reason: "auth_unavailable", authentication_verdict: null, author_mailbox: "sender@outside.test",
       auth_record: { dkim: [], spf: [] },
     });
+  });
+
+  // A real bounce arrives with `MAIL FROM:<>` (#92). If email() threw on it,
+  // the sender would retry on `421` forever; if the consumer failed on it, the
+  // bounce would end in the dead-letter queue. Both spellings Email Routing
+  // might hand us are covered: the empty string and the literal `<>`.
+  it("accepts a null sender, empty or <>, and stores or quarantines it", async () => {
+    // Its own organization: this file's tests use up orgA's daily inbox creates.
+    const org = organization("org-null-sender");
+    const inboxId = inboxIdOf(await org.createInbox("null-sender"));
+    const to = "null-sender@example.test";
+    const inbox = inboxStub(env, inboxId);
+    expect(await org.addAllowlistEntries(inboxId, ["outside.test"])).toEqual({ ok: true });
+    const bounce = (author: string, auth: string) =>
+      mime(to, "Undelivered Mail Returned to Sender", "This is the mail system at host mx.outside.test.", [
+        cloudflareAuth(`mx.cloudflare.net; ${auth}`), `From: ${author}`, "Auto-Submitted: auto-replied",
+      ]);
+    const cases = ["", "<>"].flatMap((envelopeFrom) => [
+      { envelopeFrom, raw: bounce("Mail Delivery System <mailer-daemon@outside.test>", "dmarc=pass header.from=outside.test"), state: "delivered" },
+      { envelopeFrom, raw: bounce("MAILER-DAEMON <mailer-daemon@elsewhere.test>", "dmarc=none header.from=elsewhere.test"), state: "quarantined" },
+    ]);
+    for (const { envelopeFrom, raw, state } of cases) {
+      const { sent, rejected } = await accept(to, raw, undefined, envelopeFrom);
+      expect(rejected).toEqual([]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({ envelopeFrom });
+      const result = await consume(sent[0]!);
+      expect(result).toMatchObject({ explicitAcks: [expect.any(String)], retryMessages: [] });
+      const id = messageIdFromRawKey(sent[0]!.r2Key)!;
+      expect(await inbox.getMessage(id)).toMatchObject({ state, envelope_from: envelopeFrom });
+    }
+    const { results } = await env.CONTROL.prepare("SELECT body FROM dead_letters WHERE json_extract(body, '$.inboxId') = ?")
+      .bind(inboxId).all();
+    expect(results).toEqual([]);
   });
 });

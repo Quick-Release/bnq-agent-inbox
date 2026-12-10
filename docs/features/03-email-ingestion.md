@@ -28,12 +28,14 @@ attachments one R2 object each; classification and threading moved to the
 Agent API unit (raw `In-Reply-To`, `References`, `Auto-Submitted`, `List-Id`
 and `Content-Type` are stored now). Placeholder limits until step 6: 60
 messages per 60 s per inbox, quota 1 GiB or 50,000 messages, quarantine budget
-100 MiB or 2,000 messages, quarantine expiry 30 days.
+100 MiB or 500 messages (2,000 until go-live; lowered until a full-budget
+release is measured on the platform, #92), quarantine expiry 30 days.
 
 ## Open questions
 
-- A null sender (`MAIL FROM:<>`): what `message.from` holds. Needs an outside
-  DSN; go-live check.
+- A null sender (`MAIL FROM:<>`): what `message.from` holds. Settled in #92
+  without an outside DSN: whether it is `""` or `"<>"`, the mail is stored or
+  quarantined, never thrown or dead-lettered (`test/ingestion-policy.test.ts`).
 
 Settled in spike 0003: the duplicate key (ADR 0005), postal-mime limits and
 "unparsed" handling (`src/parse.ts`), 4xx vs 5xx (throw for quota and rate,

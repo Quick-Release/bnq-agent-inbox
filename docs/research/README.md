@@ -196,9 +196,12 @@ item links the decision ticket that settled how it is done. Steps on
 - [ ] Re-check spike 0001 findings on `bnq.pt` itself. Decided in #95: a
       spike 0001 subset on `golive-check@bnq.pt`, the last step of the
       cutover.
-- [ ] Null sender (`MAIL FROM:<>`): what `message.from` holds (spike 0003,
+- [x] Null sender (`MAIL FROM:<>`): what `message.from` holds (spike 0003,
       question 9). Decided in #92: a gate, proven by a local unit test in
-      the go-live spec, not by a real outside DSN.
+      the go-live spec, not by a real outside DSN. Proven in #133: with
+      `from` of `""` or `"<>"`, `email()` accepts the mail and the inbox
+      stores or quarantines it; nothing is thrown or dead-lettered
+      (`test/ingestion-policy.test.ts`). No code change was needed.
 - [x] Choose the global size cap: 15 MiB, a config value (Ingestion
       grilling). Alert on `email()` outcomes (`exceededCpu`,
       `exceededMemory`, `canceled`; spike 0003): the `email-failures`
@@ -273,7 +276,7 @@ item links the decision ticket that settled how it is done. Steps on
       The rate limit can't be provoked through Email Sending (it paces
       delivery), so spike 0004's evidence stands and it is watched, like
       the full-budget release CPU; the quarantine budget is lowered to 500
-      at go-live (#92).
+      at go-live (#92, done in #133).
 - [x] **DNS wildcards and the address check.** On a zone with a wildcard
       record every inbox name was `reserved` (the ADR 0001 DoH check saw the
       wildcard's answer). Decided in #49: the check asks the Cloudflare DNS

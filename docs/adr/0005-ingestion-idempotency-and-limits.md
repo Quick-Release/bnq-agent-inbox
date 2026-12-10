@@ -169,7 +169,8 @@ provisioned again, so a new owner never receives a previous owner's mail.
   inbox marked over quota, plus a D1 write only when its state changed), the
   sweep (about two subrequests per active inbox) and quarantine expiry (one
   DO call per active inbox; at most 50 messages per inbox per run, oldest
-  first, so a full 2,000-message budget drains in about 10 hours). Expiry
+  first, so a full 500-message budget drains in about 2.5 hours; amended
+  2026-12-10, #133, from 2,000 and 10 hours). Expiry
   only writes stubs; each inbox's cleanup alarm deletes their R2 content, so
   a spam wave expiring 30 days later cannot use up the run's subrequests. The
   refresh goes first because it is what lets a blocked inbox accept mail
