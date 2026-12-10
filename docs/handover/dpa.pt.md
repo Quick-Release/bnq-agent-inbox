@@ -683,7 +683,8 @@ tratamento (cláusula 8, alínea d))**
   escolhem um prazo mais longo.
 - **Avaliações de impacto e consulta prévia.** O Prestador dá à organização um
   conjunto de elementos para a avaliação de impacto sobre a proteção de dados
-  que descreve o tratamento, e responde às suas perguntas sobre ele. É
+  que descreve o tratamento ([elementos para a AIPD](dpia-input-pack.pt.md)),
+  e responde às suas perguntas sobre ele. É
   provável que seja necessária uma AIPD nos termos do Regulamento n.º 1/2018
   da CNPD (ponto 9).
 - **Segurança (artigo 32.º do RGPD).** Este anexo, e informação sobre

@@ -66,7 +66,7 @@ As controller, you most likely need a data protection impact assessment
 (DPIA) before the first mail arrives: the CNPD's list of processing that
 requires one, Regulamento n.º 1/2018 (item 9), likely covers it. The DPIA is
 yours to do. With the DPA we give you an input pack that describes the
-processing for it, and we answer your questions about it. Do not use an
+processing for it ([DPIA input pack](dpia-input-pack.md)), and we answer your questions about it. Do not use an
 inbox mainly for special categories of data (health, for example) without a
 DPIA that covers it.
 

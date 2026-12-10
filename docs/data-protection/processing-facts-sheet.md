@@ -4,7 +4,8 @@ The facts the **Provider** (GETQUICK, under its registered name; see the
 glossary) writes its documents from: the [Art. 28 DPA](../handover/dpa.md)'s
 annexes, the two **Art. 30 records** ([as processor](art30-processor-record.md)
 for organizations, and [as controller](art30-controller-record.md) of its own
-service data), the organization notice and the DPIA input pack. It states what
+service data), the organization notice and the
+[DPIA input pack](../handover/dpia-input-pack.md). It states what
 the service does as built, not what we would like it to do. Decisions behind it:
 [ADR 0010](../adr/0010-data-protection-retention-and-erasure.md) (data
 protection), [ADR 0011](../adr/0011-observability-logs-and-alerts.md) (logs),
