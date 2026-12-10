@@ -20,7 +20,7 @@
 // A missing state, a challenge page or a fake-alarm guard fails the run.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { FEED_URL, LABEL, PAGES, WatchFailure, keyMarker, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
+import { FEED_URL, LABEL, PAGES, WatchFailure, watchIssues, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
 
 const { values } = parseArgs({
   options: {
@@ -74,16 +74,6 @@ const all = async (path) => {
   }
 };
 
-/** The issue-key search: the watch's labelled issues (open or closed), their bodies and comments. */
-const findByKey = async (key) => {
-  const marker = keyMarker(key);
-  for (const issue of await all(`/repos/${repository}/issues?labels=${LABEL}&state=all`)) {
-    if (issue.body?.includes(marker)) return issue.number;
-    if (issue.comments > 0 && (await all(`/repos/${repository}/issues/${issue.number}/comments`)).some((comment) => comment.body?.includes(marker))) return issue.number;
-  }
-  return null;
-};
-
 const ensureLabel = async () => {
   try {
     await github("GET", `/repos/${repository}/labels/${LABEL}`);
@@ -116,8 +106,12 @@ const ports = {
         openIssue: async ({ title, body }) => (console.log(`--- would open: ${title}\n\n${body}\n`), 0),
         comment: async (issue, body) => console.log(`--- would comment on #${issue}:\n\n${body}\n`),
       }
-    : {
-        findByKey,
+    : // Each workflow step (DPF check, watch, broken-watch report) is its own process, so it lists at
+      // most once; they stay separate because the report must run after any failed step and the DPF
+      // check even when the watch can't.
+      watchIssues({
+        listIssues: () => all(`/repos/${repository}/issues?labels=${LABEL}&state=all`),
+        listComments: async (issue) => (await all(`/repos/${repository}/issues/${issue}/comments`)).map((comment) => comment.body),
         openIssue: async (issue) => {
           await ensureLabel();
           return (await github("POST", `/repos/${repository}/issues`, issue)).number;
@@ -125,7 +119,7 @@ const ports = {
         comment: async (issue, body) => {
           await github("POST", `/repos/${repository}/issues/${issue}/comments`, { body });
         },
-      },
+      }),
   now: () => Date.now(),
   log: (line) => console.log(line),
 };

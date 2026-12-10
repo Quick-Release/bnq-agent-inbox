@@ -12,7 +12,10 @@ These events can't be polled, so the
 "DPF check (<month>)" issue on the 1st of each month with the four items to
 check by hand and this text (#139, [ADR 0010](../adr/0010-data-protection-retention-and-erasure.md)).
 The watch's code (`scripts/subprocessor-watch.ts`) holds the same text, and
-`test/subprocessor-watch.test.ts` fails if the two differ.
+`test/subprocessor-watch.test.ts` fails if the two differ, or if the English
+body drifts from #120's accepted text (#170). The Portuguese and both
+subject lines await a co-founder's acceptance in
+[#171](https://github.com/Quick-Release/bnq-agent-inbox/issues/171).
 
 ## When it is sent
 

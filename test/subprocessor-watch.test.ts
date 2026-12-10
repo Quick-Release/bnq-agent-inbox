@@ -12,7 +12,7 @@ import servicesHtml from "./fixtures/subprocessor-watch/services.html?raw";
 import dpfTemplate from "../docs/handover/dpf-notice.md?raw";
 import noticeTemplate from "../docs/handover/subprocessor-notice.md?raw";
 import {
-  alertOf, baseline, check, dates, DPF_NOTICE, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runBrokenWatch, runDpfCheck, runWatch, withAlert, WatchFailure,
+  alertOf, baseline, check, dates, DPF_NOTICE, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runBrokenWatch, runDpfCheck, runWatch, watchIssues, withAlert, WatchFailure,
   type ChangeEvent, type CheckResult, type FeedItem, type RawSnapshot, type Snapshot, type WatchState,
 } from "../scripts/subprocessor-watch.ts";
 
@@ -351,16 +351,17 @@ const fakeWorld = (options: { state: WatchState | null; raw?: RawSnapshot; now?:
     readState: async () => world.state,
     writeState: async (state: WatchState) => { world.state = structuredClone(state); world.writes++; },
     fetchRaw: async () => options.raw ?? RAW,
-    github: {
-      findByKey: async (key: string) =>
-        world.issues.find((issue) => [issue.body, ...issue.comments].some((text) => text.includes(keyMarker(key))))?.number ?? null,
+    // GitHub's issue API behind the watch's own key search, as the runner wires it.
+    github: watchIssues({
+      listIssues: async () => world.issues.map((issue) => ({ number: issue.number, body: issue.body, comments: issue.comments.length })),
+      listComments: async (number: number) => [...world.issues.find((issue) => issue.number === number)!.comments],
       openIssue: async (issue: { title: string; body: string; labels: ReadonlyArray<string>; assignees: ReadonlyArray<string> }) => {
         const number = 200 + world.issues.length;
         world.issues.push({ number, ...issue, comments: [] });
         return number;
       },
       comment: async (number: number, body: string) => { world.issues.find((issue) => issue.number === number)!.comments.push(body); },
-    },
+    }),
     now: () => options.now ?? NOW,
     log: (line: string) => { world.log.push(line); },
   };
@@ -476,6 +477,16 @@ describe("the monthly DPF check", () => {
   });
 });
 
+describe("the DPF variant notice", () => {
+  /** #120, decision 7 ("DPF variant"), as the co-founders accepted it. */
+  const ACCEPTED_IN_120 =
+    "The EU–US Data Privacy Framework {was suspended / was annulled by the CJEU in C-703/25 P / no longer covers Cloudflare, Inc.} on {date}. Transfers to Cloudflare, Inc. now rely on the Standard Contractual Clauses (Module Three), which its DPA applies automatically. You may suspend the transfers or end the service without penalty; tell us by replying. We are preparing the transfer impact assessment and will send it by {date}.";
+
+  it("is the English body accepted in #120, with only the assessment's {date} named {assessmentBy}", () => {
+    expect(DPF_NOTICE.en.body).toEqual([ACCEPTED_IN_120.replace(/\{date\}\.$/, "{assessmentBy}.")]);
+  });
+});
+
 describe("the DPF variant template in the handover docs", () => {
   it("is the text the DPF check carries, in English and Portuguese", () => {
     expect(dpfTemplate).toContain(`**Subject:** ${DPF_NOTICE.en.subject}`);
@@ -525,5 +536,60 @@ describe("the broken watch", () => {
     expect(world.issues[0]!.title).toBe("Sub-processor watch is broken (no successful run since 2026-12-10 13:00 UTC)");
     expect(world.issues[0]!.body).toContain("has never succeeded since the workflow was added (2026-12-10 13:00 UTC)");
     expect(world.issues[0]!.body).toContain("dispatch the workflow with `baseline` ticked");
+  });
+});
+
+describe("the issue-key search of one run", () => {
+  /** The watch's labelled issues as GitHub lists them (issue 2 closed), counting the API calls. */
+  const github = (options: { failFirstListing?: boolean } = {}) => {
+    const issues = [
+      { number: 1, body: "unrelated", comments: 0 },
+      { number: 2, body: "closed long ago", comments: 2 },
+      { number: 3, body: `an issue ${keyMarker("dpf-check:2027-01")}`, comments: 1 },
+    ];
+    const comments: Record<number, string[]> = { 2: ["no key here", `follow-up ${keyMarker("feed:abc")}`], 3: ["checked"] };
+    const calls = { listings: 0, comments: [] as number[] };
+    const api = watchIssues({
+      listIssues: async () => {
+        calls.listings++;
+        if (options.failFirstListing && calls.listings === 1) throw new Error("GitHub: HTTP 502");
+        return structuredClone(issues);
+      },
+      listComments: async (issue) => { calls.comments.push(issue); return [...(comments[issue] ?? [])]; },
+      openIssue: async () => 9,
+      comment: async () => {},
+    });
+    return { api, calls };
+  };
+
+  it("finds a key in an issue's body or in a comment, or says none", async () => {
+    const { api } = github();
+    expect(await api.findByKey("dpf-check:2027-01")).toBe(3);
+    expect(await api.findByKey("feed:abc")).toBe(2);
+    expect(await api.findByKey("broken:2027-01-01T00:00:00.000Z")).toBeNull();
+  });
+
+  it("lists the issues once, and each issue's comments at most once, however many keys it looks for", async () => {
+    const { api, calls } = github();
+    for (const key of ["broken:x", "feed:abc", "dpf-check:2027-01", "page:y", "broken:x"]) await api.findByKey(key);
+    expect(calls.listings).toBe(1);
+    expect(calls.comments.sort()).toEqual([2, 3]);
+  });
+
+  it("finds what this run opened or commented since it listed the issues", async () => {
+    const { api, calls } = github();
+    expect(await api.findByKey("feed:new")).toBeNull();
+    await api.openIssue({ title: "t", body: `new issue ${keyMarker("feed:new")}`, labels: [], assignees: [] });
+    await api.comment(2, `comment ${keyMarker("page:z")}`);
+    expect(await api.findByKey("feed:new")).toBe(9);
+    expect(await api.findByKey("page:z")).toBe(2);
+    expect(calls.listings).toBe(1);
+  });
+
+  it("lists again after a failed listing instead of keeping the failure", async () => {
+    const { api, calls } = github({ failFirstListing: true });
+    await expect(api.findByKey("feed:abc")).rejects.toThrow(/502/);
+    expect(await api.findByKey("feed:abc")).toBe(2);
+    expect(calls.listings).toBe(2);
   });
 });
