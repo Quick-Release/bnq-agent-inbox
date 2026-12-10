@@ -649,6 +649,12 @@ export interface ErasedMessagesV1 {
    */
   readonly readers: ReadonlyArray<MessageReaderV1>;
   readonly more: boolean;
+  /**
+   * Allowlist-history entries naming the sender (exactly, case ignored) that
+   * this call replaced with `<erased>`: 0 for an erasure by ids, when nothing
+   * matched, and on later calls for the same sender.
+   */
+  readonly allowlistEntriesErased: number;
 }
 
 // Method table
@@ -750,6 +756,12 @@ export interface ProvisioningMethodsV1 {
    * admin, never impersonating. Repeatable: an erased id is skipped. An
    * `unavailable` answer may follow an applied erasure; repeat the call.
    * `invalid_state` for a deleted inbox.
+   *
+   * By sender, every call also replaces that exact address (case ignored; a
+   * `+tag` address or a domain is another entry) with `<erased>` in the
+   * inbox's allowlist history, even when no messages are left. The current
+   * allowlist entry stays: removing it, to block the sender, is the
+   * organization's separate choice (`removeAllowlistEntries`).
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
 }

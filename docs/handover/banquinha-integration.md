@@ -45,7 +45,7 @@ never restates its types. Background: ADR 0004 (the binding), ADR 0006
 | Inboxes | `isAddressAvailable`, `createInbox`, `getInbox`, `listInboxes`, `getInboxStatus`, `deleteInbox` | Create with a `purpose` (required) and an optional `retentionDays` (7 to 730, default 90). Explain `address_unavailable` by its reason. Show `needsHuman` from `getInboxStatus`. After `deleteInbox`, show the inbox as deleting until `getInbox` returns `purgedAt`; that is the organization's proof of deletion. |
 | Senders | `getSenderPolicy`, `addAllowlistEntries`, `removeAllowlistEntries`, `listQuarantine` | New inboxes accept only allowlisted senders; everything else is quarantined. Adding a sender to the allowlist is the only way to release that sender's quarantined mail (ADR 0007); there is no per-message release. Quarantine listings show metadata only. Never render quarantined content. |
 | Agent access | `createPrincipal`, `issueCredential`, `setGrant`, `revokeCredential`, `deletePrincipal` | The token in `issueCredential`'s reply appears **once**: show it once, never store or log it. Revoke on request, and when a principal is deleted. |
-| Data-subject requests | `findMessages`, `eraseMessages` | Owners and admins only, never while impersonating (the service refuses otherwise). `findMessages` returns metadata only. `eraseMessages` takes at most 500 ids or one sender per call and pages with `more`; it returns each erased message's readers for Art. 19. On `unavailable`, repeat the call. For raw copies of messages, the organization asks support, which follows the [access-copy runbook](../runbooks/access-copy.md). |
+| Data-subject requests | `findMessages`, `eraseMessages` | Owners and admins only, never while impersonating (the service refuses otherwise). `findMessages` returns metadata only. `eraseMessages` takes at most 500 ids or one sender per call and pages with `more`; it returns each erased message's readers for Art. 19. By sender, it also replaces that exact address with `<erased>` in the allowlist history and returns how many entries it replaced (`allowlistEntriesErased`, 0 on later calls); the current allowlist entry stays, so offer removing it (`removeAllowlistEntries`) as the organization's separate choice. On `unavailable`, repeat the call. For raw copies of messages, the organization asks support, which follows the [access-copy runbook](../runbooks/access-copy.md). |
 
 **Can follow after go-live:** `updateInbox` (changing purpose or retention),
 `pauseInbox`/`resumeInbox`, `setPolicyMode`, `rotateCredential`,
@@ -80,6 +80,10 @@ each of these passes through Banquinha's own UI:
    (`https://agent-inbox.quickcloud.dev`). Revoke it; the next read is refused.
 5. `findMessages` for a sender lists its messages; `eraseMessages` for one of
    them removes it, and `findMessages` no longer lists it.
+   Then allowlist a sender, deliver one of their messages and erase by that
+   sender: `allowlistEntriesErased` is at least 1, `findMessages` lists
+   nothing for them, and `getSenderPolicy` still shows them on the
+   allowlist.
 6. A user with role `member` or `viewer`, and any impersonated session, is
    refused the data-subject methods and the writes.
 7. Delete the inbox; the UI shows it deleting, then purged (`purgedAt`)

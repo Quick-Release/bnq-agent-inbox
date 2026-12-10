@@ -4,7 +4,7 @@
  * interface to it. Stubs come from the scheduled run's quarantine expiry, so
  * time moves through its clock as in the retention tests.
  */
-import { createScheduledController, env, introspectWorkflowInstance, runDurableObjectAlarm } from "cloudflare:test";
+import { createScheduledController, env, introspectWorkflowInstance, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { EraseMessagesInputV1, FindMessagesInputV1, ProvisioningContextV1 } from "../src/contract/provisioning.ts";
@@ -70,12 +70,18 @@ interface LedgerRow {
   readonly inbox_id: string;
   readonly kind: string;
   readonly message_ids: string;
+  readonly entries: string;
 }
 
 /** The inbox's erasure-ledger rows, oldest first, every column but the row id. */
 const ledgerOf = async (inboxId: string) =>
-  (await env.CONTROL.prepare("SELECT at, organization_id, inbox_id, kind, message_ids FROM erasure_ledger WHERE inbox_id = ? ORDER BY id")
+  (await env.CONTROL.prepare("SELECT at, organization_id, inbox_id, kind, message_ids, entries FROM erasure_ledger WHERE inbox_id = ? ORDER BY id")
     .bind(inboxId).all<LedgerRow>()).results;
+
+/** The inbox's erasure-ledger entries, oldest first: kind, message ids and allowlist-history entries. */
+const ledgerContentsOf = async (inboxId: string) =>
+  (await ledgerOf(inboxId)).map(({ kind, message_ids, entries }) =>
+    ({ kind, messageIds: JSON.parse(message_ids) as unknown, entries: JSON.parse(entries) as unknown }));
 
 /** One message of each kind, oldest first: a stub and a quarantined message from `STRANGER`, then a delivered one from `SENDER`. */
 const oneOfEachKind = async (inbox: Awaited<ReturnType<typeof erasableInbox>>) => {
@@ -137,7 +143,7 @@ describe("eraseMessages by id", () => {
     const erased = ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, messageIds: [delivered, quarantined, stub, unknown, delivered] }));
 
     expect(erased).toEqual({
-      ok: true, erased: 3, skipped: 1, more: false,
+      ok: true, erased: 3, skipped: 1, more: false, allowlistEntriesErased: 0,
       readers: [{ messageId: delivered, principalId: reader.principalId, firstAt: expect.any(Number), lastAt: expect.any(Number) }],
     });
     expect(erased.readers[0]!.firstAt).toBeLessThanOrEqual(erased.readers[0]!.lastAt);
@@ -154,7 +160,7 @@ describe("eraseMessages by id", () => {
     // Ids only: no sender, subject or reader; an unknown id is not recorded.
     const [entry, ...rest] = await ledgerOf(inbox.id);
     expect(rest).toEqual([]);
-    expect(entry).toEqual({ at: expect.any(Number), organization_id: inbox.org.organizationId, inbox_id: inbox.id, kind: "message", message_ids: expect.any(String) });
+    expect(entry).toEqual({ at: expect.any(Number), organization_id: inbox.org.organizationId, inbox_id: inbox.id, kind: "message", message_ids: expect.any(String), entries: "[]" });
     expect(JSON.parse(entry!.message_ids).sort()).toEqual([delivered, quarantined, stub].sort());
     expect(entry!.at).toBeGreaterThanOrEqual(before);
   });
@@ -257,8 +263,8 @@ describe("the erasure audit", () => {
       .entries.filter(({ method }) => method === "findMessages" || method === "eraseMessages");
     expect(entries.map(({ method, outcome, targetType, details }) => ({ method, outcome, targetType, details }))).toEqual([
       { method: "findMessages", outcome: "forbidden", targetType: null, details: null },
-      { method: "eraseMessages", outcome: "ok", targetType: "inbox", details: { by: "ids", requested: 2, erased: 0, skipped: 2, readers: 0, more: false } },
-      { method: "eraseMessages", outcome: "ok", targetType: "inbox", details: { by: "sender", erased: 1, skipped: 0, readers: 0, more: false } },
+      { method: "eraseMessages", outcome: "ok", targetType: "inbox", details: { by: "ids", requested: 2, erased: 0, skipped: 2, readers: 0, more: false, allowlistEntriesErased: 0 } },
+      { method: "eraseMessages", outcome: "ok", targetType: "inbox", details: { by: "sender", erased: 1, skipped: 0, readers: 0, more: false, allowlistEntriesErased: 1 } },
       { method: "findMessages", outcome: "ok", targetType: "inbox", details: { limit: 10, found: 1 } },
     ]);
     expect(JSON.stringify(entries)).not.toContain("@");
@@ -301,10 +307,18 @@ describe("repeating an erasure", () => {
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, messageIds: [id] }))).toMatchObject({ erased: 1, skipped: 0 });
 
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, messageIds: [id] })))
-      .toEqual({ ok: true, erased: 0, skipped: 1, readers: [], more: false });
+      .toEqual({ ok: true, erased: 0, skipped: 1, readers: [], more: false, allowlistEntriesErased: 0 });
+    // The first by-sender call still erases the sender from the allowlist history.
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
-      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false });
-    expect((await ledgerOf(inbox.id)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([[id]]);
+      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false, allowlistEntriesErased: 1 });
+    const [{ id: changeId }] = await policyHistoryOf(inbox.id) as [PolicyHistoryRow];
+    expect(await ledgerContentsOf(inbox.id)).toEqual([
+      { kind: "message", messageIds: [id], entries: [] },
+      { kind: "allowlist", messageIds: [], entries: [[changeId, 0]] },
+    ]);
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
+      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false, allowlistEntriesErased: 0 });
+    expect(await ledgerOf(inbox.id)).toHaveLength(2);
     expect(await inbox.org.getInboxStatus(inbox.id)).toMatchObject({ delivered: { messages: 0, bytes: 0 } });
   });
 });
@@ -335,8 +349,14 @@ describe("paging", () => {
       .toEqual([sent[500]]);
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toMatchObject({ erased: 1, more: false });
 
-    // A by-sender erasure stores the ids it resolved to, one entry per call.
-    expect((await ledgerOf(inbox.id)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([sent.slice(0, 500), [sent[500]]]);
+    // A by-sender erasure stores the ids it resolved to, one entry per call;
+    // the allowlist history is erased by the first call.
+    const [{ id: changeId }] = await policyHistoryOf(inbox.id) as [PolicyHistoryRow];
+    expect(await ledgerContentsOf(inbox.id)).toEqual([
+      { kind: "message", messageIds: sent.slice(0, 500), entries: [] },
+      { kind: "allowlist", messageIds: [], entries: [[changeId, 0]] },
+      { kind: "message", messageIds: [sent[500]], entries: [] },
+    ]);
   }, 120_000);
 });
 
@@ -354,19 +374,121 @@ describe("a failed ledger write", () => {
     expect(failed).toEqual({ ok: false, error: { code: "unavailable", message: "temporarily unavailable; retry" } });
     // Erased all the same: live storage never waits on the ledger.
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages).toEqual([]);
+    const [{ id: changeId, change }] = await policyHistoryOf(inbox.id) as [PolicyHistoryRow];
+    expect(change).toEqual({ kind: "add", entries: ["<erased>"] });
     expect(await ledgerOf(inbox.id)).toEqual([]);
 
     // The by-sender retry resolves to nothing, yet records what the first call
-    // erased and returns its readers, whose access records went with the mail.
+    // erased and returns its readers, whose access records went with the mail;
+    // the allowlist entry it erased waited too, and the count is this call's.
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toEqual({
-      ok: true, erased: 0, skipped: 0, more: false,
+      ok: true, erased: 0, skipped: 0, more: false, allowlistEntriesErased: 0,
       readers: [{ messageId: id, principalId: reader.principalId, firstAt: expect.any(Number), lastAt: expect.any(Number) }],
     });
-    expect((await ledgerOf(inbox.id)).map(({ message_ids }) => JSON.parse(message_ids))).toEqual([[id]]);
+    expect(await ledgerContentsOf(inbox.id)).toEqual([
+      { kind: "message", messageIds: [id], entries: [] },
+      { kind: "allowlist", messageIds: [], entries: [[changeId, 0]] },
+    ]);
+    // Pairs, never the address.
+    expect(JSON.stringify(await ledgerOf(inbox.id))).not.toContain("@");
     // Once recorded, never again, and its readers are not returned again.
     expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
-      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false });
-    expect(await ledgerOf(inbox.id)).toHaveLength(1);
+      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false, allowlistEntriesErased: 0 });
+    expect(await ledgerOf(inbox.id)).toHaveLength(2);
+  });
+});
+
+interface PolicyHistoryRow {
+  readonly id: number;
+  readonly actor_user_id: string;
+  readonly request_id: string;
+  readonly changed_at: number;
+  readonly change: unknown;
+}
+
+/** The inbox's allowlist history, oldest first: there is no method that reads it. */
+const policyHistoryOf = (inboxId: string) =>
+  runInDurableObject(env.INBOX.getByName(inboxId), (_instance, state) =>
+    state.storage.sql.exec<Record<string, string | number>>(
+      "SELECT id, actor_user_id, request_id, changed_at, change FROM sender_policy_changes ORDER BY id",
+    ).toArray().map((row): PolicyHistoryRow => ({
+      id: Number(row.id), actor_user_id: String(row.actor_user_id), request_id: String(row.request_id),
+      changed_at: Number(row.changed_at), change: JSON.parse(String(row.change)),
+    })));
+
+describe("eraseMessages by sender and the allowlist history", () => {
+  it("replaces that exact address with <erased> in place, keeps the rest of each row and the current entry", async () => {
+    const inbox = await erasableInbox();
+    const tagged = SENDER.replace("@", "+tag@");
+    const domain = SENDER.slice(SENDER.indexOf("@") + 1);
+    ok(await inbox.org.addAllowlistEntries(inbox.id, ["Zed@outside.test", tagged.toUpperCase(), domain]));
+    ok(await inbox.org.removeAllowlistEntries(inbox.id, [SENDER, "zed@outside.test"]));
+    ok(await inbox.org.addAllowlistEntries(inbox.id, [SENDER]));
+    ok(await inbox.org.setPolicyMode(inbox.id, "any_authenticated"));
+    const before = await policyHistoryOf(inbox.id);
+    expect(before.map(({ change }) => change)).toEqual([
+      { kind: "add", entries: [SENDER] },
+      { kind: "add", entries: [domain, tagged, "zed@outside.test"] },
+      { kind: "remove", entries: [SENDER, "zed@outside.test"] },
+      { kind: "add", entries: [SENDER] },
+      { kind: "set_mode", from: "allowlist", to: "any_authenticated" },
+    ]);
+
+    // The sender has no messages: the history is redacted all the same, case ignored.
+    const erased = ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: ` ${SENDER.toUpperCase()} ` }));
+
+    expect(erased).toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false, allowlistEntriesErased: 3 });
+    const after = await policyHistoryOf(inbox.id);
+    expect(after).toEqual(before.map((row, index) => ({
+      ...row,
+      change: [
+        { kind: "add", entries: ["<erased>"] },
+        { kind: "add", entries: [domain, tagged, "zed@outside.test"] },
+        { kind: "remove", entries: ["<erased>", "zed@outside.test"] },
+        { kind: "add", entries: ["<erased>"] },
+        { kind: "set_mode", from: "allowlist", to: "any_authenticated" },
+      ][index],
+    })));
+    // Blocking the sender is the organization's separate choice.
+    expect(ok(await inbox.org.getSenderPolicy(inbox.id))).toMatchObject({ allowlist: expect.arrayContaining([SENDER]) });
+
+    // Idempotent: nothing left to redact.
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER })))
+      .toEqual({ ok: true, erased: 0, skipped: 0, readers: [], more: false, allowlistEntriesErased: 0 });
+    expect(await policyHistoryOf(inbox.id)).toEqual(after);
+  });
+
+  it("is re-applied from the ledger's pairs after a restore brings the history back", async () => {
+    const inbox = await erasableInbox();
+    ok(await inbox.org.addAllowlistEntries(inbox.id, ["other@outside.test"]));
+    const original = await policyHistoryOf(inbox.id);
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, sender: SENDER }))).toMatchObject({ allowlistEntriesErased: 1 });
+    const erasedHistory = await policyHistoryOf(inbox.id);
+    const [entry] = await ledgerContentsOf(inbox.id);
+    expect(entry).toMatchObject({ kind: "allowlist" });
+    // A point-in-time restore of the object can't run here: put the old history back by hand.
+    await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => {
+      for (const { id, change } of original) {
+        state.storage.sql.exec("UPDATE sender_policy_changes SET change = ? WHERE id = ?", JSON.stringify(change), id);
+      }
+    });
+    expect(await policyHistoryOf(inbox.id)).toEqual(original);
+
+    const stub = inboxStub(env, inbox.id);
+    expect(await stub.redactPolicyEntries(entry!.entries as [number, number][])).toBe(1);
+
+    expect(await policyHistoryOf(inbox.id)).toEqual(erasedHistory);
+    // Idempotent, and a pair naming no entry changes nothing.
+    expect(await stub.redactPolicyEntries([...entry!.entries as [number, number][], [9_999, 0], [erasedHistory[1]!.id, 5]])).toBe(0);
+    expect(await policyHistoryOf(inbox.id)).toEqual(erasedHistory);
+  });
+
+  it("never redacts on an erasure by ids", async () => {
+    const inbox = await erasableInbox();
+    const id = await deliverRaw(inbox.address, plainMail(inbox.address, "Jane", "Body"));
+    expect(ok(await inbox.erasure.eraseMessages({ inboxId: inbox.id, messageIds: [id] })))
+      .toEqual({ ok: true, erased: 1, skipped: 0, readers: [], more: false, allowlistEntriesErased: 0 });
+    expect((await policyHistoryOf(inbox.id)).map(({ change }) => change)).toEqual([{ kind: "add", entries: [SENDER] }]);
   });
 });
 

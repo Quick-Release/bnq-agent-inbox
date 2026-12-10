@@ -3,8 +3,8 @@
 Cloudflare keeps 30 days of point-in-time recovery for D1 (Time Travel) and
 for each Durable Object, and neither can be turned off. A restore brings back
 whatever was erased or purged since the restore point. The erasure ledger
-(`erasure_ledger` in D1, ADR 0010) lists every erasure and every inbox purge
-by id, for 60 days, so a restore can be followed by removing the same data
+(`erasure_ledger` in D1, ADR 0010) lists every erasure, every inbox purge and
+every sender erased from an allowlist history, by id, for 60 days, so a restore can be followed by removing the same data
 again. These rules come from ADR 0010:
 
 1. **Export the ledger before any D1 restore.** The ledger lives in D1, so a
@@ -49,7 +49,7 @@ Run every command on `skeleton` first.
 
    ```sh
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
-     --command "SELECT at, organization_id, inbox_id, kind, message_ids FROM erasure_ledger ORDER BY id" \
+     --command "SELECT at, organization_id, inbox_id, kind, message_ids, entries FROM erasure_ledger ORDER BY id" \
      > ledger-export.json
    ```
 
@@ -68,13 +68,14 @@ Run every command on `skeleton` first.
    ```sh
    SINCE=<restore point in epoch milliseconds>
    jq -r --argjson since "$SINCE" '.[0].results[] | select(.at >= $since)
-     | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027);"' \
+     | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027, \u0027\(.entries)\u0027);"' \
      ledger-export.json > ledger-reapply.sql
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --file ledger-reapply.sql
    ```
 
    (`\u0027` is a single quote, kept out of the shell's quoting.) The values
-   are ids, entry kinds and JSON arrays of UUIDs, so none holds a quote;
+   are ids, entry kinds, JSON arrays of UUIDs and JSON arrays of
+   `[changeId, position]` number pairs, so none holds a quote;
    read `ledger-reapply.sql` before running it anyway.
 
 5. **Re-apply each `inbox` entry** from step 4 (rule 2), straight after the
@@ -126,9 +127,10 @@ Run every command on `skeleton` first.
      orphaned raw mail step of the scheduled run deletes (after its 14 days);
      no Workflow run sweeps the prefix again. Keep the gap short.
 
-6. **`message` entries need nothing in D1:** messages live in their inbox's
-   Durable Object, which a D1 restore does not touch. Step 4 kept their ids
-   in the ledger for any later Durable Object restore.
+6. **`message` and `allowlist` entries need nothing in D1:** messages and
+   the allowlist history live in their inbox's Durable Object, which a D1
+   restore does not touch. Step 4 kept them in the ledger for any later
+   Durable Object restore.
 
 7. **Let the scheduled run catch up.** Control audit rows, dead letters,
    ledger entries past their periods, and principals and credentials due for
@@ -152,7 +154,10 @@ uses the storage API from inside the object
 (`ctx.storage.getBookmarkForTime()` and
 `ctx.storage.onNextSessionRestoreBookmark()`), and `InboxDO` exposes no such
 method. Restoring an inbox means a reviewed change that adds one, deployed
-for the purpose. That change and the restore must follow these rules:
+for the purpose. That change also carries a call to the object's
+`redactPolicyEntries(pairs)` for step 3; it has no provisioning method, so
+Banquinha cannot call it. That change and the restore must follow these
+rules:
 
 1. **Never restore the Durable Object of a purged inbox** (rule 3). Before
    anything else:
@@ -183,11 +188,29 @@ for the purpose. That change and the restore must follow these rules:
    path. Ids already gone are counted as `skipped`. Each call writes a new
    ledger entry, which is harmless.
 
-3. **R2 is not restored** (it has no versioning), so a restored message whose
+3. **Re-apply the inbox's `allowlist` entries** written at or after the
+   restore point (rule 2). A by-sender erasure replaced the sender's address
+   with `<erased>` in the allowlist history; the restore brought the address
+   back, and step 2's erasure by ids does not touch the history.
+
+   ```sql
+   SELECT at, entries FROM erasure_ledger
+     WHERE inbox_id = '<inboxId>' AND kind = 'allowlist' AND at >= <restore point in epoch milliseconds>
+     ORDER BY at;
+   ```
+
+   Concatenate the `entries` arrays (each a `[changeId, position]` pair) and
+   pass them, through the reviewed change, to the restored object's
+   `redactPolicyEntries(pairs)`. It returns how many entries it erased again;
+   a pair already erased, or naming no entry, counts 0. It writes no ledger
+   entry: the ones read here stay. The current allowlist is not touched, as
+   the erasure never touched it.
+
+4. **R2 is not restored** (it has no versioning), so a restored message whose
    raw mail was deleted has a row and no content (what agents see for it is
    untested). Step 2 or retention removes the row.
 
-4. **Mail past its retention period comes back** too; the inbox's next
+5. **Mail past its retention period comes back** too; the inbox's next
    maintenance call deletes it again.
 
 If both D1 and a Durable Object are restored, do D1 first (all of the

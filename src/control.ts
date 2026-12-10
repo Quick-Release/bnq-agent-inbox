@@ -396,7 +396,7 @@ export const markInboxPurged = (inboxId: string, organizationId: string, prefix:
         WHERE id = ${inboxId} AND status = 'deleted' AND purged_at IS NULL RETURNING id`,
       // Each `onlyIfChanged` reads the statement before it: the ledger entry
       // follows the UPDATE, the audit row follows the ledger entry.
-      erasureInsert(d1, { at: now, organizationId, inboxId, kind: "inbox", messageIds: [] }, true),
+      erasureInsert(d1, { at: now, organizationId, inboxId, kind: "inbox" }, true),
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;

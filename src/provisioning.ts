@@ -84,7 +84,8 @@ import {
   pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
 import type { Env, RetentionLimits } from "./env.ts";
-import { recordErasure } from "./erasure-ledger.ts";
+import { recordErasures } from "./erasure-ledger.ts";
+import type { PolicyEntryRef } from "./inbox-erasure.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
@@ -589,12 +590,13 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   }
 
   /**
-   * Erases by ids or by sender, at most `ERASE_BATCH` per call (ADR 0010),
-   * then records the erased ids in the erasure ledger. A failed ledger write
-   * answers `unavailable`: the repeated call erases nothing more, writes the
-   * ids the Durable Object still holds as unrecorded and returns their
-   * readers. The audit holds
-   * counts, never the sender.
+   * Erases by ids or by sender, at most `ERASE_BATCH` per call (ADR 0010);
+   * by sender, also erases that address from the allowlist history. Then
+   * records the erased ids (`message`) and history entries (`allowlist`) in
+   * the erasure ledger, in one batch. A failed ledger write answers
+   * `unavailable`: the repeated call erases nothing more, writes what the
+   * Durable Object still holds as unrecorded and returns the ids' readers.
+   * The audit holds counts, never the sender.
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>> {
     return this.#call("eraseMessages", ctx, input, decodeStrict(EraseMessagesInput), async ({ ctx, input, note }) => {
@@ -605,17 +607,21 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = targetDetails;
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
-      const { erased, skipped, more, readers, unrecorded, quota } =
+      const { erased, skipped, more, readers, unrecorded, allowlistEntriesErased, quota, ...rest } =
         await inbox.stub.eraseMessages(target, ERASE_BATCH, this.env.INGESTION_LIMITS.storageQuota);
-      note.details = { ...targetDetails, erased, skipped, readers: readers.length, more };
-      if (unrecorded.length > 0) {
-        await this.#control(recordErasure({
-          at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId, kind: "message", messageIds: unrecorded,
-        }));
-        await inbox.stub.erasuresRecorded(unrecorded);
+      // The RPC stub's type widens each pair to an array; the object returns pairs.
+      const unrecordedPolicyEntries = rest.unrecordedPolicyEntries as ReadonlyArray<PolicyEntryRef>;
+      note.details = { ...targetDetails, erased, skipped, readers: readers.length, more, allowlistEntriesErased };
+      if (unrecorded.length > 0 || unrecordedPolicyEntries.length > 0) {
+        const entry = { at: Date.now(), organizationId: ctx.organizationId, inboxId: input.inboxId };
+        await this.#control(recordErasures([
+          ...unrecorded.length > 0 ? [{ ...entry, kind: "message", messageIds: unrecorded } as const] : [],
+          ...unrecordedPolicyEntries.length > 0 ? [{ ...entry, kind: "allowlist", entries: unrecordedPolicyEntries } as const] : [],
+        ]));
+        await inbox.stub.erasuresRecorded(unrecorded, unrecordedPolicyEntries);
       }
       await publishInboxQuota(this.env.CONTROL, input.inboxId, inbox.quotaRevision, quota);
-      return { ok: true, erased, skipped, readers, more };
+      return { ok: true, erased, skipped, readers, more, allowlistEntriesErased };
     });
   }
 

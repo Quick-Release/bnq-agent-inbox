@@ -141,8 +141,9 @@ Facts the implementation added that matter for the DPA:
   their audit row, and inbox methods record the address's local part; those
   rows stay their full control-audit period.
 - **The allowlist change history keeps the entries** (addresses or domains)
-  as long as the inbox lives; only the acting user's id is removed after the
-  period above.
+  as long as the inbox lives, except that an erasure by sender replaces that
+  exact address with `<erased>`; only the acting user's id is removed after
+  the period above.
 - **Address local parts are kept forever** as tombstones, so an address is
   never handed to another inbox (ADR 0001, ADR 0005). A local part can be a
   person's name. **(working position: lawyer/DPO to confirm)**
@@ -227,15 +228,19 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   principal, first and last read) for Art. 19, captured before they are
   deleted.
 - **What erasure does not reach:** mentions of the person in other messages
-  or decisions; the sender's address in the allowlist or its change history;
+  or decisions; the sender's address in the current allowlist (the
+  organization removes it, as a separate choice; an erasure by sender
+  replaces it with `<erased>` in the allowlist's change history, matched
+  exactly, case ignored, so a `+tag` address or a domain entry stays);
   dead letters (up to their 14 days); orphaned raw mail (up to its 14 days;
   `findMessages` cannot see it); Workers Logs and Email Routing analytics
   (see below).
 - **The erasure ledger** records the erased message ids (never an address; a
-  by-sender erasure stores the ids it resolved to) after the inbox's
+  by-sender erasure stores the ids it resolved to) and the allowlist-history
+  entries it replaced (as change id and position pairs) after the inbox's
   transaction commits. If that write fails the call answers `unavailable`
-  and Banquinha repeats it; the inbox keeps the unrecorded ids until the
-  ledger has them. The ledger is kept 60 days, longer than the recovery lag,
+  and Banquinha repeats it; the inbox keeps the unrecorded ids and pairs
+  until the ledger has them. The ledger is kept 60 days, longer than the recovery lag,
   and is re-applied after any restore:
   [point-in-time restore runbook](../runbooks/point-in-time-restore.md).
 - **Access requests:** `findMessages` tells the organization what is held.
