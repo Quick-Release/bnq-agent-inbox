@@ -94,9 +94,9 @@ pinned version.
    repository (it is public):
 
    ```sh
-   DIR=<a new directory outside the repository>
+   DIR='<a new directory outside the repository>'
    mkdir -m 700 "$DIR"
-   getfacl "$DIR" | grep default   # must print nothing
+   getfacl -p "$DIR" | grep '^default:'   # must print nothing
    for id in "${IDS[@]}"; do
      out="$DIR/$id.eml"
      if npx wrangler r2 object get "bnq-agent-inbox-<stage>-mail/$INBOX/$id/raw.eml" \
@@ -105,7 +105,7 @@ pinned version.
      elif grep -q 'The specified key does not exist' "$DIR/wrangler.log"; then
        rm -f "$out"; echo "not held $id"
      else
-       rm -f "$out"; echo "FAILED $id: read $DIR/wrangler.log, then retry"; break
+       rm -f "$out"; echo "FAILED $id, then retry:"; cat "$DIR/wrangler.log"; break
      fi
    done
    rm -f "$DIR/wrangler.log"
@@ -174,7 +174,7 @@ checked with a small page size. The hand-over was not exercised.
    ```sh
    REPO="$PWD"   # the repository root, after npm ci
    WORK="$(mktemp -d)"; cd "$WORK"; umask 077
-   getfacl "$WORK" | grep default   # must print nothing
+   getfacl -p "$WORK" | grep '^default:'   # must print nothing
    printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" > token.h
    BUCKET=bnq-agent-inbox-<stage>-mail
    R2="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/$BUCKET/objects"

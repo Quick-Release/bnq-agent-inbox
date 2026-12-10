@@ -33,12 +33,12 @@ purpose. Run every command on `skeleton` first.
   [cloudflare-credentials.md](../agents/cloudflare-credentials.md): for a D1
   restore, `--account "D1 Read" --account "D1 Write"`, a few hours at most.
   Optionally add `--account "Workers Observability Read"`, to check step 7
-  in Workers Logs. Export `CLOUDFLARE_ACCOUNT_ID` before the mint and run it
-  with `set -o pipefail`, then check `test -n "$CLOUDFLARE_API_TOKEN"` once
-  it is set, as in [offboarding.md](offboarding.md) step C1: a failed mint
-  otherwise stores an empty token. Set `CLOUDFLARE_API_TOKEN` and
-  `CLOUDFLARE_ACCOUNT_ID` from Sigillo in the shell you run Wrangler from.
-  Revoke the token when done.
+  in Workers Logs. As in [offboarding.md](offboarding.md) step C1: export
+  `CLOUDFLARE_ACCOUNT_ID` from Sigillo first, run the mint with
+  `set -o pipefail`, then set `CLOUDFLARE_API_TOKEN` from Sigillo and check
+  `test -n "$CLOUDFLARE_API_TOKEN"`; a failed mint otherwise stores an
+  empty token. Do this in the shell you run Wrangler from. Revoke the token
+  when done.
 - Work in a new, empty directory outside the repository (it is public), and
   run the commands below from it; delete it when the restore is finished:
   the exports hold organization, inbox and message ids.

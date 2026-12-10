@@ -311,10 +311,9 @@ organization offboarded since the restore point, from the support record.
 ## F. Written confirmation
 
 Send it to the organization's owner (or the contact in the DPA), from
-outside `bnq.pt`, by the deadline, in Portuguese: the DPA's Portuguese
-version prevails (its Clause A8). Add the English text below it if the
-organization works in English. Fill in both from the support record and
-steps C–E. Dates in Portuguese are written `<dia> de <mês> de <ano>`.
+outside `bnq.pt`, by the deadline, in Portuguese, the language the DPA is
+signed in with English. Add the English text below it if the organization
+works in English. Fill in from the support record and steps C–E. Dates in Portuguese are written `<dia> de <mês> de <ano>`.
 
 ### English
 
@@ -382,7 +381,7 @@ faz-se primeiro lá. Os termos são os do [acordo de subcontratação](../handov
 > - **Cópias de recuperação:** as cópias de recuperação das nossas bases de
 >   dados na Cloudflare ainda contêm os seus dados até
 >   `<data do apagamento + 30 dias>`. Nunca as lemos e, se repusermos a partir
->   delas, o apagamento é aplicado primeiro. Os registos de pedidos e de
+>   delas, o apagamento volta primeiro a ser aplicado. Os registos de pedidos e de
 >   encaminhamento de correio da Cloudflare expiraram por si, o mais tardar,
 >   em `<data do apagamento + 31 dias>`.
 >
