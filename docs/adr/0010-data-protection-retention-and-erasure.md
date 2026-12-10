@@ -17,14 +17,29 @@ cannot be turned off, and Workers Logs are stored globally with no delete.
 ## Decision
 
 **Roles (lawyer/DPO).** Each organization is the controller of its inboxes'
-mail, its agents' decisions and the access records. Quick-Release is its
-processor, and controller only of its own service data (operational logs, the
-failed-authentication IP block list, abuse handling). Cloudflare is
-Quick-Release's sub-processor. If Banquinha turns out to be a separate legal
-entity, it is the processor and Quick-Release its sub-processor. Considered:
-joint controllership (Art. 26; we would answer data subjects) and
-Quick-Release as sole controller (contradicts organizations choosing purpose,
-access and duration).
+mail, its agents' decisions and the access records. The **Provider** is its
+processor, and controller only of its own service data (the
+failed-authentication IP block list, abuse handling). Cloudflare is the
+Provider's sub-processor. Considered: joint controllership (Art. 26; we would
+answer data subjects) and the Provider as sole controller (contradicts
+organizations choosing purpose, access and duration). (Amended 2026-12-10,
+#112, #114.) The Provider is one company, the one trading as GETQUICK, under
+its registered name: it signs with organizations, runs the service and holds
+the Cloudflare account. "Quick-Release" is only the GitHub organization's
+name and no party, and there is no Art. 28(4) chain through Banquinha.
+Cloudflare's invocation logs of the service (client IP, envelope addresses)
+are the organization's data, processed under its instruction, not the
+Provider's operational data.
+
+**Standing rule: no use of mail of our own.** (Amended 2026-12-10, #112 A1.)
+The Provider never uses mail content for purposes of its own: no analytics,
+no training, no cross-organization signals. It never runs, selects or pays
+for an LLM that reads mail; an LLM an agent uses is the organization's
+choice, its own processor or a controller in its own right, never our
+sub-processor. Breaking either part of this rule needs **a new ADR and a
+sub-processor notice to every organization first**, before any mail is used
+that way. Considered: leaving it to the DPA alone (a feature could cross the
+line without anyone reading the contract).
 
 **Mail retention is the organization's choice, within bounds.** Each inbox has
 a retention period (`retentionDays`, optional on `createInbox`, changeable
@@ -91,8 +106,9 @@ claimed only after a live check on the test stage passes. It passed on
 2026-12-09 (#70; findings in feature 12).
 
 **Residency (lawyer/DPO).** EU storage for every store we choose (ADR 0002),
-processing anywhere under Cloudflare's SCCs and Data Privacy Framework
-certification. No Regional Services or Customer Metadata Boundary (Enterprise;
+processing anywhere under Cloudflare's Data Privacy Framework certification,
+with its automatic fallback to the SCCs (amended 2026-12-10, #114: "stored in
+the EU; may be processed outside the EEA, including in the USA"). No Regional Services or Customer Metadata Boundary (Enterprise;
 Regional Services does not apply to Email Routing). Workers Logs are the one
 store not bound to the EU: global, up to 7 days, disclosed. Watch the appeal
 C-703/25 P.
@@ -112,7 +128,7 @@ Durable Objects) and full decision metadata in `findMessages` (unbounded per
 message).
 
 **Contracts.** The repo keeps a processing facts sheet that the lawyer turns
-into Banquinha's Art. 28 DPA annex and Quick-Release's two Art. 30 records
+into the Art. 28 DPA's annexes and the Provider's two Art. 30 records
 (processor and controller): data, subjects, sub-processors (changes passed on
 within 2 days, 7 days to object), transfer basis, every period above, the
 30-day recovery lag, deletion at the end, breach notice to the organization
@@ -159,8 +175,9 @@ run, and a missing state would have none).
 
 ## Consequences
 
-- An organization-level offboarding purge is promised in the DPA and built
-  before the first organization leaves.
+- An organization's offboarding (return on request, deletion within 30 days,
+  written confirmation) is a runbook, not code (amended 2026-12-10, #112 F3;
+  [offboarding](../runbooks/offboarding.md)).
 - Spike 0008 is superseded: its log questions were answered by spike 0007,
   the wording assumes the worst case for point-in-time recovery, and the rest
   are settings we declare plus one read in the go-live checks.

@@ -5,7 +5,8 @@
 > ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84): research
 > #105–#110 for sections A–G, grillings #112–#114); counsel reviews them
 > after launch. The DPA and the Art. 30 records, outside this brief, are
-> #111, #115 and #116.
+> #111, #115 and #116. Sections D and E below state the positions as
+> decided and the questions left for counsel.
 
 The question list for the co-founders before the first client
 organization's mail is stored, and for the lawyer or DPO who reviews
@@ -137,61 +138,115 @@ recipients. Is that what Art. 19 needs from us?
 
 ## D. Residency and transfers
 
+**Decided** by the co-founders on 2026-12-09
+([Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114),
+from research #108 and #109). We go live as planned; no design change is
+forced. Counsel reviews after launch.
+
 **D1. EU storage, processing anywhere.** Every store we choose is created in
 Cloudflare's EU jurisdiction. Processing (the SMTP edge, the Worker, logs) can
-happen outside the EEA, under Cloudflare's DPA: the SCCs, and its EU–US Data
-Privacy Framework certification with the SCCs as fallback. We do not buy
-Regional Services or the Customer Metadata Boundary (Enterprise; Regional
-Services does not cover Email Routing anyway). Is this transfer basis and
-its wording acceptable? How should the pending appeal C-703/25 P against the
-DPF adequacy decision be handled in the terms?
+happen outside the EEA. All wording says **"stored in the EU; may be
+processed outside the EEA, including in the USA"**; nothing may imply that
+data never leaves the EU.
+
+- **Basis:** the DPA names the EU–US Data Privacy Framework first (Cloudflare,
+  Inc.'s certification, Art. 45), with Cloudflare's automatic fallback to the
+  SCCs (Module Three; Module Two for the Provider's own data).
+- **Our own fallback-and-watch clause:** if the DPF decision is suspended or
+  annulled, or Cloudflare's certification lapses, we tell every organization
+  without undue delay and at the latest within **10 working days** of our
+  becoming aware, saying which basis now applies. The organization may then
+  suspend the transfers or terminate without penalty (as in SCC Clause 16),
+  with return on request and deletion within 30 days, as for a sub-processor
+  objection.
+- **Transfer impact assessment (SCC Clause 14):** not written now; written
+  only when the SCCs become the actual basis.
+- **The watch:** a monthly "DPF check" issue covers what can't be polled: the
+  appeal C-703/25 P, the Commission's answer to the EDPB's *Trump v.
+  Slaughter* letter of 31 July 2026, the DPF review due around October 2027,
+  and Cloudflare, Inc.'s entry on the DPF List (re-certification due
+  2027-09-15). Template: `docs/handover/dpf-notice.md`.
+- **Not bought:** Regional Services, the Data Localization Suite and the
+  Customer Metadata Boundary (Enterprise). None removes the transfer, and
+  Regional Services doesn't cover Email Routing.
+
+**D2. Workers Logs stored worldwide.** Accepted and disclosed: 7 days,
+stored anywhere in the world, no delete. We don't send logs to an EU store
+of our own, and we don't ask Cloudflare about the Customer Metadata Boundary:
+it needs Enterprise, and under it Workers Logs are not available outside the
+US region.
+
+**For counsel:**
+
+- **D-Q1.** Do the transfer basis and its wording hold?
+- **D-Q2** (new, #114). Is our fallback wording enough: notice within 10
+  working days if the DPF falls, and the suspend-or-terminate right?
+- **D-Q3** (new, #114). If Cloudflare, Inc.'s processing falls under
+  Art. 3(2) GDPR (2021/914 recital 7), do the SCCs still fit as the
+  fallback?
+
 _If changed:_ possibly an Enterprise plan or a different mail edge, a large
 change.
 
-**D2. Workers Logs stored globally.** Cloudflare's Workers Logs are the one
-store not bound to the EU: global, up to 7 days, no delete. See E1.
-
 ## E. The platform's own logs (the log position)
 
-**E1. What Cloudflare's invocation logs keep.** For every mail and every API
-request, Cloudflare's own invocation logs record the **client IP**, the
-**envelope sender and recipient**. They are kept 7 days, stored globally and cannot be deleted. Our own log events
-carry no addresses, IPs, subjects, bodies or search text, but the platform
-attaches the envelope addresses to them. Our position: these are
-Quick-Release's operational data (security and operations), kept 7 days and
-disclosed.
+**Decided** by the co-founders on 2026-12-09 (#114, after
+[Log minimisation](https://github.com/Quick-Release/bnq-agent-inbox/issues/86)).
+Counsel reviews after launch.
 
-The request's **query string**, which holds an agent's search text (`q`)
-and a sender filter (`from=`), is **not logged**
-([Log minimisation](https://github.com/Quick-Release/bnq-agent-inbox/issues/86),
-ADR 0011; built in #130, a setting at no cost to alerts), and Traces are
-pinned off. The client IP
-and envelope addresses stay: Cloudflare offers no way to drop them short of
-turning invocation logs off, which would blind two of our alerts.
+**E1. Invocation logs: the organization's data.** For every mail and every
+agent API request, Cloudflare's invocation logs record the **client IP**
+and the **envelope sender and recipient**, kept 7 days, stored worldwide, no
+delete. Our own log events carry no addresses, IPs, subjects, bodies or
+search text, but the platform attaches the envelope addresses to them.
 
-Is keeping the client IP and envelope addresses for 7 days, disclosed,
-acceptable?
-_If not:_ after launch, we can move the agent API into a separate Worker
-without invocation logs. That removes the client IP from Workers Logs
-only: zone HTTP analytics and Security Events keep it 31 days, and the
-envelope addresses stay in the `email()` logs. Not a change before go-live
-([#114](https://github.com/Quick-Release/bnq-agent-inbox/issues/114), E1).
+- **Role:** these logs are **the organization's data**. The Provider
+  processes them as its processor, under its DPA instruction to run and
+  secure the service (Art. 32), as Cloudflare treats "Customer Logs". The
+  Provider doesn't control them: no Provider privacy notice and no Art. 21
+  objection route. The necessity argument rests on the organization's
+  informed choice of processor, so they are disclosed **before** it signs
+  (the organization notice). The balancing test for the Provider's own
+  service data excludes them and says why.
+- **Minimised:** the query string, which holds an agent's search text (`q`)
+  and sender filter (`from=`), is **never logged** on any stage, and Traces
+  are pinned off (ADR 0011; built in #130). Head sampling stays at 1: it is
+  not a privacy lever.
+- **Kept:** the client IP and envelope addresses. Cloudflare offers no way to
+  drop them short of turning invocation logs off, which would blind two of
+  our alerts.
+- **Fallback, only if counsel objects:** move the agent API into a separate
+  Worker without invocation logs. It removes the client IP from Workers Logs
+  only: zone HTTP analytics and Security Events keep it 31 days, and the
+  envelope addresses stay in the `email()` logs. So it is not a change
+  before go-live.
 
-**E2. Other platform stores we cannot turn off.** On our plan Cloudflare
-also keeps, and none of it can be configured:
+**E2. Other platform stores we can't turn off: disclosed.** All are named in
+the [facts sheet](processing-facts-sheet.md#the-platforms-own-copies) and
+the organization notice:
 
 - **Email Routing analytics** (31 days): per-message events with sender,
-  recipient, **subject**, message id and SPF/DKIM/DMARC results;
+  recipient, **subject**, message id and SPF/DKIM/DMARC results. Disclosure
+  is enough for subject lines: the notice warns that a subject can hold
+  special category data, and the DPIA input pack flags it;
 - **zone HTTP analytics** (31 days): the client IP and path of sampled agent
   API requests;
 - **Security Events** (31 days): the IP, path and query of any request a
-  security rule acted on or flagged;
+  security rule acted on or flagged. We don't try to keep it empty;
 - **Workers Issues occurrences** (7 days): request details of failed
-  invocations.
+  invocations;
+- **Network Data:** Cloudflare's own use of traffic data as a controller.
 
-The facts sheet lists only the first today
-([research note](https://github.com/Quick-Release/bnq-agent-inbox/blob/research/cloudflare-log-retention/docs/research/cloudflare-own-logs.md)).
-Is disclosing these enough?
+**For counsel:**
+
+- **E-Q1.** Is the client IP and the envelope addresses, kept 7 days as the
+  organization's data under its instruction and disclosed before signing,
+  acceptable? (_If not:_ the separate agent-API Worker above.)
+- **E-Q2** (new, #114). Is the service a "publicly available electronic communications
+  service" under ePrivacy Art. 6 (traffic data)?
+- **E-Q3** (new, #114). Is the service within NIS2's scope? We haven't checked; we think
+  it is likely outside it, and the balancing test records that.
+- **E-Q4.** Is disclosing the stores in E2 enough?
 
 ## F. Contract promises
 
