@@ -3,7 +3,7 @@
 Tradução para português europeu de
 [`organization-notice.md`](organization-notice.md), que é o texto de origem:
 uma alteração faz-se primeiro lá. A organização recebe o texto abaixo da linha,
-juntamente com o acordo de subcontratação (art. 28.º do RGPD), antes de ser
+juntamente com o [acordo de subcontratação](dpa.pt.md) (art. 28.º do RGPD), antes de ser
 criada a sua primeira caixa em `bnq.pt`.
 
 ---

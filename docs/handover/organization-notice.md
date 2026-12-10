@@ -10,7 +10,7 @@ Portuguese. The numbers are the service's as built (see the
 [processing facts sheet](../data-protection/processing-facts-sheet.md)) and
 change with it. Counsel's review (#87) may change a number; the notice follows.
 
-**Before the first inbox:** the organization has signed the Art. 28 DPA (#88).
+**Before the first inbox:** the organization has signed the Art. 28 DPA ([`dpa.md`](dpa.md); Portuguese: [`dpa.pt.md`](dpa.pt.md)).
 No inbox is created until it has.
 
 ---
