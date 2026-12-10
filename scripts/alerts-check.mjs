@@ -14,6 +14,9 @@
 //                     changes alerts.ts: Cloudflare refuses a query it cannot
 //                     type only when the deploy creates the Monitor, after the
 //                     rest of the stack has already changed (2026-12-09).
+//                     It checks every Monitor, also on a stage whose
+//                     `monitors` flag is off: `skeleton` deploys none (#131),
+//                     but its logs test a query before production gets it.
 //   history [hours]   Alert e-mails Cloudflare sent (default 12 h), addresses
 //                     and the account id redacted.
 //   sql '<query>'     One SQL API query; `{acct}` is replaced by the account id.

@@ -245,7 +245,9 @@ item links the decision ticket that settled how it is done. Steps on
       ([feature 13](../features/13-audit-and-observability.md#alerts-adr-0011-72)).
       The account's five-Monitor limit (#82): production gets all five,
       `skeleton` keeps Issues only, and a higher limit is asked for in
-      parallel.
+      parallel. Built in #131 (the `monitors` stage flag, a test summing
+      every stage's Monitors against `ACCOUNT_MONITOR_LIMIT`); `skeleton`
+      deployed with it off on 2026-12-10, and the account shows 0 Monitors.
 - [ ] DMARC failures under `p=quarantine`, DNS errors and several `From`
       addresses: what reaches the Worker (untested, spike 0004). Decided in
       #92: watched after go-live, not a gate.
@@ -400,3 +402,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-09 | Go-live map: the pilot organization and what it is told (#101) grilled and closed. Pilot chosen by criteria and named only privately; first inbox 30 days; allowlist and grant rules; [organization notice](../handover/organization-notice.md) written (English source, Portuguese copy), sent with the DPA; signed DPA (#88) before the first inbox. Open: the legal tasks (#87–#89) | (this commit) |
 | 2026-12-09 | Go-live map redrawn: counsel reviews after launch, so the co-founders decide the data-protection positions, the DPA and the Art. 30 records before it. #87–#89 replaced by research #105–#111 (all done, notes on `research/legal-*`), grillings #112–#114, the DPA #115 (also a grilling) and the Art. 30 task #116 | (this commit) |
 | 2026-12-10 | Log minimisation built (#130): `redactQueryString` on for both stages, Traces pinned off, head sampling 1, in `observability.ts` with a per-stage test; ADR 0011's counsel line reworded per #114 E1. Deployed to `skeleton`: live settings confirmed, a search's `q` and `from=` absent from Workers Logs | (this commit) |
+| 2026-12-10 | `skeleton` drops its Monitors (#131): a `monitors` stage flag (production on, `skeleton` off) through `stageMonitors`, Workers Issues kept on every stage; the per-stage limit test replaced by one that sums every stage's Monitors against `ACCOUNT_MONITOR_LIMIT`; feature 13's limit paragraph rewritten. Deployed to `skeleton` (plan: 5 Monitor deletes, all else noop); the account shows 0 custom-analytics policies and `skeleton`'s Issues policy is still on. Deploy token revoked | (this commit) |
