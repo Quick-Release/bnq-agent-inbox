@@ -111,13 +111,14 @@ purpose. Run every command on `skeleton` first.
    If `comm` prints nothing and the last command returns `entries`, the
    schema is current: go to step 4. Otherwise, for each name `comm`
    printed, oldest first, a reviewed step: read the migration file of that
-   name in `migrations/control/` (from a checkout of the deployed commit),
+   name in `migrations/control/` (from a checkout of the deployed commit;
+   the recorded name is the file name, `.sql` included),
    run it, and put back its exported record row so a later deploy does not
    run it a second time:
 
    ```sh
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote \
-     --file <checkout>/migrations/control/<name>.sql
+     --file <checkout>/migrations/control/<name>
    jq -r --arg name '<name>' 'def lit: if . == null then "NULL" elif type == "number" then tostring else "\u0027\(.)\u0027" end;
      .[0].results[] | select(.name == $name)
      | "INSERT INTO __alchemy_migrations (hash, created_at, name, applied_at) VALUES (\(.hash | lit), \(.created_at | lit), \(.name | lit), \(.applied_at | lit));"' \

@@ -9,7 +9,7 @@ interface Env {
 
 const METHODS = new Set([
   "createInbox", "getInbox", "listInboxes", "updateInbox", "isAddressAvailable", "getSenderPolicy",
-  "listQuarantine", "getInboxStatus", "pauseInbox", "resumeInbox", "deleteInbox", "setPolicyMode",
+  "listQuarantine", "findMessages", "eraseMessages", "getInboxStatus", "pauseInbox", "resumeInbox", "deleteInbox", "setPolicyMode",
   "addAllowlistEntries", "removeAllowlistEntries", "createPrincipal", "listPrincipals", "deletePrincipal",
   "issueCredential", "rotateCredential", "revokeCredential", "listCredentials", "setGrant", "removeGrant", "listGrants",
 ]);

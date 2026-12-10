@@ -1,5 +1,5 @@
 // Calls one provisioning method through the smoke caller Worker.
-// Needs SMOKE_CALLER_URL and AGENT_API_SMOKE_PROBE_KEY (injected by `sigillo run`).
+// Needs SMOKE_CALLER_URL and AGENT_API_SMOKE_PROBE_KEY (the key the caller was deployed with; README).
 export const ctx = () => ({
   schemaVersion: 1,
   organizationId: process.env.SMOKE_ORG ?? "smoke-org-agent-api",
