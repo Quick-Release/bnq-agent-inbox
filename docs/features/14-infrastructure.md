@@ -97,8 +97,7 @@ followed by a deploy; rolling it back is a PR that sets it to `false` and
 another deploy, which deletes the resource, and Alchemy then restores the
 catch-all to its state before Alchemy managed it (ADR 0003). The rule
 (`stageCatchAll` in `catch-all.ts`) keeps the logical id, name and props it
-had before the flag: an `alchemy plan` of `skeleton` on 2026-12-10 showed no
-changes, and with the flag briefly off it showed only `[CatchAll] delete`.
+had before the flag, so `skeleton` redeploys with no change to its catch-all.
 
 The stage's Sigillo env must supply `MAIL_ZONE_ID` (its mail zone) and
 `ALERT_EMAIL` (its alert address). The stack refuses to run without either.
