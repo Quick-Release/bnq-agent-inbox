@@ -9,9 +9,10 @@ import { describe, expect, it } from "vitest";
 import feedXml from "./fixtures/subprocessor-watch/feed.xml?raw";
 import professionalHtml from "./fixtures/subprocessor-watch/professional.html?raw";
 import servicesHtml from "./fixtures/subprocessor-watch/services.html?raw";
+import dpfTemplate from "../docs/handover/dpf-notice.md?raw";
 import noticeTemplate from "../docs/handover/subprocessor-notice.md?raw";
 import {
-  alertOf, baseline, check, dates, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runWatch, withAlert, WatchFailure,
+  alertOf, baseline, check, dates, DPF_NOTICE, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runBrokenWatch, runDpfCheck, runWatch, withAlert, WatchFailure,
   type ChangeEvent, type CheckResult, type FeedItem, type RawSnapshot, type Snapshot, type WatchState,
 } from "../scripts/subprocessor-watch.ts";
 
@@ -432,5 +433,96 @@ describe("the notice template in the handover docs", () => {
     expect(noticeTemplate).toContain(`**Subject:** ${NOTICE.en.subject}`);
     expect(noticeTemplate).toContain(`**Assunto:** ${NOTICE.pt.subject}`);
     for (const paragraph of [...NOTICE.en.body, ...NOTICE.pt.body]) expect(noticeTemplate).toContain(`\n\n${paragraph}\n`);
+  });
+});
+
+describe("the monthly DPF check", () => {
+  const at = (iso: string) => fakeWorld({ state: null, now: Date.parse(iso) });
+
+  it("opens one assigned DPF check a month, on the first run on or after the 1st", async () => {
+    const { world, ports } = at("2027-01-01T00:17:00Z");
+    expect(await runDpfCheck(ports, OPTIONS)).toEqual({ opened: [200] });
+    expect(world.issues[0]).toMatchObject({ title: "DPF check (January 2027)", labels: ["subprocessor-watch"], assignees: ["watch-owner"] });
+    ports.now = () => Date.parse("2027-01-20T06:17:00Z");
+    expect(await runDpfCheck(ports, OPTIONS)).toEqual({ opened: [] });
+    ports.now = () => Date.parse("2027-02-03T06:17:00Z"); // every run on the 1st and 2nd was missed
+    expect(await runDpfCheck(ports, OPTIONS)).toEqual({ opened: [201] });
+    expect(world.issues.map((issue) => issue.title)).toEqual(["DPF check (January 2027)", "DPF check (February 2027)"]);
+  });
+
+  it("starts in January 2027: December 2026 was checked by hand on 2026-12-09 (#120)", async () => {
+    const { world, ports } = at("2026-12-10T12:00:00Z");
+    expect(await runDpfCheck(ports, OPTIONS)).toEqual({ opened: [] });
+    expect(world.issues).toEqual([]);
+  });
+
+  it("lists the four items, the 10-working-day rule and the DPF variant notice in EN and PT", async () => {
+    const { world, ports } = at("2027-01-01T00:17:00Z");
+    await runDpfCheck(ports, OPTIONS);
+    const body = world.issues[0]!.body;
+    for (const item of ["C-703/25 P", "*Trump v. Slaughter*", "31 July 2026", "October 2027", "Cloudflare, Inc.", "DPF List", "2027-09-15"]) expect(body).toContain(item);
+    expect(body.match(/^- \[ \] /gm)?.length).toBeGreaterThanOrEqual(4);
+    expect(body).toMatch(/\*\*10 working days\*\*/);
+    expect(body).toContain(`**Subject:** ${DPF_NOTICE.en.subject}`);
+    expect(body).toContain(`**Assunto:** ${DPF_NOTICE.pt.subject}`);
+    for (const paragraph of [...DPF_NOTICE.en.body, ...DPF_NOTICE.pt.body]) expect(body).toContain(`> ${paragraph}`);
+    expect(body).toContain(keyMarker("dpf-check:2027-01"));
+  });
+
+  it("opens no duplicate when the month's issue is already there (closed once checked)", async () => {
+    const { world, ports } = at("2027-01-01T00:17:00Z");
+    world.issues.push({ number: 150, title: "DPF check (January 2027)", body: keyMarker("dpf-check:2027-01"), labels: [], assignees: [], comments: [] });
+    expect(await runDpfCheck(ports, OPTIONS)).toEqual({ opened: [] });
+  });
+});
+
+describe("the DPF variant template in the handover docs", () => {
+  it("is the text the DPF check carries, in English and Portuguese", () => {
+    expect(dpfTemplate).toContain(`**Subject:** ${DPF_NOTICE.en.subject}`);
+    expect(dpfTemplate).toContain(`**Assunto:** ${DPF_NOTICE.pt.subject}`);
+    for (const paragraph of [...DPF_NOTICE.en.body, ...DPF_NOTICE.pt.body]) expect(dpfTemplate).toContain(`\n\n${paragraph}\n`);
+  });
+});
+
+describe("the broken watch", () => {
+  const RUN = "https://github.com/owner/repo/actions/runs/1";
+  const failing = (lastSuccess: string | null, now: string, created = "2026-12-10T13:00:00Z") => {
+    const { world, ports } = fakeWorld({ state: null, now: Date.parse(now) });
+    const run = { ...ports, lastSuccess: async () => (lastSuccess === null ? null : Date.parse(lastSuccess)), workflowCreated: async () => Date.parse(created) };
+    return { world, run };
+  };
+  const BROKEN = { ...OPTIONS, runUrl: RUN };
+
+  it("opens nothing in the first 24 hours of failed runs", async () => {
+    const { world, run } = failing("2026-12-10T00:17:00Z", "2026-12-10T23:17:00Z");
+    expect(await runBrokenWatch(run, BROKEN)).toEqual({ opened: [], commented: [] });
+    expect(world.issues).toEqual([]);
+  });
+
+  it("after 24 hours opens one labelled, assigned issue, and comments on it on every later failed run", async () => {
+    const { world, run } = failing("2026-12-10T00:17:00Z", "2026-12-11T00:17:00Z");
+    expect(await runBrokenWatch(run, BROKEN)).toEqual({ opened: [200], commented: [] });
+    expect(world.issues[0]).toMatchObject({ title: "Sub-processor watch is broken (no successful run since 2026-12-10 00:17 UTC)", labels: ["subprocessor-watch"], assignees: ["watch-owner"] });
+    expect(world.issues[0]!.body).toContain(RUN);
+    run.now = () => Date.parse("2026-12-11T06:17:00Z");
+    expect(await runBrokenWatch(run, BROKEN)).toEqual({ opened: [], commented: [200] });
+    expect(world.issues).toHaveLength(1);
+    expect(world.issues[0]!.comments[0]).toContain(RUN);
+  });
+
+  it("opens a new issue for a later outage, after a successful run", async () => {
+    const { world, run } = failing("2026-12-10T00:17:00Z", "2026-12-11T00:17:00Z");
+    await runBrokenWatch(run, BROKEN);
+    run.lastSuccess = async () => Date.parse("2026-12-20T00:17:00Z");
+    run.now = () => Date.parse("2026-12-21T06:17:00Z");
+    expect(await runBrokenWatch(run, BROKEN)).toEqual({ opened: [201], commented: [] });
+    expect(world.issues).toHaveLength(2);
+  });
+
+  it("counts from the workflow's creation when no run ever succeeded, and points at the baseline", async () => {
+    const { world, run } = failing(null, "2026-12-11T13:00:00Z");
+    expect(await runBrokenWatch(run, BROKEN)).toEqual({ opened: [200], commented: [] });
+    expect(world.issues[0]!.title).toBe("Sub-processor watch is broken (no successful run since 2026-12-10 13:00 UTC)");
+    expect(world.issues[0]!.body).toMatch(/never succeeded[\s\S]*--baseline|baseline/);
   });
 });

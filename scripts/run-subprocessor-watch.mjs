@@ -9,22 +9,31 @@
 //
 //   GITHUB_TOKEN=… GITHUB_REPOSITORY=owner/repo WATCH_ASSIGNEE=<login> \
 //     node scripts/run-subprocessor-watch.mjs --state state.json [--baseline] [--dry-run]
+//   … node scripts/run-subprocessor-watch.mjs --dpf-check [--dry-run]
+//   … GITHUB_RUN_ID=… node scripts/run-subprocessor-watch.mjs --broken [--dry-run]
 //
 // --baseline builds the first state (only when there is none) and opens nothing.
+// --dpf-check opens this month's "DPF check" issue if it isn't there yet (#139).
+// --broken, after a failed run: opens or comments on the "watch is broken"
+// issue once no run has succeeded for 24 hours (#139).
 // --dry-run fetches and prints what it would post; it writes nothing anywhere.
 // A missing state, a challenge page or a fake-alarm guard fails the run.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { FEED_URL, LABEL, PAGES, WatchFailure, keyMarker, runWatch } from "./subprocessor-watch.ts";
+import { FEED_URL, LABEL, PAGES, WatchFailure, keyMarker, runBrokenWatch, runDpfCheck, runWatch } from "./subprocessor-watch.ts";
 
 const { values } = parseArgs({
   options: {
     state: { type: "string" },
     baseline: { type: "boolean", default: false },
+    "dpf-check": { type: "boolean", default: false },
+    broken: { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
 });
-if (!values.state) throw new Error("--state <path to state.json> is required");
+const mode = values["dpf-check"] ? "dpf-check" : values.broken ? "broken" : "watch";
+if (values["dpf-check"] && values.broken) throw new Error("--dpf-check and --broken are separate runs");
+if (mode === "watch" && !values.state) throw new Error("--state <path to state.json> is required");
 const statePath = values.state;
 const dryRun = values["dry-run"];
 const repository = process.env.GITHUB_REPOSITORY;
@@ -43,7 +52,7 @@ const github = async (method, path, body) => {
     method,
     headers: {
       accept: "application/vnd.github+json",
-      authorization: `Bearer ${token}`,
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
       "x-github-api-version": "2022-11-28",
       "user-agent": "bnq-agent-inbox subprocessor-watch",
       ...(body ? { "content-type": "application/json" } : {}),
@@ -120,6 +129,31 @@ const ports = {
   now: () => Date.now(),
   log: (line) => console.log(line),
 };
+
+/** This workflow, as GitHub's Actions API names it. */
+const WORKFLOW = `/repos/${repository}/actions/workflows/subprocessor-watch.yml`;
+
+if (mode === "dpf-check") {
+  const { opened } = await runDpfCheck(ports, { assignee: assignee ?? "" });
+  console.log(`opened: ${opened.map((n) => `#${n}`).join(", ") || "none"}`);
+  process.exit(0);
+}
+if (mode === "broken") {
+  const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  const { opened, commented } = await runBrokenWatch(
+    {
+      ...ports,
+      lastSuccess: async () => {
+        const { workflow_runs: runs } = await github("GET", `${WORKFLOW}/runs?status=success&per_page=1`);
+        return runs.length === 0 ? null : Date.parse(runs[0].run_started_at ?? runs[0].created_at);
+      },
+      workflowCreated: async () => Date.parse((await github("GET", WORKFLOW)).created_at),
+    },
+    { assignee: assignee ?? "", runUrl },
+  );
+  console.log(`opened: ${opened.map((n) => `#${n}`).join(", ") || "none"}; commented: ${commented.map((n) => `#${n}`).join(", ") || "none"}`);
+  process.exit(0);
+}
 
 try {
   const { opened, commented } = await runWatch(ports, { baseline: values.baseline, assignee: assignee ?? "" });

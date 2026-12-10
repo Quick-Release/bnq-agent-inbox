@@ -77,10 +77,10 @@ describe("the sub-processor watch workflow (#138)", () => {
     expect(watch).not.toMatch(/^ {2}check:$/m);
   });
 
-  it("grants nothing at the top and only issues and contents to the job", () => {
+  it("grants nothing at the top, and to the job only issues, contents and (to re-enable itself) actions", () => {
     expect(watch).toMatch(/^permissions: \{\}$/m);
     const grants = [...watch.matchAll(/^ {4}permissions:\n((?: {6}.*\n)+)/gm)].map((match) => match[1]);
-    expect(grants).toEqual([" ".repeat(6) + "issues: write\n" + " ".repeat(6) + "contents: write\n"]);
+    expect(grants).toEqual([["issues: write", "contents: write", "actions: write"].map((grant) => `${" ".repeat(6)}${grant}\n`).join("")]);
     expect(watch).toContain("persist-credentials: false");
   });
 
@@ -95,5 +95,40 @@ describe("the sub-processor watch workflow (#138)", () => {
   it("runs the watch script on the state, with --baseline only when asked", () => {
     expect(watch).toMatch(/node scripts\/run-subprocessor-watch\.mjs "\$\{args\[@\]\}"$/m);
     expect(watch).toContain('if [ "$BASELINE" = "true" ]; then args+=(--baseline); fi');
+  });
+
+  /** Each step's name with its `if:` and `run:` lines. */
+  const steps = [...watch.matchAll(/^ {6}- name: (.+)\n((?: {8}.*\n?)*)/gm)].map(([, name, body = ""]) => ({
+    name,
+    if: body.match(/^ {8}if: (.+)$/m)?.[1] ?? null,
+    run: body.match(/^ {8}run: (.+)$/m)?.[1] ?? null,
+  }));
+  const step = (name: string) => steps.find((candidate) => candidate.name === name);
+  /** A GitHub expression as the workflow writes it. */
+  const expression = (inner: string) => `\${{ ${inner} }}`;
+
+  it("re-enables itself on every run, against GitHub's 60-day auto-disable of scheduled workflows (#139)", () => {
+    expect(step("Keep the workflow enabled")).toEqual({
+      name: "Keep the workflow enabled",
+      if: expression("!cancelled()"),
+      run: 'gh api --method PUT "repos/$GITHUB_REPOSITORY/actions/workflows/subprocessor-watch.yml/enable"',
+    });
+    // The workflow re-enabled is this file.
+    expect(watch).toMatch(/^name: subprocessor-watch$/m);
+  });
+
+  it("commits to the state branch once its last commit is 30 days old, even with the state unchanged", () => {
+    expect(watch).toContain('git log -1 --format=%ct "$PARENT") )) -lt $(( 30 * 86400 ))');
+    expect(watch).toContain('message="subprocessor-watch: keep-alive, run $GITHUB_RUN_ID"');
+  });
+
+  it("opens the monthly DPF check on every run, even when the watch can't run", () => {
+    expect(step("Monthly DPF check")).toMatchObject({ if: expression("!cancelled()"), run: "node scripts/run-subprocessor-watch.mjs --dpf-check" });
+    expect(steps.findIndex((s) => s.name === "Monthly DPF check")).toBeLessThan(steps.findIndex((s) => s.name === "Watch"));
+  });
+
+  it("saves the state only after a successful watch, and reports a broken watch after any failed step, last", () => {
+    expect(step("Save the state")?.if).toBe(expression("!cancelled() && steps.watch.outcome == 'success'"));
+    expect(steps.at(-1)).toEqual({ name: "Report a broken watch", if: "failure()", run: "node scripts/run-subprocessor-watch.mjs --broken" });
   });
 });

@@ -11,6 +11,8 @@
  * GitHub), so `test/subprocessor-watch.test.ts` drives it with fakes;
  * `scripts/run-subprocessor-watch.mjs` wires the real ones and
  * `.github/workflows/subprocessor-watch.yml` runs it every 6 hours.
+ * Upkeep (#139): `runDpfCheck` opens the monthly "DPF check" issue and
+ * `runBrokenWatch`, after a failed run, the "watch is broken" issue.
  * Dependency-free TypeScript that Node runs by stripping types.
  */
 
@@ -530,4 +532,131 @@ export const runWatch = async (ports: WatchPorts, options: WatchOptions): Promis
   await ports.writeState(next);
   if (result.events.length === 0) ports.log("no change");
   return { opened, commented };
+};
+
+/**
+ * The DPF variant (#120, accepted as drafted; PT alongside): sent by the same
+ * channel within 10 working days of our becoming aware that the DPF decision
+ * was suspended or annulled, or that Cloudflare, Inc.'s certification lapsed
+ * (DPA S5(c)). The same text is the template in `docs/handover/dpf-notice.md`.
+ */
+export const DPF_NOTICE = {
+  en: {
+    subject: "Change to the basis of our transfers to the USA",
+    body: [
+      "The EU–US Data Privacy Framework {was suspended / was annulled by the CJEU in C-703/25 P / no longer covers Cloudflare, Inc.} on {date}. Transfers to Cloudflare, Inc. now rely on the Standard Contractual Clauses (Module Three), which its DPA applies automatically. You may suspend the transfers or end the service without penalty; tell us by replying. We are preparing the transfer impact assessment and will send it by {assessmentBy}.",
+    ],
+  },
+  pt: {
+    subject: "Alteração ao fundamento das nossas transferências para os EUA",
+    body: [
+      "O Quadro de Privacidade de Dados UE-EUA {foi suspenso / foi anulado pelo TJUE no processo C-703/25 P / deixou de abranger a Cloudflare, Inc.} em {data}. As transferências para a Cloudflare, Inc. passam a assentar nas cláusulas contratuais-tipo (Módulo Três), que o acordo de tratamento de dados da Cloudflare aplica automaticamente. Pode suspender as transferências ou pôr termo ao serviço sem penalização; diga-nos respondendo a este e-mail. Estamos a preparar a avaliação de impacto da transferência e enviá-la-emos até {data da avaliação}.",
+    ],
+  },
+} as const;
+
+/** The first month with a DPF check issue: December 2026 was checked by hand on 2026-12-09 (#120). */
+export const FIRST_DPF_MONTH = "2027-01";
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"] as const;
+
+/** The monthly DPF check: the four DPF events that can't be polled (#114, #120), checked by hand. */
+export const renderDpfCheck = (month: string): { readonly key: string; readonly title: string; readonly body: string } => {
+  const [year, number] = month.split("-");
+  const key = `dpf-check:${month}`;
+  const body = [
+    "The DPF events can't be polled (#114, #120): check each by hand, note what you found, then close this issue.",
+    "",
+    "- [ ] **C-703/25 P**, the appeal against the DPF adequacy decision, on CURIA (https://curia.europa.eu/juris/liste.jsf?num=C-703/25): any judgment or order suspending or annulling the decision?",
+    "- [ ] **The Commission's answer** to the EDPB's *Trump v. Slaughter* letter of 31 July 2026: has it answered, and does the answer suspend or reopen the DPF?",
+    "- [ ] **The DPF periodic review**, due around October 2027: started, or concluded with a change to the decision?",
+    "- [ ] **Cloudflare, Inc.'s DPF List entry** (https://www.dataprivacyframework.gov/list): still Active? Re-certification is due **2027-09-15**.",
+    "- [ ] **The watch is alive:** `gh api repos/Quick-Release/bnq-agent-inbox/actions/workflows/subprocessor-watch.yml --jq .state` says `active`, and the workflow's last run is under 6 hours old.",
+    "",
+    "**The 10-working-day rule (DPA S5(c)):** if any item shows the DPF decision suspended or annulled, or Cloudflare, Inc.'s certification lapsed, note on this issue the day you became aware, and send the notice below to every organization's Annex I contact, from an address outside `bnq.pt`, within **10 working days** of that day, saying which basis now applies. Organizations may then pause their inboxes or terminate without penalty (S5(d)); once the Standard Contractual Clauses are the basis, write the transfer impact assessment (Clause 14, S5(e)). Template: `docs/handover/dpf-notice.md`.",
+    "",
+    quoteNotice("Subject", DPF_NOTICE.en, {}),
+    "",
+    quoteNotice("Assunto", DPF_NOTICE.pt, {}),
+    "",
+    keyMarker(key),
+  ].join("\n");
+  return { key, title: `DPF check (${MONTHS[Number(number) - 1]} ${year})`, body };
+};
+
+/** Opens this month's DPF check if no issue carries its key yet: on the first run on or after the 1st, so a missed run only delays it. */
+export const runDpfCheck = async (ports: Pick<WatchPorts, "github" | "now" | "log">, options: Pick<WatchOptions, "assignee">): Promise<{ readonly opened: ReadonlyArray<number> }> => {
+  const month = new Date(ports.now()).toISOString().slice(0, 7);
+  if (month < FIRST_DPF_MONTH) return { opened: [] };
+  const { key, title, body } = renderDpfCheck(month);
+  const existing = await ports.github.findByKey(key);
+  if (existing !== null) {
+    ports.log(`${key}: already on #${existing}`);
+    return { opened: [] };
+  }
+  const issue = await ports.github.openIssue({ title, body, labels: [LABEL], assignees: [options.assignee] });
+  ports.log(`${key}: opened #${issue}`);
+  return { opened: [issue] };
+};
+
+/** Failed runs in a row for this long, from the last successful run, open the "watch is broken" issue (#120). */
+export const BROKEN_AFTER_HOURS = 24;
+
+/** What a failed run needs to know: GitHub's own record of the workflow's runs. */
+export interface BrokenWatchPorts extends Pick<WatchPorts, "github" | "now" | "log"> {
+  /** When the workflow's last successful run started, or null if none ever succeeded. */
+  readonly lastSuccess: () => Promise<number | null>;
+  /** When the workflow was added: where the count starts before its first success. */
+  readonly workflowCreated: () => Promise<number>;
+}
+
+const isoMinute = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Runs after a failed run. Once no run has succeeded for 24 hours, opens one
+ * "watch is broken" issue per outage (keyed by its last success, so a later
+ * outage gets its own) and comments on it at each later failed run.
+ */
+export const runBrokenWatch = async (
+  ports: BrokenWatchPorts,
+  options: Pick<WatchOptions, "assignee"> & { readonly runUrl: string },
+): Promise<{ readonly opened: ReadonlyArray<number>; readonly commented: ReadonlyArray<number> }> => {
+  const lastSuccess = await ports.lastSuccess();
+  const since = lastSuccess ?? (await ports.workflowCreated());
+  const now = ports.now();
+  const hours = Math.floor((now - since) / 3_600_000);
+  if (hours < BROKEN_AFTER_HOURS) {
+    ports.log(`failing for ${hours} h since ${isoMinute(since)}: under ${BROKEN_AFTER_HOURS} h, no issue yet`);
+    return { opened: [], commented: [] };
+  }
+  const key = `broken:${new Date(since).toISOString()}`;
+  const existing = await ports.github.findByKey(key);
+  if (existing !== null) {
+    await ports.github.comment(existing, `Still failing at ${isoMinute(now)} (${hours} h): ${options.runUrl}`);
+    ports.log(`${key}: commented on #${existing}`);
+    return { opened: [], commented: [existing] };
+  }
+  const body = [
+    lastSuccess === null
+      ? `The sub-processor watch has never succeeded since the workflow was added (${isoMinute(since)}).`
+      : `No run of the sub-processor watch has succeeded since ${isoMinute(since)}: ${hours} hours. Cloudflare's sub-processor changes are not being watched, and the 2-day pass-on (DPA S4) runs regardless.`,
+    "",
+    `Latest failed run: ${options.runUrl}. Its log says which step failed and why.`,
+    "",
+    "- [ ] Read Cloudflare's [feed](https://www.cloudflare.com/gdpr/subprocessors/rss.xml/) and both list pages by hand for a change since the last success, and pass on any addition or replacement (`docs/handover/subprocessor-notice.md`)",
+    "- [ ] Fix the cause:",
+    "  - **the state is missing:** before the first run, dispatch the workflow with `baseline` ticked; after it, rebuild the state with `baseline` only once you have checked Cloudflare's list by hand (a new baseline hides changes since the last state);",
+    "  - **a challenge page, a short feed or table, or a redesign:** Cloudflare changed its pages or blocked the runner; update the parser and its fixtures (`scripts/subprocessor-watch.ts`);",
+    "  - **the DPF check, the keep-alive or GitHub's API:** the token's permissions or GitHub itself;",
+    "- [ ] Close this issue once a run succeeds. A later outage opens a new one.",
+    "",
+    keyMarker(key),
+  ].join("\n");
+  const issue = await ports.github.openIssue({
+    title: `Sub-processor watch is broken (no successful run since ${isoMinute(since)})`,
+    body,
+    labels: [LABEL],
+    assignees: [options.assignee],
+  });
+  ports.log(`${key}: opened #${issue}`);
+  return { opened: [issue], commented: [] };
 };
