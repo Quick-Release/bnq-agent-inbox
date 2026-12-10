@@ -1,20 +1,25 @@
 # Processing facts sheet
 
-For the lawyer or DPO who writes Banquinha's **Art. 28 DPA annex** and
-Quick-Release's two **Art. 30 records** (as processor for organizations, and as
-controller of its own service data). It states what the service does as built,
-not what we would like it to do. Decisions behind it:
+The facts the **Provider** (GETQUICK, under its registered name; see the
+glossary) writes its documents from: the [Art. 28 DPA](../handover/dpa.md)'s
+annexes, the two **Art. 30 records** ([as processor](art30-processor-record.md)
+for organizations, and [as controller](art30-controller-record.md) of its own
+service data), the organization notice and the DPIA input pack. It states what
+the service does as built, not what we would like it to do. Decisions behind it:
 [ADR 0010](../adr/0010-data-protection-retention-and-erasure.md) (data
 protection), [ADR 0011](../adr/0011-observability-logs-and-alerts.md) (logs),
 [ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md) (quarantine);
 the research is [data-protection.md](../research/data-protection.md).
 
-**Not legal advice.** Every point marked **(working position: lawyer/DPO to
-confirm)** is our proposal, not a settled position. The co-founders decide
-each one before go-live on the go-live map
-([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)); a lawyer
-or DPO reviews them after launch (go-live list in
-[docs/research/README.md](../research/README.md#before-go-live)).
+**Not legal advice.** Every point marked **(decided; counsel reviews after
+launch)** is a position the co-founders decided before go-live on the go-live
+map ([#84](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)):
+[roles and promises](https://github.com/Quick-Release/bnq-agent-inbox/issues/112),
+[retention, erasure and access](https://github.com/Quick-Release/bnq-agent-inbox/issues/113),
+[transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)
+and [the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119),
+all 2026-12-09. A lawyer or DPO reviews them after launch; the questions are
+in the [counsel brief](counsel-brief.md).
 
 **Kept true by a test.** `test/processing-facts-sheet.test.ts` checks every
 period in the first table below against the config value it names, fails if
@@ -27,15 +32,21 @@ and this sheet must change with it.
 
 ## Roles
 
-**(working position: lawyer/DPO to confirm)**
+**(decided; counsel reviews after launch)**
 
 | Party | Role |
 | --- | --- |
 | Each **organization** (in Banquinha) | Controller of the mail in its inboxes, of the decisions its agents write, and of the access records. It chooses the purpose (the inbox's `purpose` field), who reads (grants to agent principals) and how long mail is kept (the inbox's retention period). |
-| **Quick-Release** | Processor for each organization. Controller only of its own service data: operational logs, the failed-authentication IP block list, abuse handling. If Banquinha turns out to be a separate legal entity, Banquinha is the processor and Quick-Release its sub-processor. |
-| **Cloudflare, Inc.** | Quick-Release's sub-processor (Cloudflare DPA v6.4 §2.3–2.4). |
+| **The Provider** (GETQUICK, under its registered name) | One company: it signs the DPA with each organization, runs the service and holds the Cloudflare account. Processor for each organization, including for Cloudflare's logs of the service (see [The platform's own copies](#the-platforms-own-copies)). Controller only of its own service data: the failed-authentication IP block and abuse reports (Art. 6(1)(f), with a written balancing test), contract contacts and the breach log ([controller record](art30-controller-record.md)). "Quick-Release" is only the GitHub organization's name and is no party; Banquinha is a product of the same company. |
+| **Cloudflare, Inc.** | The Provider's sub-processor (Cloudflare DPA v6.4 §2.3–2.4). |
 | Cloudflare's own sub-processors | Further sub-processors. Its published list names, for the Developer Platform, Google LLC and Oracle America besides its affiliates (as read for data-protection.md; check the current list). |
-| Agents (principals the organization creates and grants) | The organization's own recipients. What an agent does with mail (for example sending it to an LLM provider) is the organization's processing, not ours. |
+| Agents (principals the organization creates and grants) | The organization's own recipients: granting an agent access is the organization's documented instruction to disclose mail to it. An LLM provider an agent uses is the organization's processor or a controller in its own right, never the Provider's sub-processor. |
+
+**Standing rule** ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md)):
+the Provider never uses mail content for purposes of its own (no analytics,
+training or cross-organization signals), and never runs, selects or pays for
+an LLM that reads mail. Breaking it needs a new ADR and a sub-processor
+notice first.
 
 ## Data subjects
 
@@ -54,8 +65,8 @@ Everything is stored in the EU jurisdiction: D1, R2, Queues and the deletion
 Workflow are created with `jurisdiction: "eu"` in `alchemy.run.ts`, and each
 inbox Durable Object is created in the EU jurisdiction by the code
 (`inboxStub` in `src/inbox-do.ts`) and checks it runs there.
-Processing (the SMTP edge, the Worker, logs) can happen anywhere; see
-[Transfers](#transfers).
+Data may be processed outside the EEA, including in the USA (the SMTP edge,
+the Worker, logs); see [Transfers](#transfers).
 
 | Where | What, as personal data |
 | --- | --- |
@@ -77,28 +88,29 @@ encryption key; Cloudflare encrypts at rest.
 Each period is a config value; the column names it.
 `retention-limits.ts` holds `retentionLimits`; `ingestion-limits.ts` holds
 `ingestionLimits`; `identity-limits.ts` holds `agentActionLimits` and
-`identityLimits`. The numbers are **(working position: lawyer/DPO to
-confirm)**.
+`identityLimits`. The numbers are **(decided; counsel reviews after
+launch)**; the last column gives the reason decided for each
+([#113](https://github.com/Quick-Release/bnq-agent-inbox/issues/113)).
 
-| What | Period | Counted from | Config value | Enforced by |
-| --- | --- | --- | --- | --- |
-| Delivered mail and its stubs, default | 90 days | Delivery (a release counts as delivery); stubs from arrival | `retentionLimits.mailRetentionDays.default` | Scheduled run, each inbox's maintenance call |
-| Shortest period an organization may choose | 7 days | As above | `retentionLimits.mailRetentionDays.min` | `createInbox` and `updateInbox` refuse less with `invalid_input` |
-| Longest period an organization may choose | 730 days (2 years) | As above | `retentionLimits.mailRetentionDays.max` | `createInbox` and `updateInbox` refuse more with `invalid_input` |
-| Quarantined content (body, attachments, raw mail) | 30 days | Arrival | `ingestionLimits.quarantineExpirySeconds` | Scheduled run stubs it (ADR 0007) |
-| Act audit rows | 365 days | Each act | `retentionLimits.servicePeriodsDays.actAudit` | Scheduled run, maintenance call |
-| Read counters | 90 days | Their UTC day | `retentionLimits.servicePeriodsDays.readCounters` | Scheduled run, maintenance call |
-| Acting user id in sender-policy changes (the change itself stays while the inbox lives) | 365 days | The change | `retentionLimits.servicePeriodsDays.policyChangeActingUser` | Scheduled run replaces it with `removed` |
-| Control audit rows | 365 days | Each call | `retentionLimits.servicePeriodsDays.controlAudit` | Scheduled run, control-plane job |
-| Dead letters | 14 days | Arrival in the dead-letter queue | `retentionLimits.servicePeriodsDays.deadLetters` | Scheduled run, control-plane job; also deleted with their inbox, and one arriving after its inbox was deleted is not stored |
-| Name, description, label and token hash of deleted principals and ended credentials | 365 days | The principal's deletion; the credential's revocation or expiry, whichever is first | `retentionLimits.servicePeriodsDays.endedPrincipalsAndCredentials` | Scheduled run anonymises them; the rows stay |
-| Orphaned raw mail (accepted but never stored by its inbox) | 14 days | Arrival | `retentionLimits.servicePeriodsDays.orphanedRawMail` | Scheduled run, control-plane job |
-| R2 backstop: any mail object | 760 days | Upload | `retentionLimits.storageBackstopDays` | The mail bucket's one lifecycle rule (`mailBackstopRule`) |
-| Erasure ledger entries | 60 days | The erasure or purge | `retentionLimits.erasureLedgerDays` | Scheduled run, control-plane job |
-| Deleted inbox not purged: alert | 6 hours | `deleteInbox` | `retentionLimits.purgeOverdueHours` | Scheduled run logs `inbox.deletion-overdue` at error level, which reaches the alert address |
-| Stored act responses (idempotent retries) | 1 day | The act | `agentActionLimits.idempotencyRetentionSeconds` | Swept on later acts and by the scheduled run |
-| Agent credential lifetime, default | 90 days | Issue | `identityLimits.credentialLifetimeDays.default` | Expired tokens are refused; then the 365-day anonymisation above |
-| Agent credential lifetime, longest | 365 days | Issue | `identityLimits.credentialLifetimeDays.max` | `issueCredential` refuses longer |
+| What | Period | Counted from | Config value | Enforced by | Why this period |
+| --- | --- | --- | --- | --- | --- |
+| Delivered mail and its stubs, default | 90 days | Delivery (a release counts as delivery); stubs from arrival | `retentionLimits.mailRetentionDays.default` | Scheduled run, each inbox's maintenance call | The organization's choice within the bounds below. An inbox is a work queue, not an archive: invoices and tax documents (CIVA art. 52.º) are archived by the organization elsewhere |
+| Shortest period an organization may choose | 7 days | As above | `retentionLimits.mailRetentionDays.min` | `createInbox` and `updateInbox` refuse less with `invalid_input` | Bound on the organization's choice; unchanged by #113 |
+| Longest period an organization may choose | 730 days (2 years) | As above | `retentionLimits.mailRetentionDays.max` | `createInbox` and `updateInbox` refuse more with `invalid_input` | Bound on the organization's choice: never unlimited; unchanged by #113 |
+| Quarantined content (body, attachments, raw mail) | 30 days | Arrival | `ingestionLimits.quarantineExpirySeconds` | Scheduled run stubs it (ADR 0007) | Time for a person to review and release; then a header stub |
+| Act audit rows | 365 days | Each act | `retentionLimits.servicePeriodsDays.actAudit` | Scheduled run, maintenance call | Which agent did what to a message, for incidents and disputes |
+| Read counters | 90 days | Their UTC day | `retentionLimits.servicePeriodsDays.readCounters` | Scheduled run, maintenance call | Usage and abuse view |
+| Acting user id in sender-policy changes (the change itself stays while the inbox lives) | 365 days | The change | `retentionLimits.servicePeriodsDays.policyChangeActingUser` | Scheduled run replaces it with `removed` | As the control audit |
+| Control audit rows | 365 days | Each call | `retentionLimits.servicePeriodsDays.controlAudit` | Scheduled run, control-plane job | Answer a question about a change, investigate an incident (Art. 5(2)). Lei 58/2019 art. 21.º n.º 3 is not relied on; it is counsel's first question, before the first pruning (about 2027-12) |
+| Dead letters | 14 days | Arrival in the dead-letter queue | `retentionLimits.servicePeriodsDays.deadLetters` | Scheduled run, control-plane job; also deleted with their inbox, and one arriving after its inbox was deleted is not stored | Time to repair a failed ingestion |
+| Name, description, label and token hash of deleted principals and ended credentials | 365 days | The principal's deletion; the credential's revocation or expiry, whichever is first | `retentionLimits.servicePeriodsDays.endedPrincipalsAndCredentials` | Scheduled run anonymises them; the rows stay | Attribute audit rows while the audit lives |
+| Orphaned raw mail (accepted but never stored by its inbox) | 14 days | Arrival | `retentionLimits.servicePeriodsDays.orphanedRawMail` | Scheduled run, control-plane job | Time to repair a failed ingestion |
+| R2 backstop: any mail object | 760 days | Upload | `retentionLimits.storageBackstopDays` | The mail bucket's one lifecycle rule (`mailBackstopRule`) | Backstop only: the longest retention period plus quarantine |
+| Erasure ledger entries | 60 days | The erasure or purge | `retentionLimits.erasureLedgerDays` | Scheduled run, control-plane job | The recovery lag with a margin, so every restore can re-apply it |
+| Deleted inbox not purged: alert | 6 hours | `deleteInbox` | `retentionLimits.purgeOverdueHours` | Scheduled run logs `inbox.deletion-overdue` at error level, which reaches the alert address | Catch a stuck purge well inside the purge promise |
+| Stored act responses (idempotent retries) | 1 day | The act | `agentActionLimits.idempotencyRetentionSeconds` | Swept on later acts and by the scheduled run | Answer a retried act exactly as the first time |
+| Agent credential lifetime, default | 90 days | Issue | `identityLimits.credentialLifetimeDays.default` | Expired tokens are refused; then the 365-day anonymisation above | Limit a leaked token's life (ADR 0006) |
+| Agent credential lifetime, longest | 365 days | Issue | `identityLimits.credentialLifetimeDays.max` | `issueCredential` refuses longer | As above |
 
 How the scheduled run works (it runs every 15 minutes): for each active or
 paused inbox, one transaction stubs expired quarantine, deletes at most
@@ -145,20 +157,29 @@ Facts the implementation added that matter for the DPA:
   exact address with `<erased>`; only the acting user's id is removed after
   the period above.
 - **Address local parts are kept forever** as tombstones, so an address is
-  never handed to another inbox (ADR 0001, ADR 0005). A local part can be a
-  person's name. **(working position: lawyer/DPO to confirm)**
+  never handed to another inbox (ADR 0001, ADR 0005): misdelivery
+  prevention, which protects the data subjects. A local part can be a
+  person's name, so the organization notice advises role names (`faturas`,
+  `suporte`), not people's names. **(decided; counsel reviews after launch:
+  a keyed hash is a counsel question, and existing tombstones can be hashed
+  in place later)**
 
 ## Periods not set by our config
 
 Platform behaviour, code constants and contract promises. The platform rows
-come from Cloudflare's documentation as read for data-protection.md and
-spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
+come from Cloudflare's documentation as read for data-protection.md, spike
+0007 and the [log research](https://github.com/Quick-Release/bnq-agent-inbox/issues/85);
+the promises are **(decided; counsel reviews after launch)** and are the
+DPA's.
 
 | What | Period | Source |
 | --- | --- | --- |
 | D1 and Durable Object point-in-time recovery copies (the recovery lag) | 30 days | Cloudflare (D1 Time Travel, Durable Object PITR on Workers Paid; always on) |
 | Workers Logs, including invocation logs | 7 days | Cloudflare; stored globally, no delete |
-| Email Routing analytics | 31 days | Cloudflare; not configurable |
+| Email Routing analytics | 31 days | Cloudflare; cannot be turned off or shortened |
+| Zone HTTP analytics (sampled agent API requests) | 31 days | Cloudflare; cannot be turned off on our plan |
+| Security Events (requests a security rule acted on or flagged) | 31 days | Cloudflare; cannot be turned off on our plan |
+| Workers Issues occurrences | 7 days | Cloudflare; cannot be turned off on our plan |
 | Unconsumed queue messages | 4 days by default, 14 days at most | Cloudflare Queues; the stack sets no retention, so the default applies |
 | Deletion Workflow instance state (inbox id, object counts) | 7 days | Cloudflare Workflows default on Workers Paid (not verified on our account) |
 | Incomplete R2 multipart uploads | 7 days | Cloudflare's default bucket rule |
@@ -171,51 +192,83 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 | Daily act budget rows (principal, day, count) | 1 day after their day | Code in `src/inbox-acts.ts`; swept by each act and by the scheduled run's maintenance call |
 | Failed-authentication IP block | 60 seconds | Code constant in `src/agent-gate.ts`; isolate memory only |
 | Half-created inbox abandoned | 1 day | Code constant in `src/scheduled.ts` |
-| Breach notice to the organization (promise) | 48 hours | ADR 0010 |
+| Breach notice to the organization (promise) | 48 hours | From the Provider becoming aware of a personal data breach; ADR 0010, DPA Clause 9 |
 | Organization's notice to the CNPD | 72 hours | GDPR Art. 33(1), for context |
-| Sub-processor change passed on to organizations (promise) | 2 days | ADR 0010 |
-| Organizations' window to object (promise) | 7 days | ADR 0010 |
-| Cloudflare's notice of a new sub-processor | 30 days | Cloudflare DPA §4.3 |
-| Our window to object to Cloudflare | 10 days | Cloudflare DPA §4.4; the remedy is terminating the affected service |
+| Sub-processor change passed on to organizations (promise) | 2 days | From Cloudflare's notice date; ADR 0010, DPA S4 |
+| Organizations' window to object (promise) | 7 days from our notice, ending no later than Cloudflare's notice + 9 days | ADR 0010, DPA S4 |
+| Cloudflare's notice of a new sub-processor | 30 days | Cloudflare DPA §4.3; the new sub-processor's earliest start |
+| Our window to object to Cloudflare | 10 days | Cloudflare DPA §4.4, from its notice; the remedy is terminating the affected service |
+| Deletion or return after termination (promise) | 30 days | DPA; [offboarding runbook](../runbooks/offboarding.md) |
 
 ## Sub-processors
 
-**(working position: lawyer/DPO to confirm)**
+**(decided; counsel reviews after launch)**
 
 - Cloudflare, Inc., with a link to its published sub-processor list for its
   services. Organizations give a general authorisation.
-- Changes flow down actively: we watch Cloudflare's list (it has an RSS
-  feed), pass a change on to organizations within 2 days of Cloudflare's
-  notice, and give them 7 days to object, so an objection reaches us inside
-  the 10 days Cloudflare allows us. A scheduled GitHub Action watches the
+- Changes flow down actively. A scheduled GitHub Action watches Cloudflare's
   feed and both list pages and opens an issue per change with the notice
   pre-filled (#138, ADR 0010, `docs/handover/subprocessor-notice.md`);
   sending it stays a person's duty.
+- **The deadline rule.** Every date counts from **Cloudflare's notice
+  date** (the feed item's `pubDate`; for a change seen only on a list page,
+  the time we detected it, flagged as such), never from when we noticed:
+
+  | Date | Rule |
+  | --- | --- |
+  | Pass on to every organization | notice + 2 days |
+  | Organizations object by (`objectBy`) | min(the day we send + 7 days, notice + 9 days) |
+  | Our objection to Cloudflare | notice + 10 days |
+  | The new sub-processor's earliest start | notice + 30 days |
+
+  So we always keep one day to raise an objection with Cloudflare, and late
+  detection shortens only the organizations' window; the issue warns when
+  it happens. The notice also goes at least 14 days before the new
+  sub-processor starts (DPA S4(a)). If an objection isn't resolved before
+  then, the Provider doesn't use the new sub-processor for that
+  organization's data: it pauses the organization's inboxes and removes its
+  agents' access, and unless the objection is withdrawn the agreement ends
+  without penalty, its mail is returned if it asks, and its data is deleted
+  before the new sub-processor starts (DPA S4(c), S6).
+- **What is sent:** additions and replacements (a new sub-processor, or a
+  new task or location for an existing one, on either page), with no
+  judgement on whether we use the service. A removal is recorded on an
+  issue and not sent.
 
 ## Transfers
 
-**(working position: lawyer/DPO to confirm)**
+**(decided; counsel reviews after launch)**
 
-- Stored data stays in the EU jurisdiction (above). Processing can happen
-  outside the EEA: the SMTP edge (Email Routing has no regional option), the
-  Worker, and Workers Logs, which are stored globally.
-- The basis is Cloudflare's DPA: the EU Standard Contractual Clauses, and
-  Cloudflare's certification under the EU–US Data Privacy Framework, with
-  the SCCs as the fallback if the certification lapses (DPA §6). Watch the
-  appeal C-703/25 P against the DPF adequacy decision. The DPF events are
+- **Stored in the EU; may be processed outside the EEA, including in the
+  USA.** Stored data stays in the EU jurisdiction (above). Processing can
+  happen outside the EEA: the SMTP edge (Email Routing has no regional
+  option), the Worker, and Workers Logs, which are stored worldwide. No
+  wording may imply that data never leaves the EU.
+- The basis is Cloudflare's DPA: first Cloudflare, Inc.'s certification
+  under the EU–US Data Privacy Framework (Art. 45), with Cloudflare's
+  automatic fallback to the EU Standard Contractual Clauses (Module Three;
+  Module Two for the Provider's own data) if it lapses (Cloudflare DPA §6).
+  A transfer impact assessment (SCC Clause 14) is written only once the SCCs
+  become the actual basis. Watch the appeal C-703/25 P against the DPF
+  adequacy decision. The DPF events are
   checked by hand on a monthly issue the watch opens (#139); if the DPF
   stops covering Cloudflare, Inc., every organization is told within 10
   working days with the basis that then applies
-  (`docs/handover/dpf-notice.md`, DPA S5(c)).
+  (`docs/handover/dpf-notice.md`, DPA S5(c)), and may suspend the
+  transfers or terminate without penalty.
 - Not used: Regional Services, Customer Metadata Boundary (Enterprise
-  add-ons).
+  add-ons). Neither removes the transfer, Regional Services doesn't cover
+  Email Routing, and under the Metadata Boundary Workers Logs are not
+  available outside the US region.
 
 ## Erasure and the recovery lag
 
 - **What erasure means:** gone from live storage when the call returns; gone
   from Cloudflare's recovery copies within 30 days (the recovery lag above).
   R2 has no versioning, so an R2 delete is final as far as Cloudflare's
-  documentation goes. **(working position: lawyer/DPO to confirm)**
+  documentation goes. Recovery copies are kept **beyond use**: never read or
+  queried, used only for a restore, and every restore re-applies the erasure
+  ledger first. **(decided; counsel reviews after launch)**
 - **The organization does it itself** through two provisioning methods:
   `findMessages` (one sender's messages in an inbox, matched case-insensitively
   against the envelope sender and the `From:` author; metadata only: ids,
@@ -241,8 +294,10 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   replaces it with `<erased>` in the allowlist's change history, matched
   exactly, case ignored, so a `+tag` address or a domain entry stays);
   dead letters (up to their 14 days); orphaned raw mail (up to its 14 days;
-  `findMessages` cannot see it); Workers Logs and Email Routing analytics
-  (see below).
+  `findMessages` cannot see it); label names on other messages; Cloudflare's
+  logs and analytics (see below). This is disclosed, not promised: the
+  organization's agents' search finds mentions in mail text, and labels
+  name categories, never people.
 - **The erasure ledger** records the erased message ids (never an address; a
   by-sender erasure stores the ids it resolved to) and the allowlist-history
   entries it replaced (as change id and position pairs) after the inbox's
@@ -253,9 +308,9 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   [point-in-time restore runbook](../runbooks/point-in-time-restore.md).
 - **Access requests:** `findMessages` tells the organization what is held.
   Decision text comes from the organization's own agent (`list_decisions`).
-  Raw copies of named messages come from an operator:
-  [access-copy runbook](../runbooks/access-copy.md). Self-service export
-  waits for the operator path (#4).
+  Raw copies of named messages come from an operator within 5 working
+  days: [access-copy runbook](../runbooks/access-copy.md). Self-service
+  export waits for the operator path (#4).
 
 ## Deletion at the end
 
@@ -280,24 +335,32 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   times, retention period, empty purpose), the address tombstone with its
   local part, control-audit rows about the inbox (their own period), the
   ledger entry (its own period), and the platform copies below.
-- **A whole organization leaving:** no organization-level purge exists yet.
-  ADR 0010 promises it in the DPA and it gets built before the first
-  organization leaves. Until then an organization's inboxes are deleted one
-  by one; its principals, credentials and control audit follow their periods
-  above.
+- **A whole organization leaving:** by runbook, not code
+  ([offboarding](../runbooks/offboarding.md)). Within 30 days of
+  termination its mail is returned if it asks (the raw `.eml` files), each
+  inbox is deleted with `deleteInbox`, its principals, credentials and
+  grants are deleted by hand, and it gets a written confirmation. Recovery
+  copies expire 30 days later.
 
 ## Breach notice
 
-**(working position: lawyer/DPO to confirm)** Quick-Release tells the
-organization of a personal-data breach without undue delay and within
-48 hours of becoming aware of it, leaving the organization time for its own
-72-hour notice to the CNPD. Cloudflare promises notice "without undue delay"
-with no hour count (DPA §3.1(e)).
+**(decided; counsel reviews after launch)** The Provider tells each
+affected organization of a **personal data breach** without undue delay and
+at the latest within 48 hours of becoming aware of it, leaving the
+organization time for its own 72-hour notice to the CNPD. The first notice
+carries DPA Clause 9.2's minimum content and the rest follows in phases.
+Cloudflare promises notice "without undue delay" with no hour count
+(Cloudflare DPA §3.1(e)). For a breach at Cloudflare, our clock starts
+when its notice reaches us (that is when we become aware), not when the
+breach happened ([#119](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)).
 
 ## The platform's own copies
 
 Copies Cloudflare keeps that our code cannot delete, disclosed rather than
-removed. **(working position: lawyer/DPO to confirm)**
+removed. **(decided; counsel reviews after launch)** The organization notice
+must disclose all of them before the organization signs, because the log
+position rests on its informed choice of processor; the notice is brought
+in line in the go-live spec (#129).
 
 - **Workers Logs (7 days, stored globally, no delete).** Our own events carry
   ids, counts and reasons only. The platform attaches each invocation's event
@@ -307,22 +370,42 @@ removed. **(working position: lawyer/DPO to confirm)**
   for every request record, per spike 0007 and ADR 0011, the **client IP**,
   the **envelope sender and recipient** of each mail. The request URL's
   query string, which holds the agent API's search text **`q`** and the
-  `from=` sender filter, is never logged: the query string is redacted on
-  every stage, and Traces are pinned off (ADR 0011, #130). This is the
-  **log position**: we treat the client IP and envelope addresses as
-  Quick-Release's operational data, kept 7 days and disclosed; they would
-  stay unless invocation logs are turned off.
+  `from=` sender filter, is not logged in Workers Logs or Traces: the query
+  string is redacted on every stage, and Traces are pinned off (ADR 0011, #130). This is the
+  **log position**: the invocation logs (client IP, envelope addresses) are
+  **the organization's data**, processed by the Provider as its processor
+  under its instruction to run and secure the service (Art. 32), kept 7 days,
+  stored worldwide, no delete, and disclosed. The Provider doesn't control
+  them, so there is no Provider privacy notice or Art. 21 route for them.
+  They would stay unless invocation logs are turned off, which would blind
+  two alerts.
 - **Email Routing analytics (31 days):** per-message events with sender,
-  recipient, subject and message id.
+  recipient, **subject**, message id and the SPF/DKIM/DMARC results. A
+  subject line can hold special category data; the DPIA input pack flags
+  it.
+- **Zone HTTP analytics (31 days):** the client IP, path, user agent and
+  country of sampled agent API requests (the query string likely too).
+- **Security Events (31 days):** the IP, path and query string of any
+  request a security rule acted on or flagged. We don't try to keep it
+  empty.
+- **Workers Issues occurrences (7 days):** request details of failed
+  invocations.
+- **Network Data:** separately, Cloudflare uses traffic data through its
+  network as a controller for its own purposes (security, network
+  operation), under its own terms, not ours.
 - **Point-in-time recovery copies of D1 and Durable Objects (30 days).**
 - **Unconsumed queue messages** (envelope addresses, up to the queue's
   retention) and **Workflow instance state** (ids and counts only).
 
-## Before go-live
+## Decided, and what counsel reviews
 
-The co-founders decide every working position above before go-live, and a lawyer or DPO reviews them after launch: the roles, the
-retention numbers, the transfer and residency wording, the log position
-(client IP, envelope addresses and `q` kept 7 days), the 48-hour breach
-notice, and the sub-processor notice and objection flow. The live deletion
-check (#70) passed on 2026-12-09, so the DPA may say that inbox deletion
-removes Durable Object data.
+The co-founders decided every position above on 2026-12-09 (#112–#114,
+#119): the roles, the retention numbers and their reasons, the transfer and
+residency wording, the log position (client IP and envelope addresses kept
+7 days as the organization's data; the query string kept out of Workers
+Logs and Traces), the
+48-hour breach notice, and the sub-processor notice and objection flow. A
+lawyer or DPO reviews them after launch, starting with the questions in the
+[counsel brief](counsel-brief.md). The live deletion check (#70) passed on
+2026-12-09, so the DPA may say that inbox deletion removes Durable Object
+data.

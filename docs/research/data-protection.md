@@ -233,7 +233,7 @@ the Worker has Workers Logs **and invocation logs** on
 | `consume.*`, `reconcile.*`, `quarantine.*`, `inbox.*`, `quota.*` | Ids, sizes, timings; `error: String(error)` can carry whatever an error message holds |
 | `agent_auth_failed` (`src/agent-gate.ts:98`), `mcp_error` (`src/agent-mcp.ts:174`) | Reason or error name only |
 | `control_audit_failed`, `provisioning_failed` (`src/provisioning.ts:210`, `:240`) | Method and error text |
-| **Invocation logs** (platform) | "the request method and the request URL" for fetch handlers ([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)). Our URLs carry inbox and message ids and the list filters `from=` (a sender address) and `message_id=`, and search text `q=` (`src/agent-api.ts:120-140`). Whether headers or client IPs are recorded is not documented (spike 0008) |
+| **Invocation logs** (platform) | "the request method and the request URL" for fetch handlers ([Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/)). Our URLs carry inbox and message ids and the list filters `from=` (a sender address) and `message_id=`, and search text `q=` (`src/agent-api.ts:120-140`). Whether headers or client IPs are recorded is not documented (spike 0008). _Updated 2026-12-10:_ spike 0007 found the client IP and envelope sender and recipient recorded; the query string (`q`, `from=`) is no longer logged, because it is redacted on every stage, and Traces are pinned off ([#86](https://github.com/Quick-Release/bnq-agent-inbox/issues/86), ADR 0011) |
 
 **Analytics Engine is not used:** no binding in `alchemy.run.ts`, no
 `writeDataPoint` in `src/`. If it is added, data is kept three months
@@ -243,6 +243,32 @@ the page says nothing on location.
 **Outside our code, at Cloudflare:** Email Routing records per-message
 events with "sender, recipient, subject, message ID", kept 31 days
 ([Email Routing analytics](https://developers.cloudflare.com/email-routing/get-started/email-routing-analytics/)).
+
+_Updated 2026-12-10_ from the log research
+([#85](https://github.com/Quick-Release/bnq-agent-inbox/issues/85),
+`cloudflare-own-logs.md` on the branch `research/cloudflare-log-retention`,
+"What this changes"):
+
+- **Confirmed:** Workers Logs keep 7 days, stored worldwide without a
+  Metadata Boundary, with no delete; Email Routing analytics keep
+  31 days with sender, recipient, subject and message ID (the page moved
+  to `email-service/observability/metrics-analytics/`).
+- **Retention is the same on Free and Paid** and can only grow: Cloudflare
+  plans longer options, none shorter.
+- **Email Routing analytics also keep** the authentication results,
+  `sessionId` and `errorDetail`, and can't be turned off or shortened (API
+  schema).
+- **Three more stores, none of which can be turned off on our plan:**
+
+  | Store | What it holds | Kept |
+  | --- | --- | --- |
+  | Zone HTTP analytics | Client IP, path, user agent and country of each sampled agent API request (the query string likely too) | 31 days |
+  | Security Events | IP, path and query string of any request a security rule acted on or flagged | 31 days |
+  | Workers Issues occurrences | Request details of failed invocations | 7 days |
+
+  They are disclosed as Workers Logs are: in the processing facts sheet,
+  the organization notice and the processor's Art. 30 record
+  ([#114](https://github.com/Quick-Release/bnq-agent-inbox/issues/114) E2).
 
 ### Gaps
 
@@ -254,7 +280,10 @@ events with "sender, recipient, subject, message ID", kept 31 days
    `purpose` text, and the Cloudflare-side copies in §3.3.
 3. **Lazy expiry:** expired idempotency responses (which can quote decision
    text) stay until the same inbox sees another act.
-4. **Logs** carry addresses and search text (above).
+4. **Logs** carry addresses and search text (above). _Updated 2026-12-10:_
+   search text no longer (the query string is redacted); the client IP and
+   envelope addresses stay, 7 days, as the organization's data, disclosed
+   (#86, #114 E1).
 
 ## 2. Roles (Q1)
 
@@ -483,6 +512,9 @@ deleted by the consumer (`src/ingest.ts:114-118`). Concrete gaps:
 4. **Cloudflare-side copies** outlive the purge: D1 and DO recovery copies
    (30 days), Workers Logs (7 days), Email Routing analytics (31 days),
    Workflow instance state (7 days, ids only). Disclose; nothing to code.
+   _Updated 2026-12-10_ (#85): Cloudflare-side copies now run to 31 days for
+   zone HTTP analytics and Security Events as well as Email Routing, and
+   Workers Issues occurrences keep request details 7 days.
 5. **`control_audit`, `principals`, `credentials`** are organization-scoped,
    not inbox-scoped, so they are right to survive an inbox deletion; they
    need their own retention (§3.2) and an organization-level purge when an
