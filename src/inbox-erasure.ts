@@ -32,6 +32,18 @@ export interface FoundMessage {
   readonly rawSize: number;
   readonly attachments: number;
   readonly state: AgentState | null;
+  /** Current labels, by name; empty unless delivered. */
+  readonly labels: ReadonlyArray<string>;
+  /** Who read the body or attachments; empty unless delivered. */
+  readonly readers: ReadonlyArray<FoundMessageReader>;
+  /** How many decisions agents recorded; 0 unless delivered. Never their text. */
+  readonly decisions: number;
+}
+
+export interface FoundMessageReader {
+  readonly principalId: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
 }
 
 export interface FoundMessagesPage {
@@ -69,17 +81,49 @@ export const findBySender = Effect.fnUntraced(function* (sender: string, limit: 
       (SELECT count(*) FROM attachments WHERE message_id = messages.id) AS attachments
     FROM messages WHERE ${senderMatch(sql, sender)} AND ${after}
     ORDER BY received_at, id LIMIT ${limit + 1}`;
-  const messages = rows.slice(0, limit).map((row): FoundMessage => ({
-    messageId: row.id,
-    receivedAt: row.received_at,
-    deliveredAt: row.delivered_at,
-    kind: row.state === "delivered" ? "delivered" : row.body_dropped === 1 ? "stub" : "quarantined",
-    rawSize: row.raw_size,
-    attachments: row.attachments,
-    state: row.state === "delivered" ? row.agent_state : null,
-  }));
+  const page = rows.slice(0, limit);
+  const delivered = page.filter((row) => row.state === "delivered").map(({ id }) => id);
+  const labels = yield* labelsOf(delivered);
+  const readers = yield* readersOf(delivered);
+  const decisions = yield* decisionCountsOf(delivered);
+  const messages = page.map((row): FoundMessage => {
+    const isDelivered = row.state === "delivered";
+    return {
+      messageId: row.id,
+      receivedAt: row.received_at,
+      deliveredAt: row.delivered_at,
+      kind: isDelivered ? "delivered" : row.body_dropped === 1 ? "stub" : "quarantined",
+      rawSize: row.raw_size,
+      attachments: row.attachments,
+      state: isDelivered ? row.agent_state : null,
+      labels: labels.get(row.id) ?? [],
+      readers: readers.filter(({ messageId }) => messageId === row.id)
+        .map(({ principalId, firstAt, lastAt }) => ({ principalId, firstAt, lastAt })),
+      decisions: decisions.get(row.id) ?? 0,
+    };
+  });
   const last = messages.at(-1);
   return { messages, nextCursor: rows.length > limit && last ? { receivedAt: last.receivedAt, messageId: last.messageId } : null };
+});
+
+/** Each message's current labels, by name; removed labels are gone (only the act audit names them). */
+const labelsOf = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
+  const sql = yield* SqlClient.SqlClient;
+  const byMessage = new Map<string, Array<string>>();
+  if (ids.length === 0) return byMessage;
+  const rows = yield* sql<{ message_id: string; label: string }>`SELECT message_id, label FROM message_labels
+    WHERE ${idIn(sql, "message_id", ids)} ORDER BY message_id, label`;
+  for (const { message_id, label } of rows) byMessage.set(message_id, [...(byMessage.get(message_id) ?? []), label]);
+  return byMessage;
+});
+
+/** How many decisions each message has: a count, never their text. */
+const decisionCountsOf = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
+  const sql = yield* SqlClient.SqlClient;
+  if (ids.length === 0) return new Map<string, number>();
+  const rows = yield* sql<{ message_id: string; decisions: number }>`SELECT message_id, count(*) AS decisions FROM decisions
+    WHERE ${idIn(sql, "message_id", ids)} GROUP BY message_id`;
+  return new Map(rows.map(({ message_id, decisions }) => [message_id, decisions]));
 });
 
 /**

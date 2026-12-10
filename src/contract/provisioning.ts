@@ -620,6 +620,25 @@ export interface FoundMessageV1 {
   readonly attachments: number;
   /** The shared agent state of a delivered message; `null` otherwise. */
   readonly state: AgentStateV1 | null;
+  /**
+   * Current labels, by name (at most 32); empty unless delivered. Removed
+   * labels are not listed.
+   */
+  readonly labels: ReadonlyArray<string>;
+  /** Agent principals that read its body or attachments, by principal id; empty unless delivered. */
+  readonly readers: ReadonlyArray<FoundMessageReaderV1>;
+  /**
+   * How many decisions agents recorded on it; 0 unless delivered. Their text
+   * never comes here: the organization's own agent lists them (`list_decisions`).
+   */
+  readonly decisions: number;
+}
+
+/** One agent principal's first and last read of a found message's body or attachments. */
+export interface FoundMessageReaderV1 {
+  readonly principalId: string;
+  readonly firstAt: number;
+  readonly lastAt: number;
 }
 
 export interface FoundMessagesPageV1 {

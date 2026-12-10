@@ -2,7 +2,8 @@
 
 An organization answering an access request (GDPR Art. 15) can find what an
 inbox holds about one sender with `findMessages`, which returns metadata
-only. When it needs the messages themselves, an operator produces raw `.eml`
+only (with each message's labels, readers and decision count; the decisions'
+text comes from the organization's own agent through `list_decisions`). When it needs the messages themselves, an operator produces raw `.eml`
 copies of the message ids it names (ADR 0010). Self-service export waits for
 the operator path (#4).
 

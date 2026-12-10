@@ -103,14 +103,17 @@ describe("findMessages", () => {
     expect(page).toEqual({
       ok: true,
       messages: [
-        { messageId: stub, receivedAt: expect.any(Number), deliveredAt: null, kind: "stub", rawSize: expect.any(Number), attachments: 0, state: null },
+        {
+          messageId: stub, receivedAt: expect.any(Number), deliveredAt: null, kind: "stub", rawSize: expect.any(Number), attachments: 0,
+          state: null, labels: [], readers: [], decisions: 0,
+        },
         {
           messageId: quarantined, receivedAt: expect.any(Number), deliveredAt: null, kind: "quarantined",
-          rawSize: expect.any(Number), attachments: 0, state: null,
+          rawSize: expect.any(Number), attachments: 0, state: null, labels: [], readers: [], decisions: 0,
         },
         {
           messageId: delivered, receivedAt: expect.any(Number), deliveredAt: expect.any(Number), kind: "delivered",
-          rawSize: expect.any(Number), attachments: 1, state: "new",
+          rawSize: expect.any(Number), attachments: 1, state: "new", labels: [], readers: [], decisions: 0,
         },
       ],
       nextCursor: null,
@@ -121,6 +124,40 @@ describe("findMessages", () => {
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER })).messages.map(({ messageId }) => messageId))
       .toEqual([delivered]);
     expect(ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: "nobody@elsewhere.test" })).messages).toEqual([]);
+  });
+
+  it("shows each delivered message's current labels, its readers and how many decisions agents recorded", async () => {
+    const inbox = await erasableInbox();
+    const reader = await agent(inbox.org);
+    const actor = await agent(inbox.org);
+    ok(await inbox.org.setGrant(reader.principalId, inbox.id, ["read"]));
+    ok(await inbox.org.setGrant(actor.principalId, inbox.id, ["read", "act"]));
+    const handled = await deliverRaw(inbox.address, plainMail(inbox.address, "Invoice", "Body"));
+    const untouched = await deliverRaw(inbox.address, plainMail(inbox.address, "Reminder", "Body"));
+    const before = Date.now();
+    expect((await get(reader.token, `/v1/inboxes/${inbox.id}/messages/${handled}`)).status).toBe(200);
+    expect((await get(reader.token, `/v1/inboxes/${inbox.id}/messages/${handled}`)).status).toBe(200);
+    expect((await labelsHttp({ token: actor.token, inboxId: inbox.id, messageId: handled, add: ["billing", "urgent"] })).status).toBe(200);
+    expect((await labelsHttp({ token: actor.token, inboxId: inbox.id, messageId: handled, remove: ["urgent"] })).status).toBe(200);
+    for (const body of [{ summary: "Filed", labels: { add: ["filed"] } }, { summary: "Paid", state: "processed" }]) {
+      expect((await decisionHttp({ token: actor.token, inboxId: inbox.id, messageId: handled, body })).status).toBe(201);
+    }
+
+    const page = ok(await inbox.erasure.findMessages({ inboxId: inbox.id, sender: SENDER }));
+
+    expect(page.messages).toEqual([
+      expect.objectContaining({
+        messageId: handled, state: "processed", labels: ["billing", "filed"], decisions: 2,
+        readers: [{ principalId: reader.principalId, firstAt: expect.any(Number), lastAt: expect.any(Number) }],
+      }),
+      expect.objectContaining({ messageId: untouched, state: "new", labels: [], readers: [], decisions: 0 }),
+    ]);
+    const { firstAt, lastAt } = page.messages[0]!.readers[0]!;
+    expect(firstAt).toBeGreaterThanOrEqual(before);
+    expect(firstAt).toBeLessThanOrEqual(lastAt);
+    // Decision text and removed labels never reach Banquinha.
+    const serialised = JSON.stringify(page);
+    for (const text of ["Filed", "Paid", "urgent"]) expect(serialised).not.toContain(text);
   });
 });
 

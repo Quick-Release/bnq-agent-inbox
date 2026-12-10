@@ -213,8 +213,10 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
 - **The organization does it itself** through two provisioning methods:
   `findMessages` (one sender's messages in an inbox, matched case-insensitively
   against the envelope sender and the `From:` author; metadata only: ids,
-  times, delivered, quarantined or stub, size, attachment count, message state;
-  no subject, body or address) and `eraseMessages` (by message ids, or every
+  times, delivered, quarantined or stub, size, attachment count, message state,
+  current labels, the agent principals that read it with their first and last
+  read, and its number of decisions; no subject, body, address or decision
+  text) and `eraseMessages` (by message ids, or every
   message from one sender, at most 500 per call, paged with `more`).
 - **Who may call them:** owners and admins only, and never while
   impersonating. `findMessages` changes nothing but has its own access class,
@@ -244,6 +246,7 @@ spike 0007; the promises are **(working position: lawyer/DPO to confirm)**.
   and is re-applied after any restore:
   [point-in-time restore runbook](../runbooks/point-in-time-restore.md).
 - **Access requests:** `findMessages` tells the organization what is held.
+  Decision text comes from the organization's own agent (`list_decisions`).
   Raw copies of named messages come from an operator:
   [access-copy runbook](../runbooks/access-copy.md). Self-service export
   waits for the operator path (#4).
