@@ -13,7 +13,8 @@
  *    cannot name a period the code (or the platform list) doesn't have.
  *
  * It also checks that the quarantine budget the sheet and the organization
- * notice quote is the one in the config (#133).
+ * notice quote is the one in the config (#133), and that the organization
+ * notice names only the sheet's periods, in both languages alike (#141).
  */
 import { describe, expect, it } from "vitest";
 import sheet from "../docs/data-protection/processing-facts-sheet.md?raw";
@@ -137,5 +138,63 @@ describe("the processing facts sheet", () => {
     ] as const) {
       expect({ name, budgets: budgets(text, messagesOr) }).toEqual({ name, budgets: [{ messages, bytes }] });
     }
+  });
+});
+
+/**
+ * The organization notice (#141) is what the organization reads before it
+ * signs, so its numbers must be the facts sheet's, and the Portuguese copy it
+ * actually receives must say the same as the English source.
+ */
+describe("the organization notice", () => {
+  /** The text the organization receives: everything below the first rule. */
+  const body = (text: string) => {
+    const at = text.indexOf("\n---\n");
+    if (at < 0) throw new Error("no rule before the notice text");
+    return text.slice(at + 5).replace(/\s+/g, " ");
+  };
+  const en = body(notice);
+  const pt = body(noticePt);
+
+  const PT_UNIT: Record<string, Unit> = { segundo: "second", minuto: "minute", hora: "hour", dia: "day", ano: "year" };
+  /** Each duration as "<seconds>" or "<n> working days", in reading order. */
+  const durationsEn = (text: string) =>
+    [...text.matchAll(/\b(\d[\d,]*) (working )?(second|minute|hour|day|year)s?\b/g)].map(([, n, working, unit]) =>
+      working ? `${n} working days` : String(Number(n!.replaceAll(",", "")) * SECONDS[unit as Unit]));
+  const durationsPt = (text: string) =>
+    [...text.matchAll(/\b(\d[\d.]*) (segundo|minuto|hora|dia|ano)s?( úteis)?\b/g)].map(([, n, unit, working]) =>
+      working ? `${n} working days` : String(Number(n!.replaceAll(".", "")) * SECONDS[PT_UNIT[unit!]!]));
+
+  it("names only periods the facts sheet states", () => {
+    const sheetDurations = new Set(durationsEn(sheet.replace(/\s+/g, " ")));
+    expect(durationsEn(en).length).toBeGreaterThan(0);
+    expect(durationsEn(en).filter((d) => !sheetDurations.has(d))).toEqual([]);
+  });
+
+  it("gives the same periods in Portuguese as in English", () => {
+    expect(durationsPt(pt).sort()).toEqual(durationsEn(en).sort());
+  });
+
+  it("carries the same numbers in Portuguese as in English", () => {
+    const numbers = (text: string) => [...text.matchAll(/\d[\d,.]*\d|\d/g)].map(([n]) => n.replace(/[,.]$/, "").replace(/[,.](?=\d{3}\b)/g, "")).sort();
+    expect(numbers(pt)).toEqual(numbers(en));
+  });
+
+  it.each([
+    ["names the Provider", /GETQUICK/, /GETQUICK/],
+    ["promises the breach notice as decided", /personal data breach.*without undue delay and at the latest within 48 hours/, /violação de dados pessoais.*sem demora injustificada e, o mais tardar, no prazo de 48 horas/],
+    ["names the CNPD list item for the DPIA", /Regulamento n\.º 1\/2018 \(item 9\)/, /Regulamento n\.º 1\/2018 \(ponto 9\)/],
+    ["says where data is stored and processed", /stored in the EU; they may be processed outside the EEA, including in the USA/, /conservados na UE; podem ser tratados fora do EEE, incluindo nos EUA/],
+    ["names the transfer basis in order", /Data Privacy Framework.*Standard Contractual Clauses/, /Quadro de Privacidade de Dados.*cláusulas contratuais-tipo/],
+    ["discloses the logs and the stores", /Workers Logs.*Email Routing analytics.*HTTP analytics.*Security Events.*Workers Issues.*Network Data/, /Workers Logs.*Email Routing.*Análise HTTP.*Security Events.*Workers Issues.*Network Data/],
+    ["names the possible hold's reply", /`421`/, /`421`/],
+    ["links the DPA", /\]\(dpa\.md\)/, /\]\(dpa\.pt\.md\)/],
+  ])("%s", (_, english, portuguese) => {
+    expect(en).toMatch(english);
+    expect(pt).toMatch(portuguese);
+  });
+
+  it("never names Quick-Release as a party", () => {
+    expect(en + pt).not.toMatch(/Quick-Release/);
   });
 });
