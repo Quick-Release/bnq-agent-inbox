@@ -78,6 +78,9 @@ export interface Alert {
   /** ISO time of the run that detected it. */
   readonly at: string;
   readonly issue: number;
+  /** The sub-processors its rows named, and Cloudflare's text: what a later signal is matched against. */
+  readonly names: ReadonlyArray<string>;
+  readonly text: string;
 }
 /** `state.json` on the orphan `subprocessor-watch-state` branch. */
 export interface WatchState {
@@ -102,7 +105,7 @@ export interface ChangeEvent {
   readonly item: FeedItem | null;
   readonly rows: ReadonlyArray<RowChange>;
   readonly detectedAt: number;
-  /** An alert within the last 14 days: this signal is a comment on that alert's issue. */
+  /** An earlier alert for the same change, on an issue first opened less than 14 days ago: this signal is a comment there. */
   readonly followUpOf: Alert | null;
 }
 export type CheckResult =
@@ -158,7 +161,7 @@ export const readSnapshot = (raw: RawSnapshot): { readonly snapshot: Snapshot } 
 };
 
 /** Why a snapshot can't be trusted, or null. */
-export const insane = (snapshot: Snapshot): string | null => {
+export const untrustworthy = (snapshot: Snapshot): string | null => {
   if (snapshot.feed.length < MIN_FEED_ITEMS) return `the feed has ${snapshot.feed.length} items (expected at least ${MIN_FEED_ITEMS})`;
   if (!snapshot.feed.some((item) => item.guid === FEED_ANCHOR_GUID)) return "the feed is missing its 2022 anchor item";
   for (const page of PAGE_NAMES) {
@@ -202,9 +205,53 @@ const diffPage = (page: Page, before: ReadonlyArray<Row>, after: ReadonlyArray<R
   return { changes, churn: changes.length / Math.max(before.length, 1) };
 };
 
+/** A sub-processor's name without its legal form, to find it in Cloudflare's prose ("Accenture (UK) Limited" → "accenture"). */
+const coreName = (name: string): string =>
+  (name.split(/[,(]/)[0] ?? name)
+    .replace(/\b(inc|llc|llp|ltd|limited|corp|corporation|gmbh|sas|bv|b\.v|pbc|pte|plc|co|s\.a|sa|ag|ab|k\.k)\.?(\s|$)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+const mentions = (text: string, name: string): boolean => {
+  const core = coreName(name);
+  return core !== "" && text.toLowerCase().includes(core);
+};
+const itemText = (item: FeedItem | null): string => (item ? `${item.title} ${item.description}` : "");
+
+/** With several new feed items in one run, each gets the rows its text names; rows no item names go to all of them. */
+const rowsOf = (item: FeedItem, newItems: ReadonlyArray<FeedItem>, rows: ReadonlyArray<RowChange>): ReadonlyArray<RowChange> =>
+  newItems.length === 1
+    ? rows
+    : rows.filter((change) => mentions(itemText(item), change.row.name) || !newItems.some((other) => mentions(itemText(other), change.row.name)));
+
+/** The alert recorded once an event is posted. */
+export const alertOf = (event: ChangeEvent, issue: number, at: number): Alert => ({
+  key: event.key,
+  at: new Date(at).toISOString(),
+  issue,
+  names: [...new Set(event.rows.map((change) => change.row.name))].sort(),
+  text: itemText(event.item),
+});
+
+/**
+ * The same change seen again (the page one day, the feed item the next): a
+ * name in common, or one side's sub-processor named in the other's text,
+ * on an issue first opened less than 14 days ago. The latest such alert.
+ */
+const followUpOf = (alerts: ReadonlyArray<Alert>, item: FeedItem | null, rows: ReadonlyArray<RowChange>, now: number): Alert | null => {
+  const names = rows.map((change) => change.row.name);
+  const text = itemText(item);
+  const opened = new Map<number, number>();
+  for (const alert of alerts) if (!opened.has(alert.issue)) opened.set(alert.issue, Date.parse(alert.at));
+  const same = (alert: Alert) =>
+    names.some((name) => alert.names.some((other) => coreName(other) === coreName(name)) || mentions(alert.text, name)) ||
+    alert.names.some((name) => mentions(text, name));
+  return [...alerts].reverse().find((alert) => now - (opened.get(alert.issue) ?? 0) < FOLLOW_UP_DAYS * DAY && same(alert)) ?? null;
+};
+
 /** Compares a fetch with the state: what needs an issue, and the next state (without the alerts, which `withAlert` adds once posted). */
 export const check = (state: WatchState, snapshot: Snapshot, now: number): CheckResult => {
-  const reason = insane(snapshot);
+  const reason = untrustworthy(snapshot);
   if (reason) return { broken: reason };
 
   const notes: string[] = [];
@@ -223,18 +270,14 @@ export const check = (state: WatchState, snapshot: Snapshot, now: number): Check
   }
 
   const alerted = new Set(state.alerts.map((alert) => alert.key));
-  const last = state.alerts.at(-1);
-  const followUpOf = last && now - Date.parse(last.at) < FOLLOW_UP_DAYS * DAY ? last : null;
   const events: ChangeEvent[] = [];
-  for (const item of newItems) {
-    const key = `feed:${item.guid}`;
-    if (!alerted.has(key)) events.push({ key, item, rows, detectedAt: now, followUpOf });
-  }
-  if (newItems.length === 0 && rows.length > 0) {
+  const signal = (key: string, item: FeedItem | null, itemRows: ReadonlyArray<RowChange>) => {
+    if (!alerted.has(key)) events.push({ key, item, rows: itemRows, detectedAt: now, followUpOf: followUpOf(state.alerts, item, itemRows, now) });
+  };
+  for (const item of newItems) signal(`feed:${item.guid}`, item, rowsOf(item, newItems, rows));
+  if (newItems.length === 0 && rows.length > 0)
     // The pages changed with no feed item (not posted yet, or a row edited).
-    const key = `page:${rows.map((change) => `${change.kind} ${change.page} ${rowKey(change.row)}`).sort().join(" / ")}`;
-    if (!alerted.has(key)) events.push({ key, item: null, rows, detectedAt: now, followUpOf });
-  }
+    signal(`page:${rows.map((change) => `${change.kind} ${change.page} ${rowKey(change.row)}`).sort().join(" / ")}`, null, rows);
 
   return {
     broken: null,
@@ -317,16 +360,22 @@ const fill = (template: string, values: Readonly<Record<string, string>>): strin
 
 const quote = (lines: ReadonlyArray<string>): string => lines.map((line) => (line === "" ? ">" : `> ${line}`)).join("\n");
 
+/** A Cloudflare affiliate has no task on the list. */
+const AFFILIATE = "(Cloudflare affiliate)";
+const taskOf = (activity: string): string => activity || AFFILIATE;
+
+/** One language's notice as a Markdown quote, the subject first. */
+const quoteNotice = (subjectLabel: string, notice: { readonly subject: string; readonly body: ReadonlyArray<string> }, values: Readonly<Record<string, string>>): string =>
+  quote([`**${subjectLabel}:** ${fill(notice.subject, values)}`, ...notice.body.flatMap((paragraph) => ["", fill(paragraph, values)])]);
+
 const renderNotice = (row: Row | null, d: Dates, link: string): string => {
   const name = row?.name ?? "{name}";
-  const task = row ? row.activity || "(Cloudflare affiliate)" : "{task}";
+  const task = row ? taskOf(row.activity) : "{task}";
   const location = row?.location ?? "{location}";
-  const en = { name, task, location, earliestStart: d.earliestStart, objectBy: d.objectBy, link };
-  const pt = { nome: name, tarefa: task, localização: location, início: d.earliestStart, data: d.objectBy, ligação: link };
   return [
-    quote([`**Subject:** ${fill(NOTICE.en.subject, en)}`, "", ...NOTICE.en.body.flatMap((p) => [fill(p, en), ""]).slice(0, -1)]),
+    quoteNotice("Subject", NOTICE.en, { name, task, location, earliestStart: d.earliestStart, objectBy: d.objectBy, link }),
     "",
-    quote([`**Assunto:** ${fill(NOTICE.pt.subject, pt)}`, "", ...NOTICE.pt.body.flatMap((p) => [fill(p, pt), ""]).slice(0, -1)]),
+    quoteNotice("Assunto", NOTICE.pt, { nome: name, tarefa: task, localização: location, início: d.earliestStart, data: d.objectBy, ligação: link }),
   ].join("\n");
 };
 
@@ -343,8 +392,8 @@ const diffTable = (rows: ReadonlyArray<RowChange>): string =>
     "| Change | Sub-processor | Task | Location | Page |",
     "|---|---|---|---|---|",
     ...rows.map((change) => {
-      const was = (now: string, then: string | undefined) => (then !== undefined && then !== now ? `${cell(then || "(affiliate)")} → ${cell(now || "(affiliate)")}` : cell(now || "(affiliate)"));
-      return `| ${KIND[change.kind]} | ${cell(change.row.name)} | ${was(change.row.activity, change.before?.activity)} | ${was(change.row.location, change.before?.location)} | ${change.page} |`;
+      const fromTo = (now: string, then: string | undefined) => (then !== undefined && then !== now ? `${cell(then)} → ${cell(now)}` : cell(now));
+      return `| ${KIND[change.kind]} | ${cell(change.row.name)} | ${fromTo(taskOf(change.row.activity), change.before && taskOf(change.before.activity))} | ${fromTo(change.row.location, change.before?.location)} | ${change.page} |`;
     }),
   ].join("\n");
 
@@ -367,10 +416,12 @@ export const renderIssue = (event: ChangeEvent): { readonly title: string; reado
   ].filter((line) => line !== "");
 
   const body = [
-    ...(event.followUpOf ? [`**Follow-up signal** for the change in this issue (within ${FOLLOW_UP_DAYS} days of it).`, ""] : []),
-    send
-      ? "**Send to every organization** (an addition or replacement, DPA Clause 7.7(a) and S4)."
-      : "**Record only, do not send:** a removal needs no notice to organizations.",
+    ...(event.followUpOf ? [`**Follow-up signal** for the change in this issue (within ${FOLLOW_UP_DAYS} days of its first alert).`, ""] : []),
+    !send
+      ? "**Record only, do not send:** a removal needs no notice to organizations."
+      : event.rows.length === 0
+        ? "**Send to every organization if this adds or replaces a sub-processor** (no row changed on the list pages yet: read them first; a removal is record only)."
+        : "**Send to every organization** (an addition or replacement, DPA Clause 7.7(a) and S4).",
     "",
     ...warnings.flatMap((warning) => [warning, ""]),
     `**Cloudflare says:** ${what}${event.item?.link ? ` (${event.item.link})` : ""}`,
@@ -445,7 +496,7 @@ export const runWatch = async (ports: WatchPorts, options: WatchOptions): Promis
   const now = ports.now();
 
   if (!state) {
-    const reason = insane(read.snapshot);
+    const reason = untrustworthy(read.snapshot);
     if (reason) throw new WatchFailure(reason);
     const first = baseline(read.snapshot);
     await ports.writeState(first);
@@ -474,7 +525,7 @@ export const runWatch = async (ports: WatchPorts, options: WatchOptions): Promis
       opened.push(issue);
       ports.log(`${event.key}: opened #${issue}`);
     }
-    next = withAlert(next, { key: event.key, at: new Date(now).toISOString(), issue });
+    next = withAlert(next, alertOf(event, issue, now));
   }
   await ports.writeState(next);
   if (result.events.length === 0) ports.log("no change");

@@ -11,7 +11,7 @@ import professionalHtml from "./fixtures/subprocessor-watch/professional.html?ra
 import servicesHtml from "./fixtures/subprocessor-watch/services.html?raw";
 import noticeTemplate from "../docs/handover/subprocessor-notice.md?raw";
 import {
-  baseline, check, dates, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runWatch, withAlert, WatchFailure,
+  alertOf, baseline, check, dates, keyMarker, NOTICE, objectBy, readSnapshot, renderIssue, runWatch, withAlert, WatchFailure,
   type ChangeEvent, type CheckResult, type FeedItem, type RawSnapshot, type Snapshot, type WatchState,
 } from "../scripts/subprocessor-watch.ts";
 
@@ -58,7 +58,7 @@ const ok = (result: CheckResult): Checked => {
 };
 /** The state after the run posted its events (issue numbers from 100). */
 const posted = (result: Checked, at: number, issue = 100): WatchState =>
-  result.events.reduce((state, event, index) => withAlert(state, { key: event.key, at: new Date(at).toISOString(), issue: issue + index }), result.state);
+  result.events.reduce((state, event, index) => withAlert(state, alertOf(event, issue + index, at)), result.state);
 
 const NEW_ITEM: FeedItem = {
   guid: "0d7c1b9e-0000-4000-8000-000000000001",
@@ -152,13 +152,55 @@ describe("the prototype's scenarios", () => {
     const day2 = withChange(live(), NEW_ITEM, NEW_ROW);
     const second = ok(check(posted(first, NOW, 7), day2, NOW + DAY));
     expect(second.events).toHaveLength(1);
-    expect(second.events[0]!.followUpOf).toEqual({ key: first.events[0]!.key, at: new Date(NOW).toISOString(), issue: 7 });
+    expect(second.events[0]!.followUpOf).toMatchObject({ key: first.events[0]!.key, at: new Date(NOW).toISOString(), issue: 7 });
+  });
+
+  it("makes the page edit after its feed item a follow-up too, matched by the name in Cloudflare's text", () => {
+    const first = ok(check(base, withChange(live(), NEW_ITEM, null), NOW));
+    const second = ok(check(posted(first, NOW, 7), withChange(live(), NEW_ITEM, NEW_ROW), NOW + DAY));
+    expect(second.events).toHaveLength(1);
+    expect(second.events[0]!.followUpOf).toMatchObject({ issue: 7 });
+  });
+
+  it("opens a new issue for a different change within 14 days", () => {
+    const first = ok(check(base, withChange(live(), null, NEW_ROW), NOW));
+    const other = { ...NEW_ITEM, guid: "0d7c1b9e-0000-4000-8000-000000000002", description: "Added Other Vendor SAS for AI Gateway." };
+    const otherRow = { name: "Other Vendor SAS", activity: "AI Gateway", location: "France" };
+    const second = ok(check(posted(first, NOW, 7), withChange(withChange(live(), null, NEW_ROW), other, otherRow), NOW + DAY));
+    expect(second.events).toHaveLength(1);
+    expect(second.events[0]!.followUpOf).toBeNull();
+  });
+
+  it("counts the 14 days from the first issue, not from the last comment", () => {
+    const day0 = ok(check(base, withChange(live(), null, NEW_ROW), NOW));
+    const state0 = posted(day0, NOW, 7);
+    const day10 = ok(check(state0, withChange(live(), NEW_ITEM, NEW_ROW), NOW + 10 * DAY));
+    expect(day10.events[0]!.followUpOf).toMatchObject({ issue: 7 });
+    const state10 = withAlert(day10.state, alertOf(day10.events[0]!, 7, NOW + 10 * DAY));
+    const moved = { ...live(), tables: { ...live().tables, services: [...live().tables.services, { ...NEW_ROW, location: "Germany" }] } };
+    const day15 = ok(check(state10, { ...moved, feed: withChange(live(), NEW_ITEM, null).feed }, NOW + 15 * DAY));
+    expect(day15.events).toHaveLength(1);
+    expect(day15.events[0]!.followUpOf).toBeNull();
   });
 
   it("opens a new issue for a signal more than 14 days after the last alert", () => {
     const first = ok(check(base, withChange(live(), null, NEW_ROW), NOW));
     const later = ok(check(posted(first, NOW), withChange(live(), NEW_ITEM, NEW_ROW), NOW + 15 * DAY));
     expect(later.events[0]!.followUpOf).toBeNull();
+  });
+});
+
+describe("two feed items in one run", () => {
+  it("gives each item the rows its text names", () => {
+    const other = { ...NEW_ITEM, guid: "0d7c1b9e-0000-4000-8000-000000000002", description: "Removed Groq, Inc. from AI Gateway." };
+    const snapshot = withChange(live(), NEW_ITEM, NEW_ROW);
+    const services = snapshot.tables.services.filter((row) => row.name !== "Groq, Inc.");
+    const both: Snapshot = { feed: [...snapshot.feed, other], tables: { ...snapshot.tables, services } };
+    const { events } = ok(check(baseline(live()), both, NOW));
+    expect(events.map((event) => [event.item?.guid, event.rows.map((change) => `${change.kind} ${change.row.name}`)])).toEqual([
+      [NEW_ITEM.guid, ["added Example Analytics GmbH"]],
+      [other.guid, ["removed Groq, Inc."]],
+    ]);
   });
 });
 
@@ -264,6 +306,12 @@ describe("the issue", () => {
     expect(overdue.body).toContain("(object by 2026-12-18)");
   });
 
+  it("asks to confirm on the pages before sending when no row changed yet", () => {
+    const { body } = renderIssue({ ...added, rows: [] });
+    expect(body).toMatch(/^\*\*Send to every organization if this adds or replaces a sub-processor\*\*/);
+    expect(body).toContain("> **Subject:** Change to our sub-processors: {name} (object by 2026-12-17)");
+  });
+
   it("flags a page-only change as having no notice date", () => {
     const { title, body } = renderIssue({ key: "page:x", item: null, detectedAt, followUpOf: null, rows: added.rows });
     expect(title).toBe("Sub-processor change: list page edited (pass on by 2026-12-12)");
@@ -345,7 +393,7 @@ describe("a scheduled run", () => {
     expect(await runWatch(ports, OPTIONS)).toEqual({ opened: [200], commented: [] });
     expect(world.issues).toHaveLength(1);
     expect(world.issues[0]).toMatchObject({ title: "Sub-processor change: December 9, 2026 (pass on by 2026-12-11)", labels: ["subprocessor-watch"], assignees: ["watch-owner"] });
-    expect(world.state!.alerts).toEqual([{ key: `feed:${NEW_ITEM.guid}`, at: "2026-12-10T12:00:00.000Z", issue: 200 }]);
+    expect(world.state!.alerts).toMatchObject([{ key: `feed:${NEW_ITEM.guid}`, at: "2026-12-10T12:00:00.000Z", issue: 200 }]);
     await runWatch(ports, OPTIONS);
     expect(world.issues).toHaveLength(1);
   });
@@ -356,7 +404,7 @@ describe("a scheduled run", () => {
     world.state = baseline(live()); // the state commit never landed
     expect(await runWatch(ports, OPTIONS)).toEqual({ opened: [], commented: [] });
     expect(world.issues).toHaveLength(1);
-    expect(world.state!.alerts).toEqual([{ key: `feed:${NEW_ITEM.guid}`, at: "2026-12-10T12:00:00.000Z", issue: 200 }]);
+    expect(world.state!.alerts).toMatchObject([{ key: `feed:${NEW_ITEM.guid}`, at: "2026-12-10T12:00:00.000Z", issue: 200 }]);
   });
 
   it("comments on the first issue for a second signal within 14 days", async () => {

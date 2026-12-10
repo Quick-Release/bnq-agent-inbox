@@ -51,7 +51,7 @@ const github = async (method, path, body) => {
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!response.ok) throw new Error(`GitHub ${method} ${path}: HTTP ${response.status} ${await response.text()}`);
+  if (!response.ok) throw Object.assign(new Error(`GitHub ${method} ${path}: HTTP ${response.status} ${await response.text()}`), { status: response.status });
   return response.status === 204 ? null : response.json();
 };
 
@@ -78,7 +78,8 @@ const findByKey = async (key) => {
 const ensureLabel = async () => {
   try {
     await github("GET", `/repos/${repository}/labels/${LABEL}`);
-  } catch {
+  } catch (error) {
+    if (error.status !== 404) throw error;
     await github("POST", `/repos/${repository}/labels`, { name: LABEL, color: "d93f0b", description: "Cloudflare sub-processor change to pass on (sub-processor watch)" });
   }
 };

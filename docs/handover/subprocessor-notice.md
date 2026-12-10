@@ -45,8 +45,8 @@ from its date if it is earlier.
 
 `{task}` and `{location}` are Cloudflare's own words from its list (English in
 both languages); a Cloudflare affiliate has no task on the list and reads
-"(Cloudflare affiliate)". Dates are `YYYY-MM-DD`. `{link}` is Cloudflare's
-list page the change is on.
+"(Cloudflare affiliate)". Dates are `YYYY-MM-DD`. `{link}` is the feed item's
+link when it has one, otherwise Cloudflare's list page the change is on.
 
 ### English
 
