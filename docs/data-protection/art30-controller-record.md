@@ -39,6 +39,7 @@ which is still open.
 | --- | --- | --- | --- |
 | 2026-12-09 | 1.0 | Co-founders | All |
 | 2026-12-10 | 1.1 | Co-founders | Sources (balancing test linked), 4 (T05 and T06 added, as DPA Clause S6(f) decided), 5, 6 |
+| 2026-12-10 | 1.2 | Co-founders | 6 (M04 links the breach-notice runbook) |
 
 ## 1. Controller (responsável)
 
@@ -104,6 +105,6 @@ states the same exclusion of Cloudflare's logs and why.
 | M01 | Data minimisation | The IP block list lives in isolate memory only, for 60 seconds, and is never logged by our code (ADR 0011) | 60 seconds | T01 |
 | M02 | Separation from the public repository | Signed DPAs, contact lists, the breach log and abuse reports are kept privately, never in this public repository; only the runbook and templates are in it | — | T02, T03, T04 |
 | M03 | Logical access control | Access to the private store limited to the two co-founders ⟨DPA⟩ | — | T02, T03, T04 |
-| M04 | Incident response | The breach-notice runbook: two tracks, the CNPD within 72 hours for the Provider's own data unless unlikely to result in a risk, people affected told if the risk is high (Arts. 33–34) | — | T03 |
+| M04 | Incident response | The [breach-notice runbook](../runbooks/breach-notice.md): two tracks, the CNPD within 72 hours for the Provider's own data unless unlikely to result in a risk, people affected told if the risk is high (Arts. 33–34) | — | T03 |
 | M05 | Shared measures | The service's measures in the processor record's [section 6](art30-processor-record.md#6-security-measures-medidas-de-segurança) apply to T01, T05 and T06, among them access to the Cloudflare account limited to the co-founders (DPA Annex II) | — | T01, T05, T06 |
 | M06 | Deletion on schedule | Control audit rows are deleted by the scheduled run 365 days after each instruction | 365 days | T06 |
