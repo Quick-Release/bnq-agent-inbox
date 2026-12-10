@@ -300,13 +300,14 @@ e em inglês, que cobre o serviço, as suas transferências e os seus registos.
 
 - a) O Prestador informa a organização, por correio eletrónico para a pessoa
   de contacto do anexo I, no prazo de 2 dias após a comunicação da Cloudflare
-  de uma alteração dos seus subcontratantes ulteriores, e sempre pelo menos
+  de que acrescenta ou substitui um subcontratante ulterior, e sempre pelo menos
   14 dias antes de o novo subcontratante ulterior começar a tratar dados. A
   comunicação identifica o subcontratante ulterior, a sua localização, o que
-  vai fazer e a data em que começa. O mesmo se aplica a qualquer
+  vai fazer e a data mais cedo em que pode começar. O mesmo se aplica a qualquer
   subcontratante ulterior que o próprio Prestador acrescente.
 - b) A organização pode opor-se por escrito no prazo de 7 dias a contar da
-  comunicação, indicando os motivos. O Prestador apresenta a oposição à
+  comunicação, e nunca depois de 9 dias a contar da comunicação da
+  Cloudflare, indicando os motivos. O Prestador apresenta a oposição à
   Cloudflare.
 - c) Se a oposição não for resolvida antes de o novo subcontratante ulterior
   começar, o Prestador não o usa para os dados da organização. Para isso, o
