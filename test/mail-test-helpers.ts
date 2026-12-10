@@ -49,6 +49,10 @@ export const fakeEmail = (to: string, raw: string, from: string = OUTSIDE_ENVELO
   return { message, rejected };
 };
 
+/** Turns the hold switch on or off, as the runbook's `wrangler d1 execute` does (docs/runbooks/hold-mail.md). */
+export const setHoldMail = (on: boolean) =>
+  env.CONTROL.prepare("UPDATE service_settings SET hold_mail = ? WHERE id = 1").bind(on ? 1 : 0).run();
+
 /** RPC return types lose union narrowing through the stub, so read the id explicitly. */
 export const inboxIdOf = (created: unknown): string => {
   const r = created as { ok: boolean; inbox?: { inboxId?: string } };

@@ -7,7 +7,7 @@ import { v7 as uuidv7 } from "uuid";
 import { normaliseRecipient } from "./address.ts";
 import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
-import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readMailHold, recordDeadLetter } from "./control.ts";
+import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readHoldMail, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
@@ -51,7 +51,7 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
   // The hold switch (#134) comes first, before anything that could reject or
   // write. A held mail, or a failed read, throws: Email Routing answers
   // `421 4.3.0` and the sender retries; nothing is stored or bounced.
-  if (await Effect.runPromise(readMailHold.pipe(Effect.provide(ControlLayer(env.CONTROL))))) {
+  if (await Effect.runPromise(readHoldMail.pipe(Effect.provide(ControlLayer(env.CONTROL))))) {
     const inboxId = await heldInboxId(message, env);
     log("warn", "email.held", inboxId ? { inboxId } : {});
     throw new Error("Mail is held");

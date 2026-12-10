@@ -38,7 +38,7 @@ export interface AddressRow {
  * The row comes from migration 0010; a missing row is an error, so `email()`
  * fails safe and defers rather than accepting mail it was told to hold.
  */
-export const readMailHold = Effect.gen(function* () {
+export const readHoldMail = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ hold_mail: 0 | 1 }>`SELECT hold_mail FROM service_settings WHERE id = 1`;
   const row = rows[0];

@@ -198,6 +198,10 @@ The order of a relevance search's best 200 matches, fixed when its first page is
 
 ## Incidents
 
+**Hold switch**:
+A service-wide flag an operator turns on during an incident: every incoming mail is deferred before anything else is checked, so senders retry and nothing is stored or bounced. Mail it defers is **held**; turning the flag off **releases** the hold and lets the next retries in. Flipped in D1, never by a deploy.
+_Avoid_: Pause (that is one **inbox**), kill switch, catch-all off
+
 **Security incident**:
 An event that may compromise the service's data or systems: an alert, a Cloudflare notice, a leaked **credential**. It is assessed, and becomes a **personal data breach** only once it is established that personal data was affected.
 _Avoid_: Breach (until established), outage

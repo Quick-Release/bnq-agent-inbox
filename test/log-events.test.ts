@@ -10,7 +10,7 @@ import worker from "../src/index.ts";
 import { newToken } from "../src/token.ts";
 import { actableInbox, sendWith, stateRequest } from "./agent-act-helpers.ts";
 import { agent, freshIp, freshOrganization, HOST, newInbox, ok } from "./agent-test-helpers.ts";
-import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail } from "./mail-test-helpers.ts";
+import { accept, authenticatedMime, captureEnqueuedMail, consume, createAllowlistedInbox, fakeEmail, setHoldMail } from "./mail-test-helpers.ts";
 import { callTool } from "./mcp-test-helpers.ts";
 import { orgA } from "./provisioning-test-helpers.ts";
 
@@ -107,14 +107,13 @@ describe("mail log events", () => {
 
   it("logs a held mail at warn with its inbox, or nothing when the recipient is not ours", async () => {
     const inboxId = await createAllowlistedInbox(orgA, "log-held");
-    const hold = (on: boolean) => env.CONTROL.prepare("UPDATE service_settings SET hold_mail = ? WHERE id = 1").bind(on ? 1 : 0).run();
-    await hold(true);
+    await setHoldMail(true);
     try {
       for (const to of ["log-held@example.test", "nobody-here@example.test"]) {
         await expect(worker.email(fakeEmail(to, authenticatedMime(to, "Hi", "hi")).message, env)).rejects.toThrow("Mail is held");
       }
     } finally {
-      await hold(false);
+      await setHoldMail(false);
     }
     expect(events("email.held")).toEqual([
       { level: "warn", entry: { event: "email.held", inboxId } },

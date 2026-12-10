@@ -2,20 +2,17 @@ import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Env, IngestionLimits } from "../src/env.ts";
 import worker from "../src/index.ts";
-import { acceptAndConsume, authenticatedMime, captureEnqueuedMail, createAllowlistedInbox, fakeEmail } from "./mail-test-helpers.ts";
+import { acceptAndConsume, authenticatedMime, captureEnqueuedMail, createAllowlistedInbox, fakeEmail, setHoldMail } from "./mail-test-helpers.ts";
 import { listDelivered, orgA } from "./provisioning-test-helpers.ts";
 
-/** What the runbook's `wrangler d1 execute` runs (docs/runbooks/hold-mail.md). */
-const setHold = (on: boolean) => env.CONTROL.prepare("UPDATE service_settings SET hold_mail = ? WHERE id = 1").bind(on ? 1 : 0).run();
-
-afterEach(() => setHold(false));
+afterEach(() => setHoldMail(false));
 
 describe("hold switch", () => {
   it("defers mail while the hold is on, before any write, and lets the retry in once it is off", async () => {
     const inboxId = await createAllowlistedInbox(orgA, "hold-on");
     const to = "hold-on@example.test";
     const raw = authenticatedMime(to, "held", "hello");
-    await setHold(true);
+    await setHoldMail(true);
 
     const { sent, testEnv } = captureEnqueuedMail();
     const held = fakeEmail(to, raw);
@@ -25,13 +22,13 @@ describe("hold switch", () => {
     expect((await env.MAIL.list({ prefix: `${inboxId}/` })).objects).toEqual([]);
     expect(await listDelivered(inboxId)).toEqual({ ok: true, messages: [] });
 
-    await setHold(false);
+    await setHoldMail(false);
     await acceptAndConsume(to, raw);
     expect(await listDelivered(inboxId)).toMatchObject({ ok: true, messages: [{ subject: "held" }] });
   });
 
   it("defers instead of rejecting mail that would otherwise bounce", async () => {
-    await setHold(true);
+    await setHoldMail(true);
     const tiny: Env = { ...env, INGESTION_LIMITS: { ...env.INGESTION_LIMITS, sizeCapBytes: 1 } satisfies IngestionLimits };
     for (const [to, testEnv] of [["nobody-here@example.test", env], ["hold-oversize@example.test", tiny]] as const) {
       const held = fakeEmail(to, authenticatedMime(to, "held", "hello"));

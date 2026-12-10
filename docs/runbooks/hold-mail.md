@@ -44,7 +44,7 @@ on or off, never an agent. On `skeleton`, anyone may, for a rehearsal.
    `skeleton` or `production`. It sets the flag and prints it back:
 
    ```sh
-   sigillo run -p <BNQ Agent Inbox> --env <stage env> --command \
+   sigillo run -p <SIGILLO_PROJECT_ID> --env <stage env> --command \
      'CLOUDFLARE_API_TOKEN=$HOLD_MAIL_CLOUDFLARE_API_TOKEN npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote \
         --command "UPDATE service_settings SET hold_mail = 1 WHERE id = 1; SELECT hold_mail FROM service_settings"'
    ```
