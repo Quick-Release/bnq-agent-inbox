@@ -19,7 +19,7 @@ describe("stage table (ADR 0012)", () => {
     });
   });
 
-  it("resolves production on bnq.pt, without a sending subdomain, behind the release guard, with the Monitors and no catch-all", () => {
+  it("resolves production on bnq.pt, without a sending subdomain, behind the release guard, with the Monitors and the approved catch-all", () => {
     expect(resolveStage("production", env)).toEqual({
       name: "production",
       mailDomain: "bnq.pt",
@@ -28,7 +28,7 @@ describe("stage table (ADR 0012)", () => {
       testSendingSubdomain: false,
       releaseGuard: true,
       monitors: true,
-      catchAll: false,
+      catchAll: true,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });
@@ -86,6 +86,7 @@ describe("stage table (ADR 0012)", () => {
     expect(account.filter((group) => group.startsWith("Email Sending"))).toEqual([]);
     // Still enough to deploy the stack: the Worker, its custom domain and the catch-all.
     expect(account).toContain("Workers Scripts Write");
+    expect(account).toContain("Secrets Store Write");
     expect(zone).toContain("Email Routing Rules Write");
     // The alerts (ADR 0011): Monitors and the Issues policy, then its automation.
     expect(account).toContain("Notifications Write");
