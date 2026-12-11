@@ -433,3 +433,27 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-11 | Documentation follow-ups #179 and #180 ([PR #181](https://github.com/Quick-Release/bnq-agent-inbox/pull/181)): processor Art. 30 record §4 now states what survives deletion under DPA S6(e) and S6(f), with controller T05/T06 linked and a change-history row; counsel brief A5 records the unresolved Art. 13/14 information gap for T01/T04/T05/T06, with no new undertaking, and the balancing test links it. Next up refreshed from spec #129 and its open person-only tickets. No deployment | `6083268` |
 | 2026-12-11 | PR #181 review by Opus 5.5 at medium effort: removed branch-relative merge status from Next up and the session log, kept Co-founders as the records' accountable party, made the S6(e) processor role explicit, and added the balancing test's link change to its history. No legal position changed. Review also identified a pre-existing second-boundary timing flake in the daily act-budget test, tracked in [#182](https://github.com/Quick-Release/bnq-agent-inbox/issues/182). No deployment | (this commit) |
 | 2026-12-11 | #182: reproduced the daily act-budget Retry-After assertion flake deterministically across a second boundary (`43200 <= 43199`) and UTC midnight (`1 > 86370`); replaced the later-wall-clock bounds and 30-second allowance with a fixed request clock and exact response values. Both cases still advance the observation clock across the boundary, and restore real time in `finally`. Production code unchanged; no deployment | (this commit) |
+
+## Owner-authorized internal pilot rollout — 2026-12-11
+
+The owner explicitly asked the Banquinha coordinator to apply migrations,
+deploy and set up its owner-operated internal pilot. That authorization covers
+these production operations; the earlier person-only default does not require
+a second approval for this run. Separate external-customer DPA/notice gates
+remain in force; the internal-project identity stays private in Banquinha.
+
+The first production deployment ran from clean CI-passed main `9040b88`, with
+catch-all off. It created the Worker, EU data resources, five Monitors and Issues
+policy. Version `7f666ee0-9b26-4e01-904d-6391cd1a8ff7` serves 100%; `/v1/inboxes`
+returned 401 without a credential. The contract digest matches the Banquinha pin.
+Cloudflare rejected the Secrets Store binding with a read-only Secrets Store
+permission; the same deployment succeeded after adding Secrets Store Write to
+the expiring deploy token. Production deploy tokens still never carry DNS Write.
+
+This change records that empirically required permission and turns `catchAll`
+on for the separately authorized cutover. The DNS/Email Routing prerequisite
+runs with a separate, short-lived, zone-scoped token after a private snapshot;
+it must not overwrite existing records. Reverting `catchAll` to false and
+redeploying removes only this stack's rule and restores the prior catch-all.
+Banquinha enables only its approved internal organization after staging and
+own-mail checks; this source change alone is not evidence that the pilot is live.

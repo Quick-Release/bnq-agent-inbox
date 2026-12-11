@@ -20,7 +20,7 @@ interface Needs {
 }
 
 const NEEDS: Record<string, Needs> = {
-  "Cloudflare.Worker": { account: ["Workers Scripts Write"], zone: ["Workers Routes Write"] },
+  "Cloudflare.Worker": { account: ["Workers Scripts Write", "Secrets Store Write"], zone: ["Workers Routes Write"] },
   "Cloudflare.DurableObject": { account: ["Workers Scripts Write"] },
   "Cloudflare.Workflow": { account: ["Workers Scripts Write"] },
   "Cloudflare.RateLimit": { account: ["Workers Scripts Write"] },

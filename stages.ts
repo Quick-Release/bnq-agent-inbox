@@ -53,7 +53,7 @@ const STAGES = {
     testSendingSubdomain: false,
     releaseGuard: true,
     monitors: true,
-    catchAll: false,
+    catchAll: true,
   },
 } as const satisfies Record<string, StageRow>;
 
@@ -108,7 +108,8 @@ const DEPLOY_TOKENS = {
   // `bnq.pt` also holds client-site DNS: never DNS Write (ADR 0012). No
   // sending subdomain, so no Email Sending; Email Routing itself is switched
   // on outside the stack (ADR 0003), so no Zone Settings Write; the stack only
-  // looks the DNS-read token up, so Secrets Store Read. Cloudflare's API lists
+  // looks the DNS-read token up; Cloudflare also requires Secrets Store Write
+  // to authorize its Worker binding (observed first production deploy, 2026-12-11). Cloudflare's API lists
   // Workers Scripts Write as enough to attach the custom domain; if the first
   // deploy shows otherwise, attach `agent-inbox.bnq.pt` once outside the stack
   // (docs/features/14-infrastructure.md) rather than widening this list.
@@ -116,7 +117,7 @@ const DEPLOY_TOKENS = {
     account: [
       "Workers Scripts Read", "Workers Scripts Write", "D1 Read", "D1 Write",
       "Workers R2 Storage Read", "Workers R2 Storage Write", "Queues Read", "Queues Write",
-      "Secrets Store Read", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read",
+      "Secrets Store Read", "Secrets Store Write", "Workers Tail Read", "Workers Observability Read", "Email Routing Addresses Read",
       "Account Analytics Read", "Notifications Write", "Workers Observability Write",
     ],
     zone: [

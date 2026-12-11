@@ -15,11 +15,11 @@ describe("catch-all stage flag (#132)", () => {
   });
 
   it("declares no catch-all with the flag off, as on production's first deploy", () => {
-    expect(stageCatchAll(resolveStage("production", env), "bnq-agent-inbox-production-worker")).toBeUndefined();
+    expect(stageCatchAll({ ...resolveStage("production", env), catchAll: false }, "bnq-agent-inbox-production-worker")).toBeUndefined();
   });
 
   it("declares the rule on production once the cutover turns the flag on", () => {
-    const cutover = { ...resolveStage("production", env), catchAll: true };
+    const cutover = resolveStage("production", env);
     expect(stageCatchAll(cutover, "w")).toEqual({
       zone: "zone-123",
       name: "bnq-agent-inbox production",
