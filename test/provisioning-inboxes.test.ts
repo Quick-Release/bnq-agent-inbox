@@ -141,7 +141,7 @@ describe("createInbox", () => {
     expect(await org.getSenderPolicy(half!.id)).toEqual(notFound);
     expect(await org.getInboxStatus(half!.id)).toEqual(notFound);
     expect(await org.updateInbox(half!.id, "New")).toEqual(notFound);
-    expect(await org.listInboxes({ includeDeleted: true })).toEqual({ ok: true, inboxes: [], nextCursor: null });
+    expect(await org.listInboxes({ includeDeleted: true })).toEqual({ ok: true, mailDomain: "example.test", inboxes: [], nextCursor: null });
     const { sent, rejected } = await accept("registry-half@example.test", authenticatedMime("registry-half@example.test", "Hi", "hi"));
     expect(sent).toEqual([]);
     expect(rejected).toHaveLength(1);
@@ -153,7 +153,7 @@ describe("createInbox", () => {
     expect(finished).toMatchObject({ inboxId: half!.id, address: "registry-half@example.test", status: "active" });
     expect(await org.getInbox(half!.id)).toEqual({ ok: true, inbox: finished });
     expect(await org.getSenderPolicy(half!.id)).toEqual({ ok: true, mode: "any_authenticated", allowlist: [] });
-    expect(await org.listInboxes()).toEqual({ ok: true, inboxes: [finished], nextCursor: null });
+    expect(await org.listInboxes()).toEqual({ ok: true, mailDomain: "example.test", inboxes: [finished], nextCursor: null });
     expect((await auditRows({ requestId })).map(({ outcome }) => outcome)).toEqual(["unavailable", "ok"]);
     expect(await inboxCount(org.organizationId)).toBe(1);
 

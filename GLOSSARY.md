@@ -1,6 +1,6 @@
 # BNQ Agent Inbox
 
-Email inboxes at `<name>@bnq.pt` that only software agents read. Banquinha
+Email inboxes on the shared domain or an organization's **custom mail domain** that only software agents read. Banquinha
 provisions them; anyone on the internet can write to them, so every message is
 untrusted until the **sender policy** says otherwise.
 
@@ -29,8 +29,11 @@ One agent-facing mailbox with its own **address**, purpose and **sender policy**
 _Avoid_: Mailbox, account
 
 **Address**:
-The `<name>@bnq.pt` local part that routes mail to one **inbox**; compared lower-cased and without any `+tag`. Once its inbox is deleted it stays a **tombstone**.
+The full `<name>@<domain>` destination that routes mail to one **inbox**; compared lower-cased and without any `+tag`. The same name on another domain is a different address. Once its inbox is deleted it stays a **tombstone**.
 _Avoid_: Alias, email
+
+**Custom mail domain**:
+A domain controlled by one **organization**, approved for receiving mail at its chosen **addresses**. It belongs to that organization alone, even when intake is disabled.
 
 **Inbox status**:
 Where an **inbox** is in its life: `active` (accepts mail), `paused` (refuses new mail; agents still read and act), or `deleted` (gone for good; its **address** is a **tombstone**).

@@ -22,6 +22,21 @@ export const normaliseRecipient = (
   return localPart.length > 0 ? { localPart } : undefined;
 };
 
+/** Envelope identity, including its domain; registry ownership decides whether it is ours. */
+export const recipientIdentity = (to: string, primaryDomain: string): { readonly localPart: string; readonly domain: string } | undefined => {
+  const at = to.lastIndexOf("@");
+  if (at <= 0 || to.indexOf("@") !== at || /\s/.test(to)) return undefined;
+  const domain = to.slice(at + 1).toLowerCase();
+  if (!isValidMailDomain(domain)) return undefined;
+  const local = normaliseRecipient(to, domain);
+  return local ? { ...local, domain: domain === primaryDomain.toLowerCase() ? "" : domain } : undefined;
+};
+
+/** Canonical ASCII DNS names only; international domains must use their A-label form. */
+export const isValidMailDomain = (domain: string): boolean => domain.length <= 253 && domain.includes(".") &&
+  domain === domain.toLowerCase() && domain.split(".").every((label) =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+
 /**
  * Local parts an inbox may have: 3 to 40 characters of `a-z 0-9 . -`,
  * starting and ending with a letter or digit, no double dot. Callers

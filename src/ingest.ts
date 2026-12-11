@@ -4,7 +4,7 @@
  */
 import { Effect } from "effect";
 import { v7 as uuidv7 } from "uuid";
-import { normaliseRecipient } from "./address.ts";
+import { recipientIdentity } from "./address.ts";
 import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
 import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readHoldMail, recordDeadLetter } from "./control.ts";
@@ -36,10 +36,10 @@ const MESSAGE_HEADER_NAMES: ReadonlySet<string> = new Set([
  * rejects, and none at all when the recipient is not ours or the read fails.
  */
 const heldInboxId = async (message: ForwardableEmailMessage, env: Env): Promise<string | undefined> => {
-  const recipient = normaliseRecipient(message.to, env.MAIL_DOMAIN);
+  const recipient = recipientIdentity(message.to, env.MAIL_DOMAIN);
   if (!recipient) return undefined;
   try {
-    const address = await Effect.runPromise(lookupAddress(recipient.localPart).pipe(Effect.provide(ControlLayer(env.CONTROL))));
+    const address = await Effect.runPromise(lookupAddress(recipient.localPart, recipient.domain).pipe(Effect.provide(ControlLayer(env.CONTROL))));
     return address?.inbox_id;
   } catch {
     return undefined;
@@ -62,9 +62,9 @@ export const handleEmail = async (message: ForwardableEmailMessage, env: Env): P
     return;
   }
 
-  const recipient = normaliseRecipient(message.to, env.MAIL_DOMAIN);
+  const recipient = recipientIdentity(message.to, env.MAIL_DOMAIN);
   const address = recipient
-    ? await Effect.runPromise(lookupAddress(recipient.localPart).pipe(Effect.provide(ControlLayer(env.CONTROL))))
+    ? await Effect.runPromise(lookupAddress(recipient.localPart, recipient.domain).pipe(Effect.provide(ControlLayer(env.CONTROL))))
     : undefined;
   if (!recipient || !address || address.status !== "active") {
     log("info", "email.rejected", address ? { inboxId: address.inbox_id, reason: "address_inactive" } : { reason: "unknown_address" });

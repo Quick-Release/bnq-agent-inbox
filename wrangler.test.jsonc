@@ -9,7 +9,10 @@
   "compatibility_date": "2026-11-25",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
-  "d1_databases": [{ "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "migrations/control" }],
+  "d1_databases": [
+    { "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "migrations/control" },
+    { "binding": "MIGRATION_TEST", "database_name": "migration-test", "database_id": "migration-test" }
+  ],
   "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
   "queues": {
     "producers": [{ "binding": "INGEST", "queue": "ingest" }]
