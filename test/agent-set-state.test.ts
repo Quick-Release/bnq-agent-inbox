@@ -221,27 +221,35 @@ const withLimits = (dailyActsPerPrincipal: number, overrides: Partial<typeof env
   ({ ...env, AGENT_ACTION_LIMITS: { ...env.AGENT_ACTION_LIMITS, dailyActsPerPrincipal }, ...overrides }) as typeof env;
 
 describe("the exact daily act budget", () => {
-  it("refuses an applied act over the budget with 429 daily_budget_exhausted until UTC midnight", async () => {
-    const { inbox, actor, messageId } = await actableInbox();
-    const small = withLimits(2);
-    const act = (state: string, key?: string) =>
-      sendWith(stateRequest({ token: actor.token, inboxId: inbox.id, messageId, state, ...(key === undefined ? {} : { key }) }), small);
-    expect((await act("processed", "first")).status).toBe(200);
-    expect((await act("ignored")).status).toBe(200);
+  it.each([
+    ["second boundary", "2026-12-11T12:00:00.999Z", 43_200],
+    ["UTC midnight", "2026-12-11T23:59:59.999Z", 1],
+  ] as const)("refuses an applied act over the budget until UTC midnight (%s)", async (_, at, retryAfterSeconds) => {
+    const requestedAt = Date.parse(at);
+    vi.setSystemTime(requestedAt);
+    try {
+      const { inbox, actor, messageId } = await actableInbox();
+      const small = withLimits(2);
+      const act = (state: string, key?: string) =>
+        sendWith(stateRequest({ token: actor.token, inboxId: inbox.id, messageId, state, ...(key === undefined ? {} : { key }) }), small);
+      expect((await act("processed", "first")).status).toBe(200);
+      expect((await act("ignored")).status).toBe(200);
 
-    const refused = await act("needs_human");
+      const refused = await act("needs_human");
+      // Simulate observing the response after a second or UTC-day boundary.
+      vi.setSystemTime(requestedAt + 1);
 
-    expect(refused.status).toBe(429);
-    const body = await refused.json() as Record<string, unknown>;
-    expect(body).toMatchObject({ _tag: "DailyBudgetExhausted", code: "daily_budget_exhausted" });
-    const msToMidnight = 86_400_000 - (Date.now() % 86_400_000);
-    expect(body["retry_after_seconds"]).toBeGreaterThan(msToMidnight / 1000 - 30);
-    expect(body["retry_after_seconds"]).toBeLessThanOrEqual(Math.ceil(msToMidnight / 1000));
-    expect(refused.headers.get("retry-after")).toBe(String(body["retry_after_seconds"]));
-    // Replays and no-ops spend nothing, so they still succeed.
-    expect((await act("processed", "first")).headers.get("idempotency-replayed")).toBe("true");
-    expect((await act("ignored")).status).toBe(200);
-    expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "ignored", version: 2 });
+      expect(refused.status).toBe(429);
+      const body = await refused.json() as Record<string, unknown>;
+      expect(body).toMatchObject({ _tag: "DailyBudgetExhausted", code: "daily_budget_exhausted", retry_after_seconds: retryAfterSeconds });
+      expect(refused.headers.get("retry-after")).toBe(String(body["retry_after_seconds"]));
+      // Replays and no-ops spend nothing, so they still succeed.
+      expect((await act("processed", "first")).headers.get("idempotency-replayed")).toBe("true");
+      expect((await act("ignored")).status).toBe(200);
+      expect(await readState(actor.token, inbox.id, messageId)).toEqual({ agent_state: "ignored", version: 2 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not charge failed requests", async () => {
