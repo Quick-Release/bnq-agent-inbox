@@ -18,31 +18,31 @@ Either a research step or a spec unit that is ready to grill. Now:
 
 **Go-live on `bnq.pt`**: the first mail from a real client organization,
 provisioned through Banquinha, delivered to and stored in an agent inbox.
-Every research step is done and all four units are shipped, so the work is
-charted as a `/wayfinder` map:
-[Map: go-live](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)
-(PR #97). Its destination is a go-live spec for `/to-spec`; every step on
-`bnq.pt` or in Banquinha's repository is person-only and goes to `/wizard`.
-Thirteen map tickets are closed (see the map's *Decisions so far*), the
-last being the pilot organization and what it is told
-([#101](https://github.com/Quick-Release/bnq-agent-inbox/issues/101)): the
-[organization notice](../handover/organization-notice.md) (English source,
-[Portuguese](../handover/organization-notice.pt.md)), sent with the DPA, and
-no first inbox until the pilot has signed the DPA. Still open:
+Every research step is done and all four units are shipped. The
+[go-live map](https://github.com/Quick-Release/bnq-agent-inbox/issues/84)
+reached its destination: [spec #129](https://github.com/Quick-Release/bnq-agent-inbox/issues/129).
+Its original agent tickets #130–#145 are closed. The data-protection
+decisions (#112–#114, #119), the DPA (#115) and the Art. 30 records (#116)
+are complete; counsel reviews after launch.
 
-- **Data protection, decided by the co-founders.** Counsel reviews after
-  launch, not before (map redrawn 2026-12-09; the counsel tickets #87–#89
-  were replaced). Seven research tickets are done (#105–#111, notes on the
-  unmerged `research/legal-*` branches). Next, three grillings with the
-  user, each takeable now: roles, contract promises and what else go-live
-  needs ([#112](https://github.com/Quick-Release/bnq-agent-inbox/issues/112)); retention, erasure and access
-  ([#113](https://github.com/Quick-Release/bnq-agent-inbox/issues/113)); transfers and the log position ([#114](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)). Then
-  the Art. 28 DPA the pilot signs, from the Commission's controller–processor
-  clauses ([#115](https://github.com/Quick-Release/bnq-agent-inbox/issues/115)), and the Art. 30 records ([#116](https://github.com/Quick-Release/bnq-agent-inbox/issues/116)). The
-  [counsel brief](../data-protection/counsel-brief.md) is the question list.
+**Documentation follow-ups implemented on this branch, pending merge:**
+[#179](https://github.com/Quick-Release/bnq-agent-inbox/issues/179) brings
+the processor record's termination paragraph in line with DPA S6(e) and
+S6(f), and [#180](https://github.com/Quick-Release/bnq-agent-inbox/issues/180)
+records the Provider's unresolved Art. 13/14 information question in the
+counsel brief, linked from the balancing test. No new legal position is
+decided.
 
-Once the map has no open tickets, it hands off to `/to-spec`. Never touch
-`bnq.pt` without the user's explicit go-ahead.
+**Next are the person-only launch steps** (#146–#155): DMARC reporting on
+`bnq.pt`, Cloudflare and contact prerequisites, the Provider's DPA details,
+Banquinha's integration accepted on `skeleton`, and the breach tabletop
+rehearsal. Then the first production deploy with catch-all off, the cutover
+and own-mail smoke test, the pilot's signed DPA **before its first inbox**,
+the first real mail, and a seven-day watch. The sub-processor watch's first
+`baseline` run is still the user's; acceptance of the Portuguese DPF notice
+is [#171](https://github.com/Quick-Release/bnq-agent-inbox/issues/171).
+Every step on `bnq.pt`, production or in Banquinha's repository is person-only
+and goes to `/wizard`; agents never touch `bnq.pt`.
 
 The Operations unit (features 12, 13, 14) is **shipped**: grilled
 2026-12-08 ([ADR 0010](../adr/0010-data-protection-retention-and-erasure.md),
@@ -425,3 +425,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-10 | Balancing test (#144) in `docs/data-protection/legitimate-interest-assessment.md`: Art. 6(1)(f) for the Provider's own service data, each through the EDPB Guidelines 1/2024 three steps (interest, necessity, balancing): T01 the 60 s IP block, T04 abuse reports (1 year), and, after termination (DPA S6(f)), T05 address tombstones (forever; keyed hash left as the counsel measure) and T06 the control audit (365 days). States that the invocation logs are excluded as the organization's data with us as processor (#114 E1), that NIS2 scope wasn't checked (likely outside it), and leaves Art. 13/14 information for T01, T05 and T06 to counsel. The controller Art. 30 record (v1.1) links it and gains T05 and T06; the facts sheet and counsel brief E-Q3 link it. `test/legitimate-interest-assessment.test.ts` checks the sections, the periods against `RETRY_AFTER_SECONDS` and the control-audit config, and the record's link. | (this commit) |
 | 2026-12-10 | Breach-notice runbook (#145) in `docs/runbooks/breach-notice.md`, #119 in full: either co-founder declares and sends alone, an incident lead with explicit handover; the daily read of `ALERT_EMAIL` and Cloudflare's notice mailbox, absences announced ahead; detected and established times, 48 hours from established, unclear after 24 hours treated as a breach, Cloudflare's notice counted as detected; email to the Annex I breach contact from the fixed address outside `bnq.pt`, a phone call after 24 hours without acknowledgement; one notice per organization, all when in doubt; EN/PT Clause 9.2 templates (first notice, phased updates, closing notice); track B for the Provider's own data (CNPD within 72 hours, Art. 34); the private breach log's fields; the tabletop rehearsal script (not run yet: a go-live step). Linked from the Art. 30 records (controller M04, processor M10); the facts sheet's Cloudflare clock line corrected to #119 (detected, not the clock); `test/breach-notice-runbook.test.ts` checks it against DPA Annex III (EN and PT), the controller record's T03 and the facts sheet. | (this commit) |
 | 2026-12-11 | Breach-notice runbook follow-up (#145): the Portuguese-first rule for notices dropped, as #119 didn't ask for it; the templates stay bilingual | (this commit) |
+| 2026-12-11 | Documentation follow-ups #179 and #180 implemented, pending merge: processor Art. 30 record §4 now states what survives deletion under DPA S6(e) and S6(f), with controller T05/T06 linked and a change-history row; counsel brief A5 records the unresolved Art. 13/14 information gap for T01/T04/T05/T06, with no new undertaking, and the balancing test links it. Next up refreshed from spec #129 and its open person-only tickets. No deployment | (this commit) |

@@ -37,6 +37,7 @@ which is still open. They are filled, or confirmed, when that DPA is decided.
 | --- | --- | --- | --- |
 | 2026-12-09 | 1.0 | Co-founders | All |
 | 2026-12-10 | 1.1 | Co-founders | 6 (M10 links the breach-notice runbook) |
+| 2026-12-11 | 1.2 | Agent, following DPA S6(e) and S6(f) | 4 (what survives deletion and in which role; controller record T05 and T06 linked, #179) |
 
 ## 1. Processor (subcontratante)
 
@@ -134,9 +135,16 @@ win if this list drifts.
 At the end of the contract the organization's data is returned on request (a
 bulk export of the raw `.eml` files) and deleted within 30 days by the
 offboarding runbook, with a written confirmation. Recovery copies expire
-30 days later. What survives deletion (tombstones, control-audit rows, ledger
-entries, platform copies until they expire), and in which role, is
-⟨DPA⟩ (Clause 10(d)).
+30 days later ([DPA](../handover/dpa.md), S6(c) and S6(d)). Under S6(e), the
+platform copies expire on their own within the periods above; the erasure
+ledger stays 60 days so that a restore removes the data again; and the inbox
+records stay with ids, status, times and retention period only.
+
+Under S6(f), the address tombstones and control audit stop being processed
+on the organization's behalf and are kept by the Provider as controller:
+tombstones for good, to prevent address reuse and misdelivery; control-audit
+rows for 365 days from each instruction, to demonstrate compliance. These
+are recorded in the [controller record, T05 and T06](art30-controller-record.md#4-processing-tratamentos).
 
 ## 5. Recipients and international transfers (destinatários e transf intern)
 

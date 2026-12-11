@@ -65,6 +65,34 @@ an LLM provider, that is the organization's processing, not ours. Do you
 confirm that we are not responsible for it, and should the DPA say so?
 _If changed:_ DPA wording; possibly limits on agent access.
 
+### A5. Information about the Provider's own service data
+
+**Open for counsel after launch** ([#180](https://github.com/Quick-Release/bnq-agent-inbox/issues/180)).
+How should Art. 13/14 information reach the people affected by the
+Provider's own processing in the [controller record](art30-controller-record.md#4-processing-tratamentos)?
+
+- **T01:** callers of the agent API, whose IP can be blocked after failed
+  authentication;
+- **T04:** people named in an abuse report;
+- **T05:** people whose name an organization chose as an address local part,
+  kept as a tombstone after termination;
+- **T06:** the organization's users and people named in the control audit,
+  kept after termination.
+
+**Current position:** the Provider has no privacy notice of its own for the
+service, and Art. 14(5)(b) has not been assessed. The [DPA](../handover/dpa.md)'s
+S6(f) tells the organization about T05 and T06; the
+[organization notice](../handover/organization-notice.md#your-agent-inbox),
+read with that DPA, also tells it that address local parts are kept for
+good. These disclosures are to the organization; how the information reaches
+the people above is unresolved. The
+[balancing test](legitimate-interest-assessment.md#data-subjects-rights)
+leaves this point open. This question records the gap, without making a new
+undertaking to data subjects.
+
+_If changed:_ the Provider's information wording and how it reaches those
+people; the balancing test and the controller record.
+
 ## B. Retention periods
 
 **B1. Mail retention chosen by the organization.** Each inbox has a
