@@ -40,6 +40,7 @@ the Art. 37(1) assessment).
 | Date | Version | Recorded by | Change |
 | --- | --- | --- | --- |
 | 2026-12-10 | 1.0 | Co-founders | First version |
+| 2026-12-11 | 1.1 | Co-founders | Data subjects' rights: the open information question links to counsel brief A5 (#180) |
 
 ## T01. The failed-authentication IP block
 
