@@ -47,21 +47,26 @@ export const readHoldMail = Effect.gen(function* () {
 });
 
 /** The inbox mail to this local part goes to; none for a tombstone or a half-created inbox, so `email()` refuses it. */
-export const lookupAddress = (localPart: string) =>
+export const lookupAddress = (localPart: string, domain = "") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<AddressRow>`
       SELECT a.inbox_id, i.status, i.over_quota
       FROM addresses a JOIN inboxes i ON i.id = a.inbox_id
-      WHERE a.local_part = ${localPart} AND a.tombstoned_at IS NULL AND i.provisioned_at IS NOT NULL`;
+      WHERE a.local_part = ${localPart} AND a.domain = ${domain}
+        AND a.tombstoned_at IS NULL AND i.provisioned_at IS NOT NULL
+        AND (a.domain = '' OR EXISTS (
+          SELECT 1 FROM mail_domains d JOIN mail_domain_recipients r ON r.domain = d.domain
+          WHERE d.domain = a.domain AND d.organization_id = i.organization_id AND d.enabled = 1 AND r.local_part = a.local_part
+        ))`;
     return rows[0];
   });
 
 /** True when the local part was ever provisioned: in use or tombstoned (ADR 0005). */
-export const addressEverUsed = (localPart: string) =>
+export const addressEverUsed = (localPart: string, domain = "") =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM addresses WHERE local_part = ${localPart}`;
+    const rows = yield* sql<{ n: number }>`SELECT count(*) AS n FROM addresses WHERE local_part = ${localPart} AND domain = ${domain}`;
     return (rows[0]?.n ?? 0) > 0;
   });
 
@@ -150,6 +155,7 @@ export interface InboxRow {
   readonly id: string;
   readonly organization_id: string;
   readonly local_part: string;
+  readonly domain: string;
   /** Empty once purged: the column is NOT NULL. */
   readonly purpose: string;
   readonly status: "active" | "paused" | "deleted";
@@ -160,7 +166,7 @@ export interface InboxRow {
   readonly retention_days: number;
 }
 
-const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at, i.retention_days";
+const INBOX_COLUMNS = "i.id, i.organization_id, a.local_part, a.domain, i.purpose, i.status, i.created_at, i.provisioned_at, i.deleted_at, i.purged_at, i.retention_days";
 
 /** The inbox an (organization, request id) created, if any, provisioned or not. */
 export const inboxByRequest = (organizationId: string, requestId: string) =>
@@ -199,6 +205,7 @@ export interface NewInbox {
   readonly id: string;
   readonly organizationId: string;
   readonly localPart: string;
+  readonly domain?: string;
   readonly purpose: string;
   readonly retentionDays: number;
   readonly requestId: string;
@@ -233,8 +240,8 @@ export const claimInbox = (input: NewInbox) =>
             AND (SELECT count(*) FROM inboxes WHERE organization_id = ${org} AND created_at > ${since}) < ${limits.createsPerDay}
           ON CONFLICT (organization_id, created_request_id) DO NOTHING
           RETURNING id`,
-        d1`INSERT INTO addresses (local_part, inbox_id)
-          SELECT ${input.localPart}, ${input.id} WHERE EXISTS (SELECT 1 FROM inboxes WHERE id = ${input.id})`,
+        d1`INSERT INTO addresses (domain, local_part, inbox_id)
+          SELECT ${input.domain ?? ""}, ${input.localPart}, ${input.id} WHERE EXISTS (SELECT 1 FROM inboxes WHERE id = ${input.id})`,
         d1<InboxRow>`SELECT ${d1.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
           WHERE i.organization_id = ${org} AND i.created_request_id = ${input.requestId}`,
         d1<{ live: number }>`SELECT count(*) AS live FROM inboxes WHERE organization_id = ${org} AND status != 'deleted'`,

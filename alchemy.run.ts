@@ -132,6 +132,8 @@ export default Stack(
         jurisdiction: "eu",
       }),
       MAIL_DOMAIN,
+      // Operator registration refuses an older Worker, even if D1 migrated first.
+      CUSTOM_MAIL_DOMAINS_VERSION: "1",
       // The host check (ADR 0001) lists this zone's DNS records; a zone id is not a secret.
       MAIL_ZONE_ID: ZONE_ID,
       // By reference: Alchemy holds only the secret's id and name, never its value (ADR 0008).

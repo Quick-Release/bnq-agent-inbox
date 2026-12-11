@@ -90,6 +90,7 @@ import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
 import { log, loggedError } from "./log.ts";
+import { customRecipientApproved, organizationMailDomain } from "./mail-domains.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -302,11 +303,16 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
    * reserved names, ever used (taken or tombstoned), then the DNS host check.
    * A failed DNS lookup fails closed: `unavailable`, never "available".
    */
-  async #addressVerdict(method: ProvisioningMethodName, localPart: string): Promise<{ readonly reason?: AddressUnavailableReason } | Failure> {
+  async #addressVerdict(method: ProvisioningMethodName, localPart: string, organizationId: string, domain: string): Promise<{ readonly reason?: AddressUnavailableReason } | Failure> {
     if (!isValidLocalPart(localPart)) return { reason: "invalid" };
     if (isReservedName(localPart)) return { reason: "reserved" };
-    const used = await Effect.runPromise(addressEverUsed(localPart).pipe(Effect.provide(ControlLayer(this.env.CONTROL))));
+    const used = await this.#control(addressEverUsed(localPart, domain));
     if (used) return { reason: "taken" };
+    if (domain !== "") {
+      // Only recipients whose host collision check an operator approved. No
+      // wildcard or cross-zone runtime DNS credential is needed (ADR 0013).
+      return await this.#control(customRecipientApproved(organizationId, domain, localPart)) ? {} : { reason: "reserved" };
+    }
     try {
       return await hostLookup(this.env).isHost(`${localPart}.${this.env.MAIL_DOMAIN}`) ? { reason: "reserved" } : {};
     } catch (error) {
@@ -344,7 +350,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const badRetention = checkRetentionDays(retentionDays, mailRetentionDays);
       if (badRetention) return badRetention;
 
-      const verdict = await this.#addressVerdict("createInbox", localPart);
+      const registration = await this.#control(organizationMailDomain(ctx.organizationId));
+      if (registration?.enabled === 0) return fail("unavailable", "mail domain is disabled");
+      const domain = registration?.domain ?? "";
+      const verdict = await this.#addressVerdict("createInbox", localPart, ctx.organizationId, domain);
       if ("ok" in verdict) return verdict;
       if (verdict.reason !== undefined) return fail("address_unavailable", ADDRESS_MESSAGES[verdict.reason], verdict.reason);
       const { inboxesPerOrganization, inboxCreatesPerDay } = this.env.IDENTITY_LIMITS;
@@ -352,6 +361,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         id: crypto.randomUUID(),
         organizationId: ctx.organizationId,
         localPart,
+        domain,
         purpose,
         retentionDays,
         requestId: ctx.requestId,
@@ -406,7 +416,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   #inboxView(row: InboxRow): InboxViewV1 {
     const view = {
       inboxId: row.id,
-      address: `${row.local_part}@${this.env.MAIL_DOMAIN}`,
+      address: `${row.local_part}@${row.domain || this.env.MAIL_DOMAIN}`,
       // The purge empties the purpose (`''` in D1); Banquinha sees `""`.
       purpose: row.purpose,
       status: row.status,
@@ -439,6 +449,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const last = page.at(-1);
       return {
         ok: true,
+        mailDomain: (await this.#control(organizationMailDomain(ctx.organizationId)))?.domain ?? this.env.MAIL_DOMAIN,
         inboxes: page.map((row) => this.#inboxView(row)),
         nextCursor: rows.length > limit && last ? { createdAt: last.created_at, inboxId: last.id } : null,
       };
@@ -476,10 +487,12 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
 
   /** The same checks as `createInbox`, writing nothing but the audit row. */
   isAddressAvailable(ctx: ProvisioningContextV1, input: IsAddressAvailableInputV1): Promise<ProvisioningResult<AddressAvailabilityV1>> {
-    return this.#call("isAddressAvailable", ctx, input, decodeStrict(IsAddressAvailableInput), async ({ input, note }) => {
+    return this.#call("isAddressAvailable", ctx, input, decodeStrict(IsAddressAvailableInput), async ({ ctx, input, note }) => {
       const localPart = input.localPart.toLowerCase();
       note.details = { localPart };
-      const verdict = await this.#addressVerdict("isAddressAvailable", localPart);
+      const registration = await this.#control(organizationMailDomain(ctx.organizationId));
+      if (registration?.enabled === 0) return fail("unavailable", "mail domain is disabled");
+      const verdict = await this.#addressVerdict("isAddressAvailable", localPart, ctx.organizationId, registration?.domain ?? "");
       if ("ok" in verdict) return verdict;
       const answer = verdict.reason === undefined ? { available: true } : { available: false, reason: verdict.reason };
       note.details = { localPart, ...answer };

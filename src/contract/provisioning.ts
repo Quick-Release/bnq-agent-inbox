@@ -372,6 +372,8 @@ export interface DeletedInboxV1 {
 }
 
 export interface InboxListV1 {
+  /** Organization's server-selected domain for new inboxes; older services omit this. */
+  readonly mailDomain?: string;
   readonly inboxes: ReadonlyArray<InboxViewV1>;
   readonly nextCursor: InboxCursorV1 | null;
 }

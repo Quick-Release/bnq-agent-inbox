@@ -134,6 +134,7 @@ export const ListInboxesOutput = Schema.Struct({ inboxes: Schema.Array(AgentInbo
 interface GrantedInboxRow {
   readonly id: string;
   readonly local_part: string;
+  readonly domain: string;
   readonly purpose: string;
   readonly status: "active" | "paused";
 }
@@ -150,7 +151,7 @@ const grantedInboxes = (principal: AgentPrincipal, env: Env, inboxIds: ReadonlyA
     const granted = inboxIds.filter((id) => scopes.has(id));
     if (granted.length === 0) return [];
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<GrantedInboxRow>`SELECT i.id, a.local_part, i.purpose, i.status
+    const rows = yield* sql<GrantedInboxRow>`SELECT i.id, a.local_part, a.domain, i.purpose, i.status
       FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
       WHERE ${sql.in("i.id", granted)}
         AND i.organization_id = ${principal.organizationId}
@@ -158,7 +159,7 @@ const grantedInboxes = (principal: AgentPrincipal, env: Env, inboxIds: ReadonlyA
       ORDER BY i.created_at, i.id`;
     return rows.map((row): typeof AgentInbox.Type => ({
       id: row.id,
-      address: `${row.local_part}@${env.MAIL_DOMAIN}`,
+      address: `${row.local_part}@${row.domain || env.MAIL_DOMAIN}`,
       purpose: row.purpose,
       status: row.status,
       scopes: scopes.get(row.id) ?? [],
