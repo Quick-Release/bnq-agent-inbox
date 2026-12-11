@@ -33,6 +33,11 @@ records the Provider's unresolved Art. 13/14 information question in the
 counsel brief, linked from the balancing test. No new legal position is
 decided.
 
+**CI follow-up [#182](https://github.com/Quick-Release/bnq-agent-inbox/issues/182) implemented:**
+the daily act-budget Retry-After test uses a fixed clock and exact values,
+with response observation across both a second boundary and UTC midnight.
+Production code is unchanged.
+
 **Next are the person-only launch steps** (#146–#155): DMARC reporting on
 `bnq.pt`, Cloudflare and contact prerequisites, the Provider's DPA details,
 Banquinha's integration accepted on `skeleton`, and the breach tabletop
@@ -427,3 +432,4 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-11 | Breach-notice runbook follow-up (#145): the Portuguese-first rule for notices dropped, as #119 didn't ask for it; the templates stay bilingual | (this commit) |
 | 2026-12-11 | Documentation follow-ups #179 and #180 ([PR #181](https://github.com/Quick-Release/bnq-agent-inbox/pull/181)): processor Art. 30 record §4 now states what survives deletion under DPA S6(e) and S6(f), with controller T05/T06 linked and a change-history row; counsel brief A5 records the unresolved Art. 13/14 information gap for T01/T04/T05/T06, with no new undertaking, and the balancing test links it. Next up refreshed from spec #129 and its open person-only tickets. No deployment | `6083268` |
 | 2026-12-11 | PR #181 review by Opus 5.5 at medium effort: removed branch-relative merge status from Next up and the session log, kept Co-founders as the records' accountable party, made the S6(e) processor role explicit, and added the balancing test's link change to its history. No legal position changed. Review also identified a pre-existing second-boundary timing flake in the daily act-budget test, tracked in [#182](https://github.com/Quick-Release/bnq-agent-inbox/issues/182). No deployment | (this commit) |
+| 2026-12-11 | #182: reproduced the daily act-budget Retry-After assertion flake deterministically across a second boundary (`43200 <= 43199`) and UTC midnight (`1 > 86370`); replaced the later-wall-clock bounds and 30-second allowance with a fixed request clock and exact response values. Both cases still advance the observation clock across the boundary, and restore real time in `finally`. Production code unchanged; no deployment | (this commit) |
