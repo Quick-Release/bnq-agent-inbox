@@ -40,6 +40,7 @@ the Art. 37(1) assessment).
 | Date | Version | Recorded by | Change |
 | --- | --- | --- | --- |
 | 2026-12-10 | 1.0 | Co-founders | First version |
+| 2026-12-11 | 1.1 | Co-founders | Data subjects' rights: the open information question links to counsel brief A5 (#180) |
 
 ## T01. The failed-authentication IP block
 
@@ -218,5 +219,5 @@ case. Requests go to the Provider's contact in the DPA's Annex I. How
 people other than the organizations are told about T01, T05 and T06, and
 the people a report names in T04 (Art. 13 and 14; the Provider has no
 privacy notice of its own for the service), is open, for counsel after
-launch. A reporter in T04 writes to the Provider directly and is answered
-by it.
+launch ([counsel brief, A5](counsel-brief.md#a5-information-about-the-providers-own-service-data)).
+A reporter in T04 writes to the Provider directly and is answered by it.
