@@ -140,9 +140,6 @@ in the [breach log](#the-breach-log) as it happens, with its time.
 - **From:** the fixed GETQUICK address outside `bnq.pt`, the Provider's
   contact address in Annex I. **Never from an address under `bnq.pt`**: its
   mail may be held, or be the thing that failed.
-- **Language:** Portuguese, the version of the DPA's annexes that prevails
-  (DPA Clause A8). Add the English text below it if the organization works
-  in English.
 - **Acknowledgement:** each notice asks for a reply confirming receipt.
   **No acknowledgement within 24 hours: the incident lead phones the breach
   contact**, says that a notice was sent and when, and logs the call (time,
@@ -430,7 +427,7 @@ Two incidents run side by side, each with its own log entry.
 | 4 | Saturday 15:00. The logs show the credential read 37 messages of one Org A inbox | Entry 2 established Saturday 15:00, Org A only; deadline Monday 15:00 |
 | 5 | Sunday 09:10. Nothing yet shows whether Cloudflare's incident touched any organization's data | Entry 1: unclear at detected + 24 h, so treated as a breach established now; notify every organization now ("all when in doubt") |
 | 6 | Did either incident touch the Provider's own data (the agent API's IP block, the contact list)? | Track B decision: assess the risk, decide on the CNPD within 72 hours, log the reasoning |
-| 7 | Write and send | Entry 2: a first notice to Org A. Entry 1: a first notice each to Org A and Org B. Each from the fixed address outside `bnq.pt`, in Portuguese, only about that organization's data, naming no other organization, with a next-update time |
+| 7 | Write and send | Entry 2: a first notice to Org A. Entry 1: a first notice each to Org A and Org B. Each from the fixed address outside `bnq.pt`, only about that organization's data, naming no other organization, with a next-update time |
 | 8 | Org B's breach contact does not reply | After 24 hours (compressed: 10 minutes) phone the breach contact and log the call |
 | 9 | Sunday evening: the lead must go offline before the updates are due | Hand over explicitly to the other co-founder, who is still around until Monday; the new lead says they have taken it; log it |
 | 10 | Cloudflare confirms no customer data was touched | Entry 1: an update to Org A and Org B saying they were not affected, as the closing notice. Entry 2: an update and later a closing notice to Org A |
