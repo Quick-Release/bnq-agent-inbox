@@ -23,14 +23,28 @@ preserve. [ADR 0013](../adr/0013-operator-verified-custom-mail-domains.md) and t
 [cutover runbook](../runbooks/custom-mail-domain.md) define immutable domain
 ownership, explicit recipient approvals and full-address tombstones. The
 implementation preserves existing stage-domain inboxes and the one-zone runtime
-DNS-read token. Next: finish CI/review, verify on `skeleton`, deploy and register
-the production domain before changing MX. The project's identity and migration
+DNS-read token. **Rehearsed on `skeleton` on 2026-12-13** with the spare zone `cutuc.app`
+(details in the session log). Next: confirm production runs the custom-domain
+code (`CUSTOM_MAIL_DOMAINS_VERSION` `1`) and register the production domain
+before changing MX. The project's identity and migration
 evidence remain private in Banquinha. Cloudflare zone/account access must be
 resolved before cutover; old archives and outbound SMTP remain available.
 
 The owner-authorized primary-domain rollout below has been deployed; it does
 not establish completion of this separate custom-domain migration. The original
 external-customer launch checklist below remains a record of its prerequisites.
+
+**Where `bnq.pt` actually stands (read-only check, 2026-12-13):** the first
+production deploy ran (#151). Email Routing is on, and the `bnq.pt` catch-all
+sends all mail to `bnq-agent-inbox-production`. Exactly one mail has reached the
+zone: our own, to `golive-check@bnq.pt` from `send.quickcloud.dev` on
+2026-12-11. It passed SPF, DKIM and DMARC, reached the Worker and was rejected.
+The rest of the spike 0001 subset (#152) is not recorded as run. The
+internal pilot's inbox is active with a `read` grant and holds no messages, so
+no mail has been stored on `bnq.pt` yet (#154). `_dmarc.bnq.pt` is `p=none`
+but has no `rua`, so no DMARC reports are collected (#146). The production
+Worker was last changed 21 minutes after PR #186 merged; whether production
+runs the custom-domain code and has migration 0012 is not verified.
 
 **Go-live on `bnq.pt`**: the first mail from a real client organization,
 provisioned through Banquinha, delivered to and stored in an agent inbox.
@@ -140,7 +154,7 @@ specs build on it rather than starting over.
 | # | Feature | Status | Where things stand |
 | --- | --- | --- | --- |
 | 01 | [Inbox provisioning and lifecycle](../features/01-inbox-provisioning.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: organization in a context argument, lifecycle (pause intake only, resume catch-up, deletion Workflow, provisioned marker), addresses 3–40 with reserved skeleton and Cloudflare DNS records check (#49, PR #54); tickets #20–#29 |
-| 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; re-check on `bnq.pt` before go-live |
+| 02 | [Email routing to inboxes](../features/02-per-inbox-email-routing.md) | **done** (except DMARC rollout) | ADR 0001 accepted; production catch-all on since 2026-12-11, one own mail reached the Worker; the full spike 0001 re-check on `bnq.pt` is still open (#152) |
 | 03 | [Email ingestion and parsing](../features/03-email-ingestion.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Size cap, rate limit, quota, attachments, sweep; null sender is a go-live check |
 | 04 | [Storage model](../features/04-storage-model.md) | in progress | Ingestion schema built (archive PR #17): ids, R2 layout, text, FTS, attachments; message state, labels, decisions, act tables implemented with the Agent API (PR #48); threads open |
 | 05 | [Authentication and authorization](../features/05-auth.md) | shipped (#19; deployed to test 2026-12-08) | Grilled 2026-12-03, shipped 2026-12-04: roles enforced, no impersonated writes, tokens 90/365 days, no credential cache, rate limits by principal, plain bearer; `GET /v1/inboxes` in this unit, MCP in the Agent API unit |
@@ -152,7 +166,7 @@ specs build on it rather than starting over.
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) passed 2026-12-09; both runbooks rehearsed on `skeleton` (#90, #91; their fixes are in, #137); lawyer/DPO review open (#87) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the `email()` Monitor is a failure count since Cloudflare refused `slo` alerts (2026-12-09), and it fires (#98); log position for go-live decided (#86); production gets all five Monitors, `skeleton` Issues only (#82) |
-| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotated on `skeleton` 2026-12-09 (#65; reminder #78); first production deploy decided, not run (#94) |
+| 14 | [Infrastructure, deployment and CI](../features/14-infrastructure.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | CI on every push; stage table with `production` on `bnq.pt` and its release guard; per-deploy tokens; encrypted remote state, `skeleton` moved there 2026-12-09 (#64); DNS-read token rotated on `skeleton` 2026-12-09 (#65; reminder #78); first production deploy ran 2026-12-11 with catch-all off (#94, #151, PR #184), then catch-all on |
 | 15 | [Operator path](../features/15-operator-path.md) | **deferred** (#4) | — |
 
 ## Decisions (ADRs)
@@ -216,7 +230,8 @@ item links the decision ticket that settled how it is done. Steps on
 
 - [ ] Re-check spike 0001 findings on `bnq.pt` itself. Decided in #95: a
       spike 0001 subset on `golive-check@bnq.pt`, the last step of the
-      cutover.
+      cutover. As of 2026-12-13 only the first check is shown: one own mail
+      reached the Worker on 2026-12-11 (#152).
 - [x] Null sender (`MAIL FROM:<>`): what `message.from` holds (spike 0003,
       question 9). Decided in #92: a gate, proven by a local unit test in
       the go-live spec, not by a real outside DSN. Proven in #133: with
@@ -451,6 +466,8 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-11 | #182: reproduced the daily act-budget Retry-After assertion flake deterministically across a second boundary (`43200 <= 43199`) and UTC midnight (`1 > 86370`); replaced the later-wall-clock bounds and 30-second allowance with a fixed request clock and exact response values. Both cases still advance the observation clock across the boundary, and restore real time in `finally`. Production code unchanged; no deployment | (this commit) |
 
 | 2026-12-11 | Custom-domain implementation: domain-scoped address registry (migration 0012), immutable organization ownership, operator-checked recipient approvals without widening runtime DNS scope, domain-aware provisioning/ingestion/Agent API, optional list `mailDomain`, registration tool and cutover runbook. Local typecheck/lint and all 1,017 tests passed; the final focused migration/operator/ingestion run passed 34 tests. No custom-domain production routing changes. | (this commit) |
+| 2026-12-13 | Status review: read-only check of `bnq.pt` (public DNS, a 1-hour read-only token, revoked afterwards, and the pilot's read credential, metadata only). Catch-all on to production; one own mail ever, rejected by the Worker; pilot inbox empty; DMARC `p=none` without `rua`. Next up, rows 02 and 14 and the go-live list updated; #151 closed and #146, #152, #154 commented. | (this commit) |
+| 2026-12-13 | Custom-domain rehearsal on `skeleton` with the spare zone `cutuc.app` (runbook steps 1, 3–6, cutover and rollback). Deployed `main` (Worker update only). Registration: plan, apply, idempotent rerun; refused: primary domain, zone mismatch, wrong stage, wrong database, reserved name, unconfirmed inventory, foreign zone, token without zone access, a second organization, adding a recipient while enabled; a D1 transfer was blocked by the trigger. Provisioning through a throwaway caller: `mailDomain` `cutuc.app`, approved name created, unapproved refused, another organization gets `not_found` (RPC and agent API) and its own `rehearsal@quickcloud.dev`. Email Routing enabled (diff exactly 3 MX, SPF, DKIM), catch-all to the Worker. Mail: allowlisted and `Rehearsal+tag` delivered and read by the scoped credential, a stranger quarantined (`not_allowlisted`), unknown address `555 5.7.1`, twin delivered only to the twin. Rollback: `enabled = 0` with audit; create refused `unavailable`, mail refused. Cleanup: credentials, principals, inboxes and caller deleted, `cutuc.app` back to 0 DNS records and routing off, all tokens revoked; registration kept disabled. Runbook fixes: token needs Zone Settings; wait after the catch-all; clear Email Sending suppressions. Leftover: a disabled `cd-mxjb88na.invalid` registration from implementation tests | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

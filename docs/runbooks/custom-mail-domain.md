@@ -74,7 +74,10 @@ it still sends. Never publish a second SPF record.
 
 ## Cut over and verify
 
-Use a separate short-lived zone-scoped DNS/Email Routing token. Preserve unrelated
+Use a separate short-lived token scoped to the custom zone, with Zone Read,
+Zone Settings Read and Write, DNS Read and Write, and Email Routing Rules Read
+and Write. Without Zone Settings, enabling Email Routing
+(`POST /zones/<zone>/email/routing/dns`) fails with "Authentication error". Preserve unrelated
 DNS and literal routing rules; never retarget the stack's primary-zone catch-all.
 Install the custom zone's catch-all to the verified Worker after confirming only
 the approved recipients should be accepted. Unknown recipients are rejected by
@@ -82,6 +85,15 @@ the Worker. Stage routing while the old MX remains active where the API allows;
 then replace only the old provider's MX with Cloudflare's required records.
 Merge required SPF mechanisms into the existing record. Verify the Cloudflare
 Email Routing API reports enabled and its required DNS is satisfied.
+
+Wait a few minutes after setting the catch-all before any test mail. In the
+`skeleton` rehearsal (2026-12-13), mail sent about a minute after the catch-all
+was set got Cloudflare's own `550 5.1.1 Address does not exist` and never
+reached the Worker; mail sent 20 minutes later was handled. A hard bounce also
+puts the recipient on Email Sending's suppression list for the sending domain,
+and later sends to it are silently dropped (no event, `queued` empty). Remove
+that run's suppressions (`DELETE /accounts/<account>/email/sending/suppressions/<id>`)
+before resending.
 
 Send a bounded synthetic message from an authorized test sender, verify its
 envelope domain, queue/storage completion and expected sender-policy outcome,
@@ -96,7 +108,8 @@ is verified and its grants are safely narrowed. Revoke temporary tokens, callers
 and probe sessions. Keep the scoped reader token with its rotation date.
 
 For rollback, disable the domain (`mail_domains.enabled = 0`, with an operator
-audit), restore exactly the saved MX and SPF/routing changes, and verify old
+audit row, `method` `disableMailDomain`; the tool has no disable option yet, so
+this is a D1 statement with the registration token), restore exactly the saved MX and SPF/routing changes, and verify old
 delivery. Do not delete the archive, domain registration or address tombstones.
 Once custom addresses exist, an old Worker that ignores domains is unsafe:
 hold intake and deploy a forward fix instead of rolling its code back.
