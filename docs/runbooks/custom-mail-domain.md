@@ -86,6 +86,13 @@ then replace only the old provider's MX with Cloudflare's required records.
 Merge required SPF mechanisms into the existing record. Verify the Cloudflare
 Email Routing API reports enabled and its required DNS is satisfied.
 
+Once Email Routing is enabled, the zone's MX records are managed by it: manual
+MX writes fail with `890190 This zone is managed by Email Routing`. Enabling it
+(`POST /zones/<zone>/email/routing/enable`) after the old MX are removed creates
+Cloudflare's three MX itself; add the `cf2024-1._domainkey` record and merge the
+SPF include first. In the first production cutover (2026-12-13) the zone had no
+MX for under a minute between removing the old ones and enabling.
+
 Wait a few minutes after setting the catch-all before any test mail. In the
 `skeleton` rehearsal (2026-12-13), mail sent about a minute after the catch-all
 was set got Cloudflare's own `550 5.1.1 Address does not exist` and never
