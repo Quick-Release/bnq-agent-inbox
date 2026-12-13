@@ -23,8 +23,10 @@ preserve. [ADR 0013](../adr/0013-operator-verified-custom-mail-domains.md) and t
 [cutover runbook](../runbooks/custom-mail-domain.md) define immutable domain
 ownership, explicit recipient approvals and full-address tombstones. The
 implementation preserves existing stage-domain inboxes and the one-zone runtime
-DNS-read token. Next: finish CI/review, verify on `skeleton`, deploy and register
-the production domain before changing MX. The project's identity and migration
+DNS-read token. **Rehearsed on `skeleton` on 2026-12-13** with the spare zone `cutuc.app`
+(details in the session log). Next: confirm production runs the custom-domain
+code (`CUSTOM_MAIL_DOMAINS_VERSION` `1`) and register the production domain
+before changing MX. The project's identity and migration
 evidence remain private in Banquinha. Cloudflare zone/account access must be
 resolved before cutover; old archives and outbound SMTP remain available.
 
@@ -465,6 +467,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 
 | 2026-12-11 | Custom-domain implementation: domain-scoped address registry (migration 0012), immutable organization ownership, operator-checked recipient approvals without widening runtime DNS scope, domain-aware provisioning/ingestion/Agent API, optional list `mailDomain`, registration tool and cutover runbook. Local typecheck/lint and all 1,017 tests passed; the final focused migration/operator/ingestion run passed 34 tests. No custom-domain production routing changes. | (this commit) |
 | 2026-12-13 | Status review: read-only check of `bnq.pt` (public DNS, a 1-hour read-only token, revoked afterwards, and the pilot's read credential, metadata only). Catch-all on to production; one own mail ever, rejected by the Worker; pilot inbox empty; DMARC `p=none` without `rua`. Next up, rows 02 and 14 and the go-live list updated; #151 closed and #146, #152, #154 commented. | (this commit) |
+| 2026-12-13 | Custom-domain rehearsal on `skeleton` with the spare zone `cutuc.app` (runbook steps 1, 3–6, cutover and rollback). Deployed `main` (Worker update only). Registration: plan, apply, idempotent rerun; refused: primary domain, zone mismatch, wrong stage, wrong database, reserved name, unconfirmed inventory, foreign zone, token without zone access, a second organization, adding a recipient while enabled; a D1 transfer was blocked by the trigger. Provisioning through a throwaway caller: `mailDomain` `cutuc.app`, approved name created, unapproved refused, another organization gets `not_found` (RPC and agent API) and its own `rehearsal@quickcloud.dev`. Email Routing enabled (diff exactly 3 MX, SPF, DKIM), catch-all to the Worker. Mail: allowlisted and `Rehearsal+tag` delivered and read by the scoped credential, a stranger quarantined (`not_allowlisted`), unknown address `555 5.7.1`, twin delivered only to the twin. Rollback: `enabled = 0` with audit; create refused `unavailable`, mail refused. Cleanup: credentials, principals, inboxes and caller deleted, `cutuc.app` back to 0 DNS records and routing off, all tokens revoked; registration kept disabled. Runbook fixes: token needs Zone Settings; wait after the catch-all; clear Email Sending suppressions. Leftover: a disabled `cd-mxjb88na.invalid` registration from implementation tests | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 
