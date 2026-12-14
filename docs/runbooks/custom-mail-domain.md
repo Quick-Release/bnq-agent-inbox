@@ -64,7 +64,9 @@ it still sends. Never publish a second SPF record.
    approved recipients and an operator audit, then enables last. A partial write
    is retried using the same config; it never falls back to the shared domain.
    Repeating a complete registration is read-only. Adding recipients requires
-   disabling intake first, an expanded confirmed inventory and a new check.
+   disabling intake first (`--disable --apply`, see rollback below), an expanded
+   confirmed inventory and a new check; then `--apply` approves them and
+   re-enables. Mail to the domain is refused while it is disabled.
 6. Through Banquinha's existing authenticated provisioning boundary create the
    new inbox, with its requested retention. Inspect the returned full address.
    Keep the default sender policy until explicitly changed; a receiving address
@@ -114,9 +116,21 @@ automatically. Retire the unused shared-domain inbox only after its replacement
 is verified and its grants are safely narrowed. Revoke temporary tokens, callers
 and probe sessions. Keep the scoped reader token with its rotation date.
 
-For rollback, disable the domain (`mail_domains.enabled = 0`, with an operator
-audit row, `method` `disableMailDomain`; the tool has no disable option yet, so
-this is a D1 statement with the registration token), restore exactly the saved MX and SPF/routing changes, and verify old
-delivery. Do not delete the archive, domain registration or address tombstones.
+For rollback, disable the domain with the same config, then restore exactly
+the saved MX and SPF/routing changes and verify old delivery:
+
+```sh
+node scripts/register-custom-mail-domain.mjs --config /private/domain.json --disable
+node scripts/register-custom-mail-domain.mjs --config /private/domain.json --disable --apply
+```
+
+Disabling needs only account D1 Read/Write and Workers Scripts Read (no zone
+access, so it works when the zone is unreachable). It checks the stage's
+database and Worker and the exact registration, sets `enabled = 0`, then writes
+an operator audit row (`disableMailDomain`). New mail to the domain is refused
+and new inboxes on it are `unavailable`; registration, approvals, inboxes and
+stored mail stay. A rerun after a failed audit writes only the audit row; once
+disabled and audited it changes nothing. Running the registration with
+`--apply` again re-enables the domain with a new audit row. Do not delete the archive, domain registration or address tombstones.
 Once custom addresses exist, an old Worker that ignores domains is unsafe:
 hold intake and deploy a forward fix instead of rolling its code back.

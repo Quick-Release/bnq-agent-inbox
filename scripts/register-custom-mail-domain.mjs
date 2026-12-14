@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // node scripts/register-custom-mail-domain.mjs --config /private/input.json [--apply]
+// node scripts/register-custom-mail-domain.mjs --config /private/input.json --disable [--apply]
 // Needs a short-lived token: account D1 Read/Write + Workers Scripts Read;
-// custom zone Zone Read + DNS Read. No DNS Write and no token manager here.
+// custom zone Zone Read + DNS Read (not needed for --disable). No DNS Write
+// and no token manager here. Without --apply it only checks and plans.
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { parseCustomMailDomainInput, registerCustomMailDomain } from "./custom-mail-domain.ts";
+import { disableCustomMailDomain, parseCustomMailDomainInput, registerCustomMailDomain } from "./custom-mail-domain.ts";
 
-const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false }, disable: { type: "boolean", default: false } } });
 if (!values.config) throw new Error("--config is required (private JSON; see docs/runbooks/custom-mail-domain.md)");
 const config = parseCustomMailDomainInput(JSON.parse(await readFile(values.config, "utf8")));
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -48,7 +50,11 @@ const ports = {
     }
     return false;
   },
+  lastOperatorDecision: async (domain) => (await query(
+    "SELECT method FROM control_audit WHERE caller = 'operator' AND target_type = 'mail_domain' AND target_id = ? ORDER BY id DESC LIMIT 1", [domain],
+  ))[0]?.method,
   query: async (sql, params) => { await query(sql, params); },
   now: Date.now,
 };
-console.log(JSON.stringify(await registerCustomMailDomain(config, ports, values.apply)));
+const run = values.disable ? disableCustomMailDomain : registerCustomMailDomain;
+console.log(JSON.stringify(await run(config, ports, values.apply)));
