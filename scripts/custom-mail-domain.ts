@@ -1,4 +1,4 @@
-/** Operator-only registration. All live target checks finish before the first write. */
+/** Operator-only registration and disable. All live target checks finish before the first write. */
 import { isReservedName, isValidLocalPart, isValidMailDomain } from "../src/address.ts";
 import { SAFE_ID_PATTERN } from "../src/contract/provisioning.ts";
 
@@ -33,6 +33,12 @@ export interface CustomMailDomainPorts {
   now(): number;
 }
 
+/** Disable needs no zone access, so it still works when the zone is unreachable. */
+export type DisableMailDomainPorts = Pick<CustomMailDomainPorts, "database" | "worker" | "registrations" | "query" | "now"> & {
+  /** Method of the newest operator audit row for this domain, if any. */
+  lastOperatorDecision(domain: string): Promise<string | undefined>;
+};
+
 const primaryDomain = { skeleton: "quickcloud.dev", production: "bnq.pt" } as const;
 const ID = new RegExp(SAFE_ID_PATTERN);
 
@@ -63,15 +69,24 @@ export const parseCustomMailDomainInput = (input: unknown): CustomMailDomainInpu
   return { stage: row.stage, domain: row.domain, accountId, zoneId, databaseId, organizationId, operatorUserId, recipients, recipientInventoryConfirmed: true };
 };
 
-/** Does not change MX, routing, sender policies, grants or existing inboxes. */
-export const registerCustomMailDomain = async (input: unknown, ports: CustomMailDomainPorts, apply = false) => {
-  const config = parseCustomMailDomainInput(input);
+/** The stage's control database and the Worker bound to it, exactly as configured. */
+const checkDeployedTarget = async (config: CustomMailDomainInput, ports: Pick<CustomMailDomainPorts, "database" | "worker">) => {
   const workerName = `bnq-agent-inbox-${config.stage}`;
-  const zone = await ports.zone(config.zoneId);
-  if (zone.name !== config.domain || zone.accountId !== config.accountId || zone.status !== "active") throw new Error("zone name, account or active status mismatch");
   if ((await ports.database(config.databaseId)).name !== `${workerName}-control`) throw new Error("control database mismatch");
   const worker = await ports.worker(workerName);
   if (worker.controlDatabaseId !== config.databaseId || worker.primaryDomain !== primaryDomain[config.stage]) throw new Error("deployed Worker target mismatch");
+  return worker;
+};
+
+/**
+ * Does not change MX, routing, sender policies, grants or existing inboxes.
+ * Applying it to a disabled registration re-enables it, with a new audit row.
+ */
+export const registerCustomMailDomain = async (input: unknown, ports: CustomMailDomainPorts, apply = false) => {
+  const config = parseCustomMailDomainInput(input);
+  const zone = await ports.zone(config.zoneId);
+  if (zone.name !== config.domain || zone.accountId !== config.accountId || zone.status !== "active") throw new Error("zone name, account or active status mismatch");
+  const worker = await checkDeployedTarget(config, ports);
   if (worker.customMailDomainsVersion !== "1") throw new Error("deploy custom-domain support before registration");
   const registrations = await ports.registrations(config.domain, config.organizationId);
   if (registrations.some((row) => row.domain !== config.domain || row.organization_id !== config.organizationId || row.zone_id !== config.zoneId)) throw new Error("domain or organization already registered differently");
@@ -95,4 +110,32 @@ export const registerCustomMailDomain = async (input: unknown, ports: CustomMail
     [now, config.organizationId, config.operatorUserId, config.domain, JSON.stringify({ recipientCount: config.recipients.length })]);
   await ports.query("UPDATE mail_domains SET enabled = 1 WHERE domain = ? AND organization_id = ? AND zone_id = ?", [config.domain, config.organizationId, config.zoneId]);
   return { applied: true, alreadyRegistered: false, stage: config.stage, recipientCount: config.recipients.length };
+};
+
+/**
+ * Stops intake on a registered domain: new mail to it is refused and new
+ * inboxes on it are `unavailable`. Keeps the registration, recipient approvals,
+ * inboxes, stored mail and address tombstones; changes no DNS or routing.
+ * Disables first, then audits, so intake stops even if the audit write fails;
+ * a rerun then writes only the missing audit row.
+ */
+export const disableCustomMailDomain = async (input: unknown, ports: DisableMailDomainPorts, apply = false) => {
+  const config = parseCustomMailDomainInput(input);
+  await checkDeployedTarget(config, ports);
+  const registrations = await ports.registrations(config.domain, config.organizationId);
+  const registration = registrations[0];
+  if (registrations.length !== 1 || registration?.domain !== config.domain || registration.organization_id !== config.organizationId ||
+    registration.zone_id !== config.zoneId) throw new Error("domain is not registered to this organization and zone");
+  const wasEnabled = registration.enabled === 1;
+  if (!wasEnabled && (await ports.lastOperatorDecision(config.domain)) === "disableMailDomain") {
+    return { applied: false, alreadyDisabled: true, stage: config.stage };
+  }
+  if (!apply) return { applied: false, alreadyDisabled: false, stage: config.stage, wasEnabled };
+  const now = ports.now();
+  if (wasEnabled) {
+    await ports.query("UPDATE mail_domains SET enabled = 0 WHERE domain = ? AND organization_id = ? AND zone_id = ?", [config.domain, config.organizationId, config.zoneId]);
+  }
+  await ports.query("INSERT INTO control_audit (at, organization_id, actor_user_id, caller, method, target_type, target_id, outcome, details) VALUES (?, ?, ?, 'operator', 'disableMailDomain', 'mail_domain', ?, 'approved', ?)",
+    [now, config.organizationId, config.operatorUserId, config.domain, JSON.stringify({ wasEnabled })]);
+  return { applied: true, alreadyDisabled: false, stage: config.stage };
 };
