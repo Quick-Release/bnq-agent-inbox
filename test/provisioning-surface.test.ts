@@ -33,6 +33,7 @@ describe("provisioning RPC surface", () => {
       "listGrants",
       "listInboxActivity",
       "listInboxes",
+      "listMailDomains",
       "listPrincipals",
       "listQuarantine",
       "pauseInbox",

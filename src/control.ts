@@ -188,7 +188,13 @@ export const inboxById = (inboxId: string) =>
 /** One page of an organization's provisioned inboxes, oldest first; `limit + 1` rows tell whether more follow. */
 export const listInboxes = (
   organizationId: string,
-  page: { readonly limit: number; readonly after?: { readonly createdAt: number; readonly inboxId: string }; readonly includeDeleted: boolean },
+  page: {
+    readonly limit: number;
+    readonly after?: { readonly createdAt: number; readonly inboxId: string };
+    readonly includeDeleted: boolean;
+    /** The stored domain (`''` for the shared one); every domain when left out. */
+    readonly domain?: string;
+  },
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -196,6 +202,7 @@ export const listInboxes = (
     return yield* sql<InboxRow>`SELECT ${sql.literal(INBOX_COLUMNS)} FROM inboxes i JOIN addresses a ON a.inbox_id = i.id
       WHERE i.organization_id = ${organizationId} AND i.provisioned_at IS NOT NULL
         ${sql.literal(page.includeDeleted ? "" : "AND i.status != 'deleted'")}
+        AND (${page.domain === undefined ? 1 : 0} = 1 OR a.domain = ${page.domain ?? ""})
         AND (${after === undefined ? 1 : 0} = 1 OR i.created_at > ${after?.createdAt ?? 0}
           OR (i.created_at = ${after?.createdAt ?? 0} AND i.id > ${after?.inboxId ?? ""}))
       ORDER BY i.created_at, i.id LIMIT ${page.limit + 1}`;

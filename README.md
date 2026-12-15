@@ -63,7 +63,11 @@ ADR 0010 marks still need a lawyer's or DPO's confirmation.
   per `requestId`, so a retry also finishes an inbox whose Durable Object
   could not be set up; at most 50 inboxes not deleted and 20 creates in 24
   hours per organization), `getInbox` (deleted inboxes too), `listInboxes`
-  (oldest first, paged, deleted ones only with `includeDeleted`),
+  (oldest first, paged, deleted ones only with `includeDeleted`, and only one
+  domain's inboxes with `domain`: the shared domain or the custom one),
+  `listMailDomains` (read-only: the organization's custom mail domain, whether
+  it is enabled, and each approved recipient as `available`, `in_use` or
+  `tombstoned`, with its inbox id; never the zone id; [ADR 0013](docs/adr/0013-operator-verified-custom-mail-domains.md)),
   `updateInbox` (the purpose and an optional `retentionDays`; the audit keeps the purpose's lengths, never the text),
   `isAddressAvailable` (invalid, reserved or taken; the same checks as
   `createInbox`: 3–40 characters, reserved names compared on a skeleton, and

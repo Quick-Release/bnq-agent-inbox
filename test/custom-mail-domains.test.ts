@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { recipientIdentity } from "../src/address.ts";
 import { agent, freshOrganization, ok } from "./agent-test-helpers.ts";
 import { accept, acceptAndConsume, authenticatedMime } from "./mail-test-helpers.ts";
-import { organization } from "./provisioning-test-helpers.ts";
+import { invalidInput, organization } from "./provisioning-test-helpers.ts";
 
 const register = async (organizationId: string, domain: string, recipients = ["editorial"], enabled = 1) => {
   await env.CONTROL.batch([
@@ -16,6 +16,14 @@ const register = async (organizationId: string, domain: string, recipients = ["e
 };
 
 const freshDomain = () => `project-${crypto.randomUUID().slice(0, 8)}.test`;
+
+const auditRows = async (organizationId: string, method: string) =>
+  (await env.CONTROL.prepare("SELECT actor_role, outcome, details FROM control_audit WHERE organization_id = ? AND method = ? ORDER BY id")
+    .bind(organizationId, method).all<{ actor_role: string | null; outcome: string; details: string | null }>()).results;
+
+const approvedAt = async (domain: string) => Object.fromEntries((await env.CONTROL
+  .prepare("SELECT local_part, approved_at FROM mail_domain_recipients WHERE domain = ?").bind(domain)
+  .all<{ local_part: string; approved_at: number }>()).results.map((row) => [row.local_part, row.approved_at]));
 
 describe("tenant-owned custom mail domains", () => {
   it("keeps shared addresses, scopes the same local part by domain, and advertises the server-owned default", async () => {
@@ -131,5 +139,141 @@ describe("tenant-owned custom mail domains", () => {
     for (const invalid of ["x@y@project.test", "editorial@project.test.", "editorial@ project.test", "editorial@-project.test", "editorial@project..test"]) {
       expect(recipientIdentity(invalid, "example.test")).toBeUndefined();
     }
+  });
+});
+
+describe("listMailDomains", () => {
+  it("answers no domains for an organization on the shared domain only", async () => {
+    const org = freshOrganization();
+    ok(await org.createInbox("shared-only"));
+    expect(await org.listMailDomains()).toEqual({ ok: true, mailDomains: [] });
+  });
+
+  it("lists the registration and its recipients by local part, with each one's state", async () => {
+    const org = freshOrganization();
+    const domain = freshDomain();
+    await register(org.organizationId, domain, ["reports", "orders", "editorial", "half"]);
+    const { verified_at: verifiedAt } = (await env.CONTROL.prepare("SELECT verified_at FROM mail_domains WHERE domain = ?")
+      .bind(domain).first<{ verified_at: number }>())!;
+    const approved = await approvedAt(domain);
+    const recipient = (localPart: string, state: string, inboxId?: string) => ({
+      localPart, address: `${localPart}@${domain}`, approvedAt: approved[localPart], state, ...inboxId === undefined ? {} : { inboxId },
+    });
+    expect(await org.listMailDomains()).toEqual({
+      ok: true,
+      mailDomains: [{
+        domain, enabled: true, verifiedAt,
+        recipients: [recipient("editorial", "available"), recipient("half", "available"), recipient("orders", "available"), recipient("reports", "available")],
+      }],
+    });
+
+    const editorial = ok(await org.createInbox("editorial")).inbox;
+    const orders = ok(await org.createInbox("orders")).inbox;
+    ok(await org.pauseInbox(orders.inboxId));
+    const reports = ok(await org.createInbox("reports")).inbox;
+    ok(await org.deleteInbox(reports.inboxId));
+    // A create that has claimed the address but not finished: held, yet its inbox stays hidden.
+    const half = ok(await org.createInbox("half")).inbox;
+    await env.CONTROL.prepare("UPDATE inboxes SET provisioned_at = NULL WHERE id = ?").bind(half.inboxId).run();
+
+    expect(await org.listMailDomains()).toEqual({
+      ok: true,
+      mailDomains: [{
+        domain, enabled: true, verifiedAt,
+        recipients: [
+          recipient("editorial", "in_use", editorial.inboxId),
+          recipient("half", "in_use"),
+          recipient("orders", "in_use", orders.inboxId),
+          recipient("reports", "tombstoned", reports.inboxId),
+        ],
+      }],
+    });
+  });
+
+  it("still lists a disabled domain, and never shows one organization's domain to another", async () => {
+    const org = freshOrganization();
+    const other = freshOrganization();
+    const domain = freshDomain();
+    await register(org.organizationId, domain, ["editorial"], 0);
+    expect(await org.listMailDomains()).toMatchObject({ ok: true, mailDomains: [{ domain, enabled: false, recipients: [{ localPart: "editorial", state: "available" }] }] });
+    expect(await other.listMailDomains()).toEqual({ ok: true, mailDomains: [] });
+    const result = await org.listMailDomains();
+    expect(JSON.stringify(result)).not.toContain("test-zone");
+  });
+
+  it("is a read for every role, impersonating or not, audited once per call with counts only", async () => {
+    const org = freshOrganization();
+    const domain = freshDomain();
+    await register(org.organizationId, domain, ["editorial", "orders"]);
+    ok(await org.createInbox("editorial"));
+    const roles = [
+      { actorRole: "owner" }, { actorRole: "admin" }, { actorRole: "member" }, { actorRole: "viewer" },
+      { actorRole: "viewer", impersonating: true },
+    ] as const;
+    for (const as of roles) {
+      expect(await org.as(as).listMailDomains(), JSON.stringify(as)).toMatchObject({ ok: true, mailDomains: [{ domain }] });
+    }
+    expect(await env.PROVISIONING.listMailDomains(
+      { schemaVersion: 1, organizationId: org.organizationId, actorUserId: "user-a", actorRole: "viewer", impersonating: false, requestId: crypto.randomUUID() },
+      { schemaVersion: 1, extra: true } as never,
+    )).toEqual(invalidInput);
+    const rows = await auditRows(org.organizationId, "listMailDomains");
+    expect(rows).toEqual([
+      ...roles.map((as) => ({ actor_role: as.actorRole, outcome: "ok", details: JSON.stringify({ domains: 1, recipients: 2 }) })),
+      { actor_role: "viewer", outcome: "invalid_input", details: JSON.stringify({ invalid: "input" }) },
+    ]);
+  });
+});
+
+describe("listInboxes domain filter", () => {
+  it("splits shared-domain and custom-domain inboxes, the shared domain matching the stored empty domain", async () => {
+    const org = freshOrganization();
+    const sharedOne = ok(await org.createInbox("filter-shared-one")).inbox;
+    const sharedTwo = ok(await org.createInbox("filter-shared-two")).inbox;
+    const domain = freshDomain();
+    await register(org.organizationId, domain, ["editorial", "orders"]);
+    const editorial = ok(await org.createInbox("editorial")).inbox;
+    const orders = ok(await org.createInbox("orders")).inbox;
+
+    expect(await org.listInboxes({ domain: "example.test" })).toEqual({ ok: true, mailDomain: domain, inboxes: [sharedOne, sharedTwo], nextCursor: null });
+    expect(await org.listInboxes({ domain })).toEqual({ ok: true, mailDomain: domain, inboxes: [editorial, orders], nextCursor: null });
+    expect(await org.listInboxes({ domain: domain.toUpperCase() })).toMatchObject({ ok: true, inboxes: [editorial, orders] });
+    expect(await org.listInboxes({ domain: "EXAMPLE.test" })).toMatchObject({ ok: true, inboxes: [sharedOne, sharedTwo] });
+    expect(await org.listInboxes({ domain: "unknown.test" })).toEqual({ ok: true, mailDomain: domain, inboxes: [], nextCursor: null });
+    expect(await org.listInboxes({ domain: "" })).toEqual(invalidInput);
+    expect(await org.listInboxes({ domain: "not a domain" })).toEqual(invalidInput);
+  });
+
+  it("pages under the filter and combines with includeDeleted", async () => {
+    const org = freshOrganization();
+    ok(await org.createInbox("filter-page-shared"));
+    const domain = freshDomain();
+    await register(org.organizationId, domain, ["first", "second", "third"]);
+    const first = ok(await org.createInbox("first")).inbox;
+    const second = ok(await org.createInbox("second")).inbox;
+    const third = ok(await org.createInbox("third")).inbox;
+    const deletedAt = ok(await org.deleteInbox(second.inboxId)).deletedAt;
+
+    const page = ok(await org.listInboxes({ domain, limit: 1 }));
+    expect(page.inboxes).toEqual([first]);
+    expect(page.nextCursor).toEqual({ createdAt: first.createdAt, inboxId: first.inboxId });
+    expect(await org.listInboxes({ domain, limit: 1, cursor: page.nextCursor! })).toMatchObject({ ok: true, inboxes: [third], nextCursor: null });
+
+    const withDeleted = ok(await org.listInboxes({ domain, includeDeleted: true }));
+    expect(withDeleted.inboxes.map((inbox) => [inbox.inboxId, inbox.deletedAt])).toEqual([
+      [first.inboxId, undefined], [second.inboxId, deletedAt], [third.inboxId, undefined],
+    ]);
+    const details = (await auditRows(org.organizationId, "listInboxes")).map((row) => JSON.parse(row.details!));
+    expect(details.at(-1)).toEqual({ limit: 50, includeDeleted: true, domain });
+  });
+
+  it("finds nothing when an organization filters on another organization's domain", async () => {
+    const owner = freshOrganization();
+    const other = freshOrganization();
+    const domain = freshDomain();
+    await register(owner.organizationId, domain);
+    ok(await owner.createInbox("editorial"));
+    ok(await other.createInbox("filter-other"));
+    expect(await other.listInboxes({ domain })).toEqual({ ok: true, mailDomain: "example.test", inboxes: [], nextCursor: null });
   });
 });

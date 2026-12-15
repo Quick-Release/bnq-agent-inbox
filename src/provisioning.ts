@@ -49,6 +49,9 @@ import {
   type InboxResultV1,
   type InboxViewV1,
   type ListInboxesInputV1,
+  type ListMailDomainsInputV1,
+  type MailDomainListV1,
+  type MailDomainRecipientV1,
   type PolicyModeV1,
   type UpdateInboxInputV1,
   type InboxRefInputV1,
@@ -90,7 +93,7 @@ import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
 import { MAX_USAGE_DAYS, usageRange } from "./inbox-audit.ts";
 import { log, loggedError } from "./log.ts";
-import { customRecipientApproved, organizationMailDomain } from "./mail-domains.ts";
+import { customRecipientApproved, organizationMailDomain, organizationMailDomainRecipients } from "./mail-domains.ts";
 import { inboxStub, type PolicyActor } from "./inbox-do.ts";
 import {
   AllowlistEntriesInputV1 as AllowlistEntriesInput,
@@ -114,6 +117,7 @@ import {
   ListControlAuditInputV1 as ListControlAuditInput,
   GetInboxUsageInputV1 as GetInboxUsageInput,
   ListInboxesInputV1 as ListInboxesInput,
+  ListMailDomainsInputV1 as ListMailDomainsInput,
   UpdateInboxInputV1 as UpdateInboxInput,
   ListQuarantineInputV1 as ListQuarantineInput,
   FindMessagesInputV1 as FindMessagesInput,
@@ -439,11 +443,14 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return this.#call("listInboxes", ctx, input, decodeStrict(ListInboxesInput), async ({ ctx, input, note }) => {
       const limit = input.limit ?? DEFAULT_PAGE;
       const includeDeleted = input.includeDeleted ?? false;
-      note.details = { limit, includeDeleted };
+      const domain = input.domain?.toLowerCase();
+      note.details = { limit, includeDeleted, ...domain === undefined ? {} : { domain } };
       const rows = await this.#control(listInboxes(ctx.organizationId, {
         limit,
         includeDeleted,
         ...(input.cursor === undefined ? {} : { after: input.cursor }),
+        // The shared domain is stored as `''` (migration 0012).
+        ...(domain === undefined ? {} : { domain: domain === this.env.MAIL_DOMAIN.toLowerCase() ? "" : domain }),
       }));
       const page = rows.slice(0, limit);
       const last = page.at(-1);
@@ -453,6 +460,37 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
         inboxes: page.map((row) => this.#inboxView(row)),
         nextCursor: rows.length > limit && last ? { createdAt: last.created_at, inboxId: last.id } : null,
       };
+    });
+  }
+
+  /**
+   * Read-only view of the operator's registrations (ADR 0013). A recipient is
+   * `in_use` until its address is tombstoned; its inbox id is shown only once
+   * the inbox is provisioned, as `listInboxes` hides half-created inboxes.
+   */
+  listMailDomains(ctx: ProvisioningContextV1, input: ListMailDomainsInputV1): Promise<ProvisioningResult<MailDomainListV1>> {
+    return this.#call("listMailDomains", ctx, input, decodeStrict(ListMailDomainsInput), async ({ ctx, note }) => {
+      const rows = await this.#control(organizationMailDomainRecipients(ctx.organizationId));
+      const domains = new Map<string, { domain: string; enabled: boolean; verifiedAt: number; recipients: MailDomainRecipientV1[] }>();
+      for (const row of rows) {
+        let entry = domains.get(row.domain);
+        if (!entry) {
+          entry = { domain: row.domain, enabled: row.enabled === 1, verifiedAt: row.verified_at, recipients: [] };
+          domains.set(row.domain, entry);
+        }
+        if (row.local_part === null || row.approved_at === null) continue;
+        const state = row.address_inbox_id === null ? "available" : row.tombstoned_at === null ? "in_use" : "tombstoned";
+        entry.recipients.push({
+          localPart: row.local_part,
+          address: `${row.local_part}@${row.domain}`,
+          approvedAt: row.approved_at,
+          state,
+          ...row.address_inbox_id !== null && row.provisioned_at !== null ? { inboxId: row.address_inbox_id } : {},
+        });
+      }
+      const mailDomains = [...domains.values()];
+      note.details = { domains: mailDomains.length, recipients: mailDomains.reduce((sum, domain) => sum + domain.recipients.length, 0) };
+      return { ok: true, mailDomains };
     });
   }
 
