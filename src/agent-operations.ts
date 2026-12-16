@@ -42,7 +42,7 @@ import {
   type MessageStateBody,
   type PlanRefusal,
 } from "./inbox-acts.ts";
-import { type DecisionPage, inboxStub, isInboxRefusal, type ListQuery, type MessageSource, type SearchQuery } from "./inbox-do.ts";
+import { type DecisionPage, inboxStub, isInboxRefusal, type ListQuery, type SearchQuery } from "./inbox-do.ts";
 import { log } from "./log.ts";
 import {
   AgentAttachment,
@@ -433,7 +433,7 @@ export const searchMessages: AgentOperation<typeof SearchMessagesInput, typeof S
   description: "Search an inbox's delivered messages for words in the subject, body, sender or attachment filenames, and " +
     "return compact summaries (no body text, no snippets, no total count). All words must match; operators and " +
     "punctuation are searched as text. Sort by `relevance` (the best 200 matches, ranked once on the first page; its " +
-    "cursor lasts an hour) or `newest`. Mail and feed items are both searched; for a feed item, `from` is its author. " +
+    "cursor lasts an hour) or `newest`. Mail and feed items are both searched. " +
     SOURCE_NOTE + UNTRUSTED_NOTE + " For the next page, call again with " +
     "the same `q`, `in` and `sort` and `cursor` set to `next_cursor`; any other cursor is `bad_cursor`.",
   scope: "read",
@@ -484,8 +484,15 @@ export const searchMessages: AgentOperation<typeof SearchMessagesInput, typeof S
  * seen the other source up to its position, so its cursor is refused on any
  * other filter; an unfiltered position (`get_inbox`'s too) holds for any.
  */
-const feedScope = (inboxId: string, source?: MessageSource): CursorScope =>
+const feedScope = (inboxId: string, source?: typeof Source.Type): CursorScope =>
   ({ inboxId, kind: "feed", filters: source === undefined ? {} : { source } });
+
+/** A feed cursor's position for a poll with `source`: one issued for that filter, or an unfiltered one. */
+const readFeedCursor = (cursor: string, inboxId: string, source: typeof Source.Type | undefined) =>
+  Option.orElse(
+    readCursor(cursor, feedScope(inboxId, source)),
+    () => source === undefined ? Option.none() : readCursor(cursor, feedScope(inboxId)),
+  );
 
 export const FeedCursor = Schema.Struct({
   /** Pass as `cursor` to the feed to receive only deliveries after this point. Never expires. */
@@ -549,7 +556,8 @@ export const messagesSince: AgentOperation<typeof MessagesSinceInput, typeof Mes
     "first, each with its current shared agent state and version (another agent may already have handled it); no body " +
     "text. Without a cursor the feed starts at the inbox's first retained delivery; `get_inbox` gives the cursor for " +
     "starting from now. Always continue with the returned `cursor`; it never expires. `has_more` means more messages are " +
-    "already waiting. `expired_since_cursor` means retention removed messages you had not yet received. " + SOURCE_NOTE +
+    "already waiting. `expired_since_cursor` means retention removed messages you had not yet received (of either source, " +
+    "even with `source` set). " + SOURCE_NOTE +
     "With `source`, poll only that kind, and keep the same `source` with the returned cursor: it is `bad_cursor` on any " +
     "other filter, while a cursor from `get_inbox` or an unfiltered poll works with any. " + UNTRUSTED_NOTE,
   scope: "read",
@@ -560,11 +568,7 @@ export const messagesSince: AgentOperation<typeof MessagesSinceInput, typeof Mes
     Effect.gen(function* () {
       yield* requireGrant(principal, input.inboxId, "read");
       const scope = feedScope(input.inboxId, input.source);
-      const after = (yield* cursorPosition(input.cursor, (cursor) =>
-        Option.orElse(
-          readCursor(cursor, scope),
-          () => input.source === undefined ? Option.none() : readCursor(cursor, feedScope(input.inboxId)),
-        ))) ?? 0;
+      const after = (yield* cursorPosition(input.cursor, (cursor) => readFeedCursor(cursor, input.inboxId, input.source))) ?? 0;
       const page = yield* callInbox(env, input.inboxId, (inbox) =>
         inbox.readFeed(
           { afterSequence: after, limit: input.limit ?? DEFAULT_LIST_LIMIT, source: input.source },
