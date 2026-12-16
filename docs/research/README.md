@@ -20,6 +20,12 @@ per stage. The synthetic OAuth rehearsal passed on skeleton. Next, deploy
 the service from CI-passed main and verify private client linking and
 scheduled checkpoint persistence in the approved workspace.
 
+**One Monitor per project (2026-12-16)**: `health` is on `main` (#205) but
+not in production. The next production deploy must follow
+[#207](https://github.com/Quick-Release/bnq-agent-inbox/issues/207): delete
+`auth-failures` first, or the deploy fails at the account's limit of five
+Monitors. Then prove `health` live and remove the other four.
+
 Either a research step or a spec unit that is ready to grill. Now:
 
 **Custom mail domains (implementation in progress):** the owner authorized
@@ -484,7 +490,8 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-15 | #191 implemented from [mail-domain-listing.md](mail-domain-listing.md): read-only `listMailDomains` (a plain read for every role; the organization's custom domains with `enabled`, `verifiedAt` and each approved recipient as `available`, `in_use` or `tombstoned`, inbox id only once provisioned; no zone id, no shared domain, no cursor) and an optional `domain` filter on `listInboxes` (lower-cased; the shared domain matches the stored `''`; `''` refused). Contract hash moved; needs the `contract-change` label. ADR 0013 amended, glossary gains **Approved recipient**. The owner's open questions were taken as defaults and listed in the PR. No Agent API or MCP change; no deploy | (this PR) |
 | 2026-12-16 | #192 merged (`b614bcb`, `contract-change` label added on the owner's instruction) and deployed from it: `skeleton` at 05:17 UTC (plan: the Worker only) and `production` at 05:20 UTC from the clean, CI-passed `main` checkout (plan: the Worker and an in-place update of the five Monitors, whose queries `alerts-check.mjs validate production` passed first; `alerts.ts` unchanged since the first production deploy). Both agent hostnames answer 401 without a credential. Both deploy tokens revoked. Banquinha's dashboard view (Quick-Release/banquinha#118) syncs the contract next | (this commit) |
 | 2026-12-16 | Prepared the private plugin separately and built the read-only OAuth resource. Local Workers tests cover authorization, delivery polling, grant revocation and expiry. Verified the selected inbox via production discovery without reading mail. Pinned the single inbox independently of OAuth configuration. The existing reader has broader grants. Provisioned and verified one dedicated read grant per stage via temporary Alchemy callers, both deleted. Deployed skeleton, checked discovery, PKCE, replay rejection, token rotation, four tools and feed cursor against synthetic data. Production service release and private client connection pending. | (this commit) |
-| 2026-12-16 | One Monitor per project: designed `health`, one threshold Monitor for every condition of the five, and replayed it on production's logs (it fired exactly when the five did). The owner approved the code PR; `auth-failures` is removed, the other four stay until `health` is proven live, then a second PR removes them (ADR 0011, feature 13). | (this commit) |
+| 2026-12-16 | One Monitor per project: designed `health`, one threshold Monitor for every condition of the five, and replayed it on production's logs (it fired exactly when the five did). The owner approved the code PR; `auth-failures` is removed, the other four stay until `health` is proven live, then a second PR removes them (ADR 0011, feature 13). | `3a8fdc9` (#205) |
+| 2026-12-16 | #205 merged; `health` **not deployed** on purpose. CI passed on `main` and `alerts-check.mjs validate production` passed for all five queries. The account still had exactly the five old Monitors. The production plan (not applied) showed `[Monitor-health] create` and `[Monitor-auth-failures] delete`, but also a Worker update: the deploy from `main` would release #194's Dot OAuth to production (`DOT_OAUTH_STAGE=production` in Sigillo `prod`, migration `0013_dot_oauth`), whose release is still pending. The owner chose to wait for the Dot release. Nothing changed in the account; the deploy token and the two read-only query tokens were revoked. The deploy order, which deletes `auth-failures` before the deploy because the account is at its limit, is in #207 | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 
