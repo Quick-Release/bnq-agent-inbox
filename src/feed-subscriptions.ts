@@ -173,6 +173,45 @@ export const fetchableSubscription = (subscriptionId: string, inboxId: string) =
     return rows[0];
   });
 
+/**
+ * Records a failed fetch: its reason, and one more consecutive failure since
+ * the first. A `moved` or removed subscription is left alone.
+ */
+export const recordFetchFailure = (subscriptionId: string, now: number, reason: FeedErrorReasonV1) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_error = ${reason},
+        consecutive_failures = consecutive_failures + 1, first_failure_at = coalesce(first_failure_at, ${now})
+      WHERE id = ${subscriptionId} AND status IN ('active', 'failing')`;
+  });
+
+/**
+ * Adopts the URL a permanent redirect within the feed's host led to. Kept
+ * as it was when the inbox already follows that URL through another live
+ * subscription. Returns whether it changed.
+ */
+export const updateSubscriptionUrl = (subscriptionId: string, url: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET url = ${url}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM feed_subscriptions other WHERE other.inbox_id = feed_subscriptions.inbox_id
+          AND other.url = ${url} AND other.removed_at IS NULL)
+      RETURNING id`;
+    return rows.length === 1;
+  });
+
+/**
+ * Sets the subscription `moved` to `movedTo` (checked by `checkFeedUrl`):
+ * no longer fetched until Banquinha adds the new URL as a subscription.
+ */
+export const markSubscriptionMoved = (subscriptionId: string, now: number, movedTo: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE feed_subscriptions SET status = 'moved', moved_to = ${movedTo}, last_fetched_at = ${now}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing')`;
+  });
+
 /** Records a fetch whose feed was read and stored. */
 export const recordFetchSuccess = (subscriptionId: string, now: number) =>
   Effect.gen(function* () {

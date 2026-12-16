@@ -11,7 +11,9 @@
 import type { AuthFailureDetail } from "./authenticate.ts";
 import { Cause } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { FeedErrorReasonV1, ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { PlatformRefusalCode } from "./feed-fetch.ts";
+import type { FeedUrlRefusal } from "./feed-url.ts";
 
 export type LogLevel = "error" | "warn" | "info";
 
@@ -43,6 +45,19 @@ interface InboxField {
 interface FeedField extends InboxField {
   readonly subscriptionId: string;
 }
+/**
+ * A URL with no query, fragment or userinfo, which can hold a token: the
+ * only kind of URL a log line takes, made by `loggableUrl`.
+ */
+export type LoggableUrl = string & { readonly __loggableUrl: true };
+
+/** `raw` as a log line may show it; `undefined` for a value that is not a URL. */
+export const loggableUrl = (raw: string): LoggableUrl | undefined => {
+  if (!URL.canParse(raw)) return undefined;
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}${url.pathname}` as LoggableUrl;
+};
+
 interface RawField extends InboxField {
   readonly r2Key: string;
 }
@@ -172,6 +187,20 @@ export interface LogEvents {
   /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
   "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
+  /** A permanent redirect to another host: the subscription is now `moved` and no longer fetched. */
+  "feed.moved": Info<FeedField & { readonly url: LoggableUrl; readonly movedTo: LoggableUrl }>;
+  /**
+   * A fetch that failed or was refused: a timeout, a network error, a refused
+   * redirect hop (`urlRefusal`), Cloudflare refusing the target
+   * (`platformCode`), or a body or entry count over its cap. `url` is the
+   * request or redirect target concerned.
+   */
+  "feed.refused": Warn<FeedField & {
+    readonly reason: FeedErrorReasonV1;
+    readonly url?: LoggableUrl;
+    readonly platformCode?: PlatformRefusalCode;
+    readonly urlRefusal?: FeedUrlRefusal;
+  }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;

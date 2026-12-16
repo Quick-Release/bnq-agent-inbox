@@ -9,11 +9,17 @@
 import { Effect } from "effect";
 import { ControlLayer, publishInboxQuota, recordDeadLetter } from "./control.ts";
 import type { Env, FeedFetchMessage } from "./env.ts";
-import { fetchFeed } from "./feed-fetch.ts";
+import { STAGE_HOSTNAMES } from "../stages.ts";
+import { tooManyEntries } from "./feed-entries.ts";
+import { fetchFeed, type FetchFailure } from "./feed-fetch.ts";
 import { type FeedItem, feedItemKey, parseFeedItems } from "./feed-items.ts";
-import { dueSubscriptions, fetchableSubscription, recordFetchSuccess, scheduleNextFetch } from "./feed-subscriptions.ts";
+import {
+  customMailDomains, dueSubscriptions, fetchableSubscription, markSubscriptionMoved, recordFetchFailure, recordFetchSuccess,
+  scheduleNextFetch, updateSubscriptionUrl,
+} from "./feed-subscriptions.ts";
+import { checkFeedUrl } from "./feed-url.ts";
 import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
-import { log, loggedError } from "./log.ts";
+import { log, loggableUrl, loggedError } from "./log.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 import { MINUTE_MS } from "./time.ts";
 
@@ -46,18 +52,57 @@ const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItem
   return { key, item, bodyText, textTruncated: bodyText !== item.text };
 };
 
+/** Hosts no redirect may lead to, as for the URL Banquinha adds: every stage's, this stage's and every custom mail domain. */
+const ownHosts = async (env: Env, control: ReturnType<typeof ControlLayer>): Promise<ReadonlySet<string>> => {
+  const domains = await Effect.runPromise(customMailDomains.pipe(Effect.provide(control)));
+  const hosts = [...STAGE_HOSTNAMES, env.MAIL_DOMAIN, env.AGENT_HOSTNAME, ...domains];
+  return new Set(hosts.map((host) => host.toLowerCase().replace(/\.$/, "")));
+};
+
+/** Records the failure (a fetch failure, never the host's answer) and logs it without the URL's query. */
+const failFetch = async (ids: FeedFetchMessage, control: ReturnType<typeof ControlLayer>, failure: Omit<FetchFailure, "kind">): Promise<void> => {
+  const { reason, platformCode, urlRefusal } = failure;
+  await Effect.runPromise(recordFetchFailure(ids.subscriptionId, Date.now(), reason).pipe(Effect.provide(control)));
+  const url = loggableUrl(failure.url);
+  log("warn", "feed.refused", {
+    inboxId: ids.inboxId, subscriptionId: ids.subscriptionId, reason,
+    ...url === undefined ? {} : { url },
+    ...platformCode === undefined ? {} : { platformCode },
+    ...urlRefusal === undefined ? {} : { urlRefusal },
+  });
+};
+
 /** Fetches one subscription's feed and stores its new entries. */
 const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   const { subscriptionId, inboxId } = body;
   const control = ControlLayer(env.CONTROL);
+  const limits = env.FEED_LIMITS;
   // Removed, paused or deleted since the scheduled run sent it: nothing to fetch.
   const subscription = await Effect.runPromise(fetchableSubscription(subscriptionId, inboxId).pipe(Effect.provide(control)));
   if (subscription === undefined) return;
-  const outcome = await fetchFeed(subscription.url, { timeoutMs: env.FEED_LIMITS.fetchTimeoutMs });
+  const own = await ownHosts(env, control);
+  const outcome = await fetchFeed(subscription.url, {
+    timeoutMs: limits.fetchTimeoutMs,
+    maxBodyBytes: limits.maxBodyBytes,
+    maxRedirects: limits.maxRedirects,
+    checkUrl: (raw) => checkFeedUrl(raw, own, limits.urlMaxLength),
+  });
+  let feedUrl = subscription.url;
+  if (outcome.permanentUrl !== undefined
+    && await Effect.runPromise(updateSubscriptionUrl(subscriptionId, outcome.permanentUrl).pipe(Effect.provide(control)))) {
+    feedUrl = outcome.permanentUrl;
+  }
+  if (outcome.kind === "moved") {
+    await Effect.runPromise(markSubscriptionMoved(subscriptionId, Date.now(), outcome.to).pipe(Effect.provide(control)));
+    log("info", "feed.moved", { inboxId, subscriptionId, url: loggableUrl(feedUrl)!, movedTo: loggableUrl(outcome.to)! });
+    return;
+  }
+  if (outcome.kind === "failed") return failFetch(body, control, outcome);
   if (outcome.kind !== "ok") {
     log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: 0, itemsNew: 0 });
     return;
   }
+  if (tooManyEntries(outcome.body, limits.maxEntries)) return failFetch(body, control, { reason: "too_many_entries", url: outcome.url });
   const parsed = await parseFeedItems(outcome.body, outcome.url);
   if (!parsed.ok) {
     log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: 0 });
@@ -69,7 +114,7 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
     if (input !== undefined) items.push(input);
   }
   const result = await inboxStub(env, inboxId).ingestFeedItems(
-    { inboxId, subscriptionId, feedUrl: subscription.url, items },
+    { inboxId, subscriptionId, feedUrl, items },
     env.INGESTION_LIMITS.storageQuota,
   );
   await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
