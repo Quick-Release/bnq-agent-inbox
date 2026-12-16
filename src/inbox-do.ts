@@ -1088,23 +1088,26 @@ export class InboxDO extends DurableObject<Env> {
    * Gates every call but the lifecycle ones: refuses unless provisioned, then
    * applies any pending migrations before the call is served (ADR 0015).
    */
-  async #ready(): Promise<void> {
+  async #provisionedAndMigrated(): Promise<void> {
     this.#assertProvisioned();
     if (this.#migratedThrough >= latestMigration()) return;
     // One run at a time; calls that arrive meanwhile are held by
     // blockConcurrencyWhile, and calls already in flight wait on the promise.
-    this.#migrating ??= this.ctx.blockConcurrencyWhile(async () => {
-      const latest = latestMigration();
-      await this.runtime.runPromise(SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(inboxMigrations) }));
-      this.#migratedThrough = latest;
-    }).finally(() => {
+    this.#migrating ??= this.ctx.blockConcurrencyWhile(() => this.#migrate(Effect.void)).finally(() => {
       this.#migrating = undefined;
     });
     await this.#migrating;
   }
 
+  /** Applies the pending migrations, then `andThen` (in the same run); records how far the schema now goes. */
+  async #migrate<E>(andThen: Effect.Effect<void, E, SqlClient.SqlClient>): Promise<void> {
+    const latest = latestMigration();
+    await this.runtime.runPromise(SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(inboxMigrations) }).pipe(Effect.andThen(andThen)));
+    this.#migratedThrough = latest;
+  }
+
   async #run<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
-    await this.#ready();
+    await this.#provisionedAndMigrated();
     return await this.runtime.runPromise(effect);
   }
 
@@ -1120,19 +1123,14 @@ export class InboxDO extends DurableObject<Env> {
     // A deleting inbox stays as it is: not migrated, not provisioned again.
     if (this.#state() === "deleting") return;
     // The migrations yield between statements; hold other calls until the marker is written.
-    await this.ctx.blockConcurrencyWhile(async () => {
-      const latest = latestMigration();
-      await this.runtime.runPromise(Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(inboxMigrations) });
-        yield* sql.withTransaction(Effect.gen(function* () {
-          const marked = yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at)
-            VALUES (1, 'provisioned', ${Date.now()}) RETURNING id`;
-          if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
-        }));
+    await this.ctx.blockConcurrencyWhile(() => this.#migrate(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.withTransaction(Effect.gen(function* () {
+        const marked = yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at)
+          VALUES (1, 'provisioned', ${Date.now()}) RETURNING id`;
+        if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
       }));
-      this.#migratedThrough = latest;
-    });
+    })));
   }
 
   /** First step of a deletion (ADR 0005): from here on the inbox refuses ingestion and policy writes. */
@@ -1765,7 +1763,7 @@ export class InboxDO extends DurableObject<Env> {
 
   /** The erasure ledger now holds these ids and allowlist-history entries. */
   async erasuresRecorded(ids: ReadonlyArray<string>, policyEntries: ReadonlyArray<PolicyEntryRef> = []): Promise<void> {
-    await this.#ready();
+    await this.#provisionedAndMigrated();
     const kv = this.ctx.storage.kv;
     /** Keeps only the values under `key` that `keep` accepts; no key once none is left. */
     const keepUnrecorded = <T>(key: string, keep: (value: T) => boolean) => {

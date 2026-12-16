@@ -3,7 +3,7 @@
  *
  * The inbox's numbered migrations are one record, `inboxMigrations`, read each
  * time the object migrates. These helpers narrow or extend it for the length
- * of a callback, so a test can create an inbox on today's schema and then
+ * of a callback, so a test can create an inbox on the pre-feeds schema and then
  * show what a later deploy's migration does to it. The Durable Objects run in
  * the test's isolate, so they see the same record.
  */
@@ -13,8 +13,8 @@ import { inboxMigrations } from "../src/inbox-do.ts";
 
 type Migration = (typeof inboxMigrations)[string];
 
-/** The migrations as of ADR 0015: an inbox created before any later schema change has only these. */
-export const TODAYS_MIGRATIONS: ReadonlyArray<string> = ["1_init"];
+/** The migrations before feed items (ADR 0014): every inbox created before the feeds migration has only these. */
+export const PRE_FEEDS_MIGRATIONS: ReadonlyArray<string> = ["1_init"];
 
 /** Runs `fn` while `inboxMigrations` holds only `keep`; puts the others back afterwards. */
 export const onSchema = async <A>(keep: ReadonlyArray<string>, fn: () => Promise<A>): Promise<A> => {
@@ -27,8 +27,8 @@ export const onSchema = async <A>(keep: ReadonlyArray<string>, fn: () => Promise
   }
 };
 
-/** Runs `fn` on an inbox schema of `TODAYS_MIGRATIONS` only. */
-export const onTodaysSchema = <A>(fn: () => Promise<A>): Promise<A> => onSchema(TODAYS_MIGRATIONS, fn);
+/** Runs `fn` on an inbox schema of `PRE_FEEDS_MIGRATIONS` only. */
+export const onPreFeedsSchema = <A>(fn: () => Promise<A>): Promise<A> => onSchema(PRE_FEEDS_MIGRATIONS, fn);
 
 /** Runs `fn` as if a deploy had added `migration` under `id` (which must sort after every real one). */
 export const withLaterMigration = async <A>(id: string, migration: Migration, fn: () => Promise<A>): Promise<A> => {

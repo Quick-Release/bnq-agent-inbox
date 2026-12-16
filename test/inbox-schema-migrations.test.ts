@@ -1,13 +1,13 @@
 /**
  * Inbox schema migrations on first use (ADR 0015, ticket #204): an inbox
- * created on today's schema gains a later migration on its next call, and an
+ * created on the pre-feeds schema gains a later migration on its next call, and an
  * inbox that is not provisioned or is being deleted is never migrated.
  */
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { inboxStub } from "../src/inbox-do.ts";
 import { actableInbox, decisionHttp, historyHttp, readLabels, readState, setStateHttp } from "./agent-act-helpers.ts";
-import { onTodaysSchema, PROBE_ID, probeMigration, withLaterMigration } from "./inbox-schema-helpers.ts";
+import { onPreFeedsSchema, PROBE_ID, probeMigration, withLaterMigration } from "./inbox-schema-helpers.ts";
 import { listDelivered } from "./provisioning-test-helpers.ts";
 
 const NOT_PROVISIONED = /inbox not provisioned/;
@@ -32,8 +32,8 @@ const tablesOf = (inboxId: string) =>
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
     ).toArray().map(({ name }) => name));
 
-/** An inbox created on today's schema, holding one message with a state change, a label and a decision. */
-const inboxOnTodaysSchema = () => onTodaysSchema(async () => {
+/** An inbox created on the pre-feeds schema, holding one message with a state change, a label and a decision. */
+const inboxOnPreFeedsSchema = () => onPreFeedsSchema(async () => {
   const setup = await actableInbox();
   const { token } = setup.actor;
   expect((await setStateHttp({ token, inboxId: setup.inbox.id, messageId: setup.messageId, state: "needs_human" })).status).toBe(200);
@@ -44,8 +44,10 @@ const inboxOnTodaysSchema = () => onTodaysSchema(async () => {
   return setup;
 });
 
+type OldSchemaInbox = Awaited<ReturnType<typeof inboxOnPreFeedsSchema>>;
+
 /** What a reader of the inbox sees: the messages, one message's state and labels, and its decisions. */
-const readerView = async ({ inbox, actor, messageId }: Awaited<ReturnType<typeof inboxOnTodaysSchema>>) => ({
+const readerView = async ({ inbox, actor, messageId }: OldSchemaInbox) => ({
   messages: await listDelivered(inbox.id),
   state: await readState(actor.token, inbox.id, messageId),
   labels: await readLabels(actor.token, inbox.id, messageId),
@@ -54,7 +56,7 @@ const readerView = async ({ inbox, actor, messageId }: Awaited<ReturnType<typeof
 
 describe("inbox schema migrations on first use", () => {
   it("applies a later migration on the next read and keeps the mail, state and decisions", async () => {
-    const setup = await inboxOnTodaysSchema();
+    const setup = await inboxOnPreFeedsSchema();
     const before = await readerView(setup);
     expect(before).toMatchObject({
       messages: { ok: true, messages: [{ subject: "Hello" }] },
@@ -75,14 +77,14 @@ describe("inbox schema migrations on first use", () => {
   });
 
   it.each([
-    ["an act", async ({ inbox, actor, messageId }: Awaited<ReturnType<typeof inboxOnTodaysSchema>>) => {
+    ["an act", async ({ inbox, actor, messageId }: OldSchemaInbox) => {
       expect((await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId, state: "processed" })).status).toBe(200);
     }],
-    ["the maintenance call", async ({ inbox }: Awaited<ReturnType<typeof inboxOnTodaysSchema>>) => {
+    ["the maintenance call", async ({ inbox }: OldSchemaInbox) => {
       await inboxStub(env, inbox.id).maintain(Date.now(), maintenancePolicy());
     }],
   ])("applies a later migration before %s", async (_name, call) => {
-    const setup = await inboxOnTodaysSchema();
+    const setup = await inboxOnPreFeedsSchema();
     const runs = { count: 0 };
     await withLaterMigration(PROBE_ID, probeMigration(runs), async () => {
       await call(setup);
@@ -91,7 +93,7 @@ describe("inbox schema migrations on first use", () => {
   });
 
   it("applies the migrations once under concurrent first calls; the others wait for them", async () => {
-    const { inbox } = await inboxOnTodaysSchema();
+    const { inbox } = await inboxOnPreFeedsSchema();
     const stub = inboxStub(env, inbox.id);
     const runs = { count: 0 };
     const events: string[] = [];
@@ -118,7 +120,7 @@ describe("inbox schema migrations on first use", () => {
   });
 
   it("never migrates an inbox marked deleting; it still refuses", async () => {
-    const { inbox, messageId } = await inboxOnTodaysSchema();
+    const { inbox, messageId } = await inboxOnPreFeedsSchema();
     const stub = inboxStub(env, inbox.id);
     await stub.markDeleting();
     const runs = { count: 0 };
