@@ -119,6 +119,28 @@ describe("an inbox over its storage quota", () => {
   });
 });
 
+describe("an inbox that fills up during a fetch", () => {
+  it("stores entries until it is over quota and postpones the rest, which arrive once there is room", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const small = withQuota(env, { bytes: 1024 ** 3, messages: 2 });
+    const at = await baselined(url, subscriptionId, small);
+    const mail = await deliverRaw(inbox.address, plainMail(inbox.address, "One", "body"));
+    const EXTRA: RssEntry = { guid: "post-4", title: "Newest post", html: "<p>Newest</p>" };
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [EXTRA, NEWER, NEW, OLD]) });
+
+    // One mail and two feed items reach the limit plus one: the third new entry waits.
+    const info = vi.spyOn(console, "info");
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, small);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post", "Newest post"]);
+    expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 2, itemsPostponed: 1 }]);
+
+    await eraseIds(org, inbox.id, [mail]);
+    await cronAndFetch(subscriptionId, at + 2 * HOUR_MS + 2 * 60_000, small);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newer post", "Newest post"]);
+  });
+});
+
 describe("a paused inbox", () => {
   it("is not fetched while paused, and its subscriptions are due again once it resumes", async () => {
     const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
@@ -271,6 +293,25 @@ describe("a removed subscription's records in the inbox", () => {
     await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
     await consumeFeed({ subscriptionId, inboxId: inbox.id });
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post"]);
+  });
+});
+
+describe("forgetting a removed subscription with many seen keys", () => {
+  it("spreads over runs, at most rowsPerRun keys each, and keeps the tombstone until the inbox is done", async () => {
+    const { org, inbox, url, subscriptionId } = await subscribedInbox();
+    const entries = Array.from({ length: 3 }, (_, n): RssEntry => ({ guid: `seen-${n}`, title: `Seen ${n}` }));
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", entries) });
+    await cronAndFetch(subscriptionId, Date.now());
+    ok(await org.removeFeedSubscription(inbox.id, subscriptionId));
+    const later = Date.now() + env.RETENTION_LIMITS.servicePeriodsDays.removedFeedSubscriptions * DAY_MS + HOUR_MS;
+    const tight: Env = { ...env, RETENTION_LIMITS: { ...env.RETENTION_LIMITS, rowsPerRun: 2 } };
+    const tombstones = async () =>
+      (await env.CONTROL.prepare("SELECT count(*) AS n FROM feed_subscriptions WHERE id = ?").bind(subscriptionId).first<{ n: number }>())!.n;
+
+    await runCron(later, subscriptionId, tight);
+    expect(await tombstones()).toBe(1);
+    await runCron(later + 60_000, subscriptionId, tight);
+    expect(await tombstones()).toBe(0);
   });
 });
 

@@ -781,11 +781,15 @@ const nextDeliverySequence = Effect.gen(function* () {
   return counter!.last_value;
 });
 
+/** Delivered usage over the quota: the one rule for mail and feed items alike. */
+const exceedsQuota = (usage: { readonly bytes: number; readonly messages: number }, quota: IngestionLimits["storageQuota"]) =>
+  usage.bytes > quota.bytes || usage.messages > quota.messages;
+
 /** Whether delivered usage is over the quota now, read without changing the stored quota state. */
 const usageOverQuota = Effect.fnUntraced(function* (quota: IngestionLimits["storageQuota"]) {
   const sql = yield* SqlClient.SqlClient;
   const [usage] = yield* sql<{ bytes: number; messages: number }>`SELECT bytes, messages FROM delivered_usage WHERE id = 1`;
-  return usage!.bytes > quota.bytes || usage!.messages > quota.messages;
+  return exceedsQuota(usage!, quota);
 });
 
 /** Use inside any transaction that changes delivered usage. Replays return the current revision. */
@@ -793,7 +797,7 @@ const refreshQuotaState = Effect.fnUntraced(function* (quota: IngestionLimits["s
   const sql = yield* SqlClient.SqlClient;
   const [usage] = yield* sql<{ bytes: number; messages: number; over_quota: 0 | 1; quota_revision: number }>`
     SELECT bytes, messages, over_quota, quota_revision FROM delivered_usage WHERE id = 1`;
-  const overQuota = usage!.bytes > quota.bytes || usage!.messages > quota.messages;
+  const overQuota = exceedsQuota(usage!, quota);
   if (overQuota === Boolean(usage!.over_quota)) return { overQuota, revision: usage!.quota_revision };
   const revision = usage!.quota_revision + 1;
   yield* sql`UPDATE delivered_usage SET over_quota = ${overQuota ? 1 : 0}, quota_revision = ${revision} WHERE id = 1`;
@@ -1467,8 +1471,10 @@ export class InboxDO extends DurableObject<Env> {
    *
    * Like mail, an entry is stored only while the inbox is not over its
    * storage quota (ADR 0005). Once it is, the remaining new entries stay
-   * unseen and are counted as `postponed`, so a later fetch delivers them
-   * once there is room; nothing is dropped.
+   * unseen and are counted as `postponed`: a later fetch delivers those the
+   * feed still lists once there is room. Entries come in feed order, usually
+   * newest first, so when the inbox fills mid-fetch the older ones arrive
+   * later, with higher delivery sequences.
    */
   async ingestFeedItems(batch: FeedItemBatch, quota: IngestionLimits["storageQuota"]): Promise<FeedIngestResult> {
     const { subscriptionId } = batch;
@@ -1501,7 +1507,7 @@ export class InboxDO extends DurableObject<Env> {
       const r2Key = feedItemObjectKey(batch.inboxId, id);
       const json = JSON.stringify(input.item);
       await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
-      const inserted = await this.#run(Effect.gen(function* () {
+      const outcome = await this.#run(Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(Effect.gen(function* () {
           if (yield* seen(input.key)) return "seen" as const;
@@ -1538,26 +1544,36 @@ export class InboxDO extends DurableObject<Env> {
           return "stored" as const;
         }));
       }));
-      if (inserted === "stored") stored++;
+      if (outcome === "stored") stored++;
       else await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
-      if (inserted === "over_quota") postponed++;
+      if (outcome === "over_quota") postponed++;
     }
     return { baseline, stored, postponed, quota: await this.refreshQuota(quota) };
   }
 
   /**
-   * Forgets removed subscriptions (ADR 0010): their seen keys and first-fetch
-   * records. Called once the control plane drops their tombstones, so never
-   * for a subscription that can still be fetched; feed items they delivered
-   * stay until retention or erasure. Idempotent.
+   * Forgets removed subscriptions (ADR 0010): their seen keys, at most
+   * `limit` rows per call, then the first-fetch record of each subscription
+   * with none left. Called once the control plane drops their tombstones, a
+   * day after removal; no fetch can come by then, as the consumer reads the
+   * subscription in D1 first. Feed items they delivered stay until retention
+   * or erasure. Idempotent; returns the subscriptions fully forgotten, so the
+   * rest wait for the next run.
    */
-  forgetFeedSubscriptions(subscriptionIds: ReadonlyArray<string>): Promise<void> {
+  forgetFeedSubscriptions(subscriptionIds: ReadonlyArray<string>, limit: number): Promise<ReadonlyArray<string>> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const ids = JSON.stringify(subscriptionIds);
-      yield* sql.withTransaction(Effect.gen(function* () {
-        yield* sql`DELETE FROM feed_seen_items WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
-        yield* sql`DELETE FROM feed_baselines WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        yield* sql`DELETE FROM feed_seen_items WHERE (subscription_id, item_key) IN (
+          SELECT subscription_id, item_key FROM feed_seen_items
+          WHERE subscription_id IN (SELECT value FROM json_each(${ids})) LIMIT ${limit})`;
+        const left = yield* sql<{ id: string }>`SELECT DISTINCT subscription_id AS id FROM feed_seen_items
+          WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
+        const kept = new Set(left.map(({ id }) => id));
+        const done = subscriptionIds.filter((id) => !kept.has(id));
+        yield* sql`DELETE FROM feed_baselines WHERE subscription_id IN (SELECT value FROM json_each(${JSON.stringify(done)}))`;
+        return done;
       }));
     }));
   }

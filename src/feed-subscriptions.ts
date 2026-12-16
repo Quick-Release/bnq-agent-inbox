@@ -127,6 +127,12 @@ export const removeSubscription = (inboxId: string, subscriptionId: string, now:
     return removed.length === 1;
   });
 
+/** A subscription's id and its inbox's. */
+export interface SubscriptionOfInbox {
+  readonly id: string;
+  readonly inbox_id: string;
+}
+
 /**
  * Subscriptions removed before `before`, oldest removal first, at most
  * `limit`: their tombstones are past their period. The conditions repeat
@@ -135,7 +141,7 @@ export const removeSubscription = (inboxId: string, subscriptionId: string, now:
 export const removedSubscriptionsBefore = (before: number, limit: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    return yield* sql<{ id: string; inbox_id: string }>`SELECT id, inbox_id FROM feed_subscriptions
+    return yield* sql<SubscriptionOfInbox>`SELECT id, inbox_id FROM feed_subscriptions
       WHERE removed_at IS NOT NULL AND removed_at < ${before} ORDER BY removed_at LIMIT ${limit}`;
   });
 

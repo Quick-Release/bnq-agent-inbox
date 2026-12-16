@@ -11,7 +11,7 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ControlLayer, deferCappedReconciliationAttempts, forgetReconciliationAttempts, orphanedRawKeys } from "./control.ts";
 import type { Env } from "./env.ts";
-import { deleteRemovedSubscriptions, removedSubscriptionsBefore } from "./feed-subscriptions.ts";
+import { deleteRemovedSubscriptions, removedSubscriptionsBefore, type SubscriptionOfInbox } from "./feed-subscriptions.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError, type ControlPlaneRetentionCounts } from "./log.ts";
 import { messagePrefix, parseRawKey } from "./mail-keys.ts";
@@ -113,21 +113,20 @@ const deleteOrphanedRawMail = async (env: Env, r2Keys: ReadonlyArray<string>, no
 
 /**
  * Deletes removed feed subscriptions past their period (ADR 0010), each
- * inbox's first: its inbox forgets their seen keys and first-fetch records,
- * then the D1 rows go. No fetch can come for a removed subscription, and a
- * new add is a new subscription, so nothing needs them. An inbox that cannot
- * be reached keeps its rows in D1 for the next run. Returns how many went.
+ * inbox's records first: its inbox forgets their seen keys (at most
+ * `rowsPerRun` per inbox) and first-fetch records, then the D1 rows of those
+ * fully forgotten go. No fetch can come for a removed subscription, and a
+ * new add is a new subscription, so nothing needs them. The rest, and an
+ * inbox that cannot be reached, wait for the next run. Returns how many went.
  */
-const deleteRemovedFeedSubscriptions = async (
-  env: Env, removed: ReadonlyArray<{ readonly id: string; readonly inbox_id: string }>,
-): Promise<number> => {
+const deleteRemovedFeedSubscriptions = async (env: Env, removed: ReadonlyArray<SubscriptionOfInbox>, rowsPerRun: number): Promise<number> => {
   const byInbox = new Map<string, string[]>();
   for (const { id, inbox_id } of removed) byInbox.set(inbox_id, [...byInbox.get(inbox_id) ?? [], id]);
   let deleted = 0;
   for (const [inboxId, ids] of byInbox) {
     try {
-      await inboxStub(env, inboxId).forgetFeedSubscriptions(ids);
-      deleted += await runControl(env, deleteRemovedSubscriptions(ids));
+      const forgotten = await inboxStub(env, inboxId).forgetFeedSubscriptions(ids, rowsPerRun);
+      deleted += await runControl(env, deleteRemovedSubscriptions(forgotten));
     } catch (error) {
       log("error", "retention.feed-records-failed", { inboxId, error: loggedError(error) });
     }
@@ -139,7 +138,7 @@ const deleteRemovedFeedSubscriptions = async (
 export const enforceControlPlaneRetention = async (now: number, env: Env): Promise<ControlPlaneRetentionCounts> => {
   const { servicePeriodsDays: periods, rowsPerRun, orphansPerRun } = env.RETENTION_LIMITS;
   const before = (days: number) => now - days * DAY_MS;
-  const { orphans, ...counts } = await runControl(env, Effect.gen(function* () {
+  const { orphans, removedFeeds, ...counts } = await runControl(env, Effect.gen(function* () {
     const controlAudit = yield* pruneControlAudit(before(periods.controlAudit), rowsPerRun);
     const deadLetters = yield* pruneDeadLetters(before(periods.deadLetters), rowsPerRun);
     const principals = yield* anonymiseDeletedPrincipals(before(periods.endedPrincipalsAndCredentials), rowsPerRun);
@@ -148,10 +147,9 @@ export const enforceControlPlaneRetention = async (now: number, env: Env): Promi
     const orphans = yield* orphanedRawKeys(before(periods.orphanedRawMail), orphansPerRun);
     return { controlAudit, deadLetters, principals, credentials, removedFeeds, orphans };
   }));
-  const { removedFeeds, ...rest } = counts;
   return {
-    ...rest,
-    removedFeedSubscriptions: await deleteRemovedFeedSubscriptions(env, removedFeeds),
+    ...counts,
+    removedFeedSubscriptions: await deleteRemovedFeedSubscriptions(env, removedFeeds, rowsPerRun),
     orphanedRawMail: await deleteOrphanedRawMail(env, orphans, now),
   };
 };
