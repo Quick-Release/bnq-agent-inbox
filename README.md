@@ -3,15 +3,21 @@
 Email inboxes for AI agents at `<name>@bnq.pt`, running on Cloudflare Workers,
 D1, Durable Objects, R2 and Queues.
 
-An inbox receives email. Agents read it and act on it. There is **no UI and no
-human access**: every caller is an agent principal with credentials granted on
+An inbox receives email. Agents read it and act on it. There is no human inbox UI.
+Each agent principal has credentials granted on
 specific inboxes. Inboxes are to be created and managed from the Banquinha
 portal (`Quick-Release/banquinha`) through a service binding; Banquinha's
 integration is still pending ([handover](docs/handover/banquinha-integration.md)).
 
-The [private Dot pilot](docs/runbooks/private-dot.md) adds an
-opt-in OAuth connection at `/dot/mcp` for read-only editorial monitoring.
-The operator pairing page displays no inbox contents.
+## Connect ChatGPT and Dot
+
+Start with [Add custom MCP server](docs/clients/chatgpt.md) on ChatGPT web.
+The guide covers setup, a read-only access check and a sample Dot alert
+for product announcements. No ZIP or GitHub account is required.
+
+**Single-owner pilot.** A second approval disconnects the first owner.
+See the [operator checklist](docs/runbooks/private-dot.md) and
+[requirements for more clients](docs/adr/0015-chatgpt-custom-mcp.md).
 
 ## Shape
 
