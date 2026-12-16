@@ -26,6 +26,10 @@ feature's file (or a linked note), with every claim cited.
   [ADR 0007](../adr/0007-sender-policy-and-untrusted-content.md).
 - **Runtime secrets in Secrets Store, bound by reference;** never in Alchemy.
   [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md).
+- **Feed items are a second message source** (`source: "feed_item"`),
+  trusted by a subscription only Banquinha adds; agents can only list
+  subscriptions. [ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md);
+  inbox schema migrations on first use, [ADR 0015](../adr/0015-inbox-schema-migrations-on-first-use.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.
 - Use Cloudflare services wherever they make the inbox more robust, secure or
@@ -50,6 +54,7 @@ feature's file (or a linked note), with every claim cited.
 | 13 | [Audit log and observability](13-audit-and-observability.md) | 04 |
 | 14 | [Infrastructure, deployment and CI](14-infrastructure.md) | all |
 | 15 | [Operator path](15-operator-path.md) (deferred) | 05, 13 |
+| 16 | [Feed subscriptions](16-feed-subscriptions.md) (RSS, Atom, JSON Feed) | 01, 03, 06, 12 |
 
 ## Deferred (not in v1)
 

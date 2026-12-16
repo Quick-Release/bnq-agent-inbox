@@ -40,6 +40,7 @@ which is still open.
 | 2026-12-09 | 1.0 | Co-founders | All |
 | 2026-12-10 | 1.1 | Co-founders | Sources (balancing test linked), 4 (T05 and T06 added, as DPA Clause S6(f) decided), 5, 6 |
 | 2026-12-10 | 1.2 | Co-founders | 6 (M04 links the breach-notice runbook) |
+| 2026-12-16 | 1.3 | Co-founders | 4 (feed items and feed subscriptions excluded as processed for organizations, #203) |
 
 ## 1. Controller (responsável)
 
@@ -66,7 +67,7 @@ None.
 | T03 | **Incident and breach records**: the breach log of every incident assessed, and the second-track notice to the CNPD for a breach of the Provider's own data | What happened, detected and established times, decision and reason, who was notified, when and with what, follow-ups. Personal data only as needed to describe the incident (contact persons notified, an affected IP or account). **The term of the DPA the entry concerns plus 5 years**; an entry about the Provider's own data alone, 5 years after the incident is closed | As the incident concerns: contact persons, data subjects of T01 and T02 | Art. 6(1)(c): Art. 33(5) for the Provider's own data. Art. 6(1)(f) for incidents affecting organizations' data, to show the notices were given |
 | T04 | **Abuse handling**: reports of misuse of the service sent to the Provider, and their follow-up | Identification and contact: the reporter's name and contact; the report and anything it contains, **1 year** from the report | People who report misuse, and people the report names | Art. 6(1)(f): stopping misuse of the service. [Balancing test, T04](legitimate-interest-assessment.md#t04-abuse-reports) |
 | T05 | **Misdelivery prevention**: the address tombstones of a terminated organization's deleted inboxes, kept as the Provider's own data (DPA Clause S6(f)) | The local part of each deleted inbox's address, **kept for good** (the inbox row that stays with it is under DPA Clause S6(e)) | People whose name an organization chose as a local part | Art. 6(1)(f): an address is never given to anyone else, so mail meant for one organization never reaches another. [Balancing test, T05](legitimate-interest-assessment.md#t05-address-tombstones-after-termination) |
-| T06 | **Demonstrating compliance**: the control audit of a terminated organization's instructions, kept as the Provider's own data (DPA Clause S6(f)) | The acting user's id, role and impersonation flag, request ids, method, target and details such as a local part or a principal's name, **365 days** from each instruction | The organization's users who gave instructions; people named as a principal or a local part | Art. 6(1)(f): showing that the Provider acted only on documented instructions (DPA Clause 7.6(a)). [Balancing test, T06](legitimate-interest-assessment.md#t06-the-control-audit-after-termination) |
+| T06 | **Demonstrating compliance**: the control audit of a terminated organization's instructions, kept as the Provider's own data (DPA Clause S6(f)) | The acting user's id, role and impersonation flag, request ids, method, target and details such as a local part, a principal's name or a feed URL (without its query string), **365 days** from each instruction | The organization's users who gave instructions; people named as a principal or a local part | Art. 6(1)(f): showing that the Provider acted only on documented instructions (DPA Clause 7.6(a)). [Balancing test, T06](legitimate-interest-assessment.md#t06-the-control-audit-after-termination) |
 
 None of the template's other data categories (billing, family, financial,
 location, browsing, profiles) and no Art. 9 or Art. 10 data are processed
@@ -81,6 +82,13 @@ the [processor record](art30-processor-record.md):
   under its instruction to run and secure the service (decision E1 in
   [Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)).
   The Provider has no privacy notice and no Art. 21 route for them.
+- **Feed items and feed subscriptions** (the feed URLs an organization's
+  inboxes follow, and the entries fetched from them). They are the
+  organization's data, processed on its instruction to follow those feeds
+  (P6 in the processor record), kept as its mail is, and stored on the same
+  Cloudflare services. Feed hosts receive no personal data from the Provider.
+  After termination, the control-audit rows of feed adds and removes (which
+  hold the feed URL without its query string) are part of T06.
 - **The control audit, address tombstones** and the acting user's id in
   allowlist changes, **while the organization's agreement runs.** After
   termination, the tombstones and the control audit rows still within their

@@ -46,6 +46,42 @@ Consequences, settled in the same grilling:
   `403`/1002, `403`/1003) count as fetch failures, never as the feed host's
   answer; our URL checks stay, as that blocking is undocumented.)
 
+(Amended 2026-12-16, #203: what building spec
+[#195](https://github.com/Quick-Release/bnq-agent-inbox/issues/195) settled,
+tickets #196–#202 and #204.)
+
+- **One reason for every platform refusal.** The three Cloudflare codes share
+  the error reason `platform_refused`; the code itself is only in the
+  `feed.refused` log event, so the contract's closed list of reasons doesn't
+  grow with Cloudflare's codes.
+- **A timeout is a failed fetch, not a queue retry.** Timeouts, network
+  errors, refused hops, platform refusals, caps and unexpected statuses all
+  take one failure path: backoff, `failing` after 5, `disabled` after 3 days.
+  The queue retries only a fetch our own code failed to finish
+  (`feed.fetch-failed`, then the dead-letter queue).
+- **Backoff and `Retry-After` are capped at 24 hours**
+  (`feedLimits.maxBackoffHours`), so a hostile or broken header can't park a
+  subscription for weeks.
+- **`429` and `503` count as failures** (reason `rate_limited`): they honour
+  `Retry-After` but still count towards `failing` and `disabled`, so a host
+  that never stops refusing ends disabled.
+- **Items held back clear the validators.** When the per-fetch or per-day
+  item cap, or a full inbox, holds items back, the stored `ETag` and
+  `Last-Modified` are cleared, so the next fetch is a full `200` that lists
+  them again instead of a `304` that would hide them.
+- **Held-back items arrive only if the feed still lists them.** They are
+  left unseen, not stored aside; an entry that drops out of the feed's window
+  before the next fetch is lost.
+- **A removed subscription is kept one day as a tombstone**
+  (`retentionLimits.servicePeriodsDays.removedFeedSubscriptions`), so a late
+  retry of the add answers `invalid_state` instead of adding it back. The
+  control-plane retention job then has the inbox forget its seen keys and
+  deletes the row.
+- **Our own domains are refused by exact host match only**: stage domains,
+  agent hosts and custom mail domains, not their subdomains. Besides
+  `localhost`, names under `.localhost`, `.local`, `.internal` and `.arpa` are
+  refused as local names.
+
 ## Considered options
 
 - **Synthesize mail and reuse the mail path:** rejected above.
