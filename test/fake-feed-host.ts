@@ -19,6 +19,8 @@ export interface ScriptedResponse {
   readonly status: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
+  /** Wait this long before answering. */
+  readonly delayMs?: number;
 }
 
 export interface SeenRequest {
@@ -50,6 +52,7 @@ export const fakeFeedHost = () => {
     requests.set(request.url, seen);
     const script = scripts.get(request.url);
     if (script === undefined) return new Response("fake feed host: no script for this URL", { status: 599 });
+    if (script.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, script.delayMs));
     return new Response(script.body ?? null, { status: script.status, headers: script.headers ?? {} });
   };
 };

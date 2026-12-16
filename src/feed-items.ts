@@ -31,7 +31,11 @@ export interface FeedItem {
 }
 
 export type ParsedFeed =
-  | { readonly ok: true; readonly title: string | null; readonly items: ReadonlyArray<FeedItem> }
+  | {
+    readonly ok: true; readonly title: string | null; readonly items: ReadonlyArray<FeedItem>;
+    /** RSS `<ttl>`: minutes the publisher asks to wait between fetches; `null` when absent. */
+    readonly ttlMinutes: number | null;
+  }
   | { readonly ok: false; readonly reason: "invalid_feed" };
 
 /** A text value with its type: `text`, `html` or `xhtml` (Atom), or plain or HTML by field (RSS, JSON Feed). */
@@ -136,6 +140,11 @@ const rawEntries = (parsed: AnyFeed<string>): { title: string | undefined; entri
   }
 };
 
+const feedTtl = (parsed: AnyFeed<string>): number | null => {
+  const ttl = parsed.format === "rss" ? parsed.feed.ttl : undefined;
+  return typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0 ? ttl : null;
+};
+
 /** Parses a feed body fetched from `feedUrl`; anything feedsmith refuses is `invalid_feed`. */
 export const parseFeedItems = async (body: string, feedUrl: string): Promise<ParsedFeed> => {
   let parsed: AnyFeed<string>;
@@ -157,7 +166,7 @@ export const parseFeedItems = async (body: string, feedUrl: string): Promise<Par
       ...(await toText(entry.bodies.find((text) => text !== undefined))),
     });
   }
-  return { ok: true, title: feedTitle, items };
+  return { ok: true, title: feedTitle, items, ttlMinutes: feedTtl(parsed) };
 };
 
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, "0")).join("");

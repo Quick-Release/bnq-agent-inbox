@@ -11,7 +11,7 @@
 import type { AuthFailureDetail } from "./authenticate.ts";
 import { Cause } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { FeedErrorReasonV1, ProvisioningMethodName } from "./contract/provisioning.ts";
 
 export type LogLevel = "error" | "warn" | "info";
 
@@ -171,6 +171,22 @@ export interface LogEvents {
   // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
   /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
   "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
+  /**
+   * A fetch failed (no answer, an unexpected status, or a body that is no
+   * feed). Info: it is the publisher's state, not ours; `status` is `null`
+   * without an answer. `feed.failing` and `feed.disabled` mark the turns.
+   */
+  "feed.fetch-error": Info<FeedField & {
+    readonly status: number | null; readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number;
+  }>;
+  /** The subscription turned `failing`: `failingAfterFailures` failures in a row. */
+  "feed.failing": Warn<FeedField & { readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number }>;
+  /** The subscription turned `disabled`: failures for `disabledAfterHours`; no longer fetched. */
+  "feed.disabled": Warn<FeedField & {
+    readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number; readonly firstFailureAt: number;
+  }>;
+  /** The feed answered `410 Gone`: status `gone`, no longer fetched. */
+  "feed.gone": Info<FeedField>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
