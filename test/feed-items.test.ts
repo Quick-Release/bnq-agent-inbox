@@ -16,6 +16,7 @@ import { feedRequests, freshFeedHost, type RssEntry, RSS_HEADERS, rssFeed, scrip
 import { onPreFeedsSchema } from "./inbox-schema-helpers.ts";
 import atomFixture from "../spikes/feeds/local/fixtures/synthetic-xml-base.atom.xml?raw";
 import jsonFeedFixture from "../spikes/feeds/local/fixtures/synthetic-jsonfeed-1.1.json?raw";
+import billionLaughs from "../spikes/feeds/local/fixtures/attack-billion-laughs.rss.xml?raw";
 import { callTool, mcpFetch, toolResult } from "./mcp-test-helpers.ts";
 
 afterEach(() => {
@@ -292,6 +293,26 @@ describe("feed formats", () => {
   });
 });
 
+describe("entities", () => {
+  it("never expands a feed's custom entities", async () => {
+    const { inbox, reader, url, subscriptionId } = await subscribedInbox();
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Lol", []) });
+    const now = Date.now();
+    await cronAndFetch(subscriptionId, now);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: billionLaughs });
+    await cronAndFetch(subscriptionId, now + HOUR_MS + 60_000);
+
+    const { messages } = await listMessages(reader.token, inbox.id);
+    expect(messages).toHaveLength(1);
+    const read = await (await get(reader.token, `/v1/inboxes/${inbox.id}/messages/${messages[0]!["id"]}`)).json() as {
+      untrusted: { subject: { value: string }; text: { total_bytes: number } };
+    };
+    // The reference stays as literal text; expanded, it would be 3 GB.
+    expect(read.untrusted.subject.value).toBe("&lol9;");
+    expect(read.untrusted.text.total_bytes).toBeLessThan(100);
+  });
+});
+
 describe("which subscriptions the cron fetches", () => {
   it("never sends a removed subscription, and a stale message for one fetches nothing", async () => {
     const { org, inbox, url, subscriptionId } = await subscribedInbox();
@@ -307,5 +328,27 @@ describe("which subscriptions the cron fetches", () => {
     const { org, inbox, subscriptionId } = await subscribedInbox();
     ok(await org.pauseInbox(inbox.id));
     expect((await runCron(Date.now())).filter((message) => message.subscriptionId === subscriptionId)).toEqual([]);
+  });
+
+  it("skips an unprovisioned inbox's subscriptions, and fetches nothing for one", async () => {
+    const { inbox, url, subscriptionId } = await subscribedInbox();
+    // A create that never finished leaves the inbox unprovisioned in D1.
+    await env.CONTROL.prepare("UPDATE inboxes SET provisioned_at = NULL WHERE id = ?").bind(inbox.id).run();
+    expect((await runCron(Date.now())).filter((message) => message.subscriptionId === subscriptionId)).toEqual([]);
+    expect(await consumeFeed({ subscriptionId, inboxId: inbox.id })).toMatchObject({ explicitAcks: [expect.any(String)] });
+    expect(await feedRequests(url)).toEqual([]);
+  });
+
+  it("sends at most subscriptionsPerRun subscriptions per run", async () => {
+    await subscribedInbox();
+    await subscribedInbox();
+    const sent: FeedFetchMessage[] = [];
+    const feedFetch = {
+      sendBatch: async (messages: ReadonlyArray<{ body: FeedFetchMessage }>) => void sent.push(...messages.map(({ body }) => body)),
+    } as unknown as Queue<FeedFetchMessage>;
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() }), {
+      ...env, FEED_FETCH: feedFetch, FEED_LIMITS: { ...env.FEED_LIMITS, subscriptionsPerRun: 1 },
+    });
+    expect(sent).toHaveLength(1);
   });
 });

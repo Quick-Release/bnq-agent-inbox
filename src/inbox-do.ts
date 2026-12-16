@@ -17,7 +17,7 @@ import type { Env, IngestionLimits, ServicePeriodsDays } from "./env.ts";
 import { log, loggedError, type InboxPruningCounts, type RetentionCounts } from "./log.ts";
 import { v7 as uuidv7 } from "uuid";
 import type { FeedItem } from "./feed-items.ts";
-import { feedItemObjectKey, messagePrefix, prefixFromRawKey } from "./mail-keys.ts";
+import { feedItemObjectKey, messagePrefix, prefixFromObjectKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
 import {
@@ -804,7 +804,7 @@ const stubQuarantinedMessage = Effect.fnUntraced(function* (
     WHERE id = ${id} AND state = 'quarantined' AND body_dropped = 0 RETURNING r2_key`;
   if (!stub) return;
   yield* sql`DELETE FROM attachments WHERE message_id = ${id}`;
-  const prefix = prefixFromRawKey(stub.r2_key);
+  const prefix = prefixFromObjectKey(stub.r2_key);
   yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
     VALUES (${prefix}, ${cleanup.ingestId}, ${cleanup.recheckAt})`;
   if (evicted) yield* sql`UPDATE quarantine_usage SET evictions = evictions + 1 WHERE id = 1`;
@@ -864,7 +864,7 @@ const deleteMessages = Effect.fnUntraced(function* (ids: ReadonlyArray<string>, 
   for (const { id, r2_key } of deleted) {
     // A stub's prefix may still be waiting for its own cleanup.
     yield* sql`INSERT INTO quarantine_cleanup (prefix, ingest_id, recheck_at)
-      VALUES (${prefixFromRawKey(r2_key)}, ${id}, ${recheckAt}) ON CONFLICT (prefix) DO NOTHING`;
+      VALUES (${prefixFromObjectKey(r2_key)}, ${id}, ${recheckAt}) ON CONFLICT (prefix) DO NOTHING`;
   }
   return deleted.length;
 });
@@ -947,7 +947,7 @@ const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubK
   const rows = yield* sql<{ prefix: string }>`SELECT prefix FROM quarantine_cleanup WHERE ingest_id = ${ingestId}`;
   const prefixes = rows.map(({ prefix }) => prefix);
   if (stubKey) {
-    const prefix = prefixFromRawKey(stubKey);
+    const prefix = prefixFromObjectKey(stubKey);
     if (!prefixes.includes(prefix)) prefixes.push(prefix);
   }
   return prefixes;
@@ -1370,7 +1370,7 @@ export class InboxDO extends DurableObject<Env> {
             // A cleanup record without a row is a deleted message (retention or
             // erasure) whose R2 content is still waiting for the alarm: a replayed
             // pointer must not store it again, and can finish the cleanup itself.
-            const prefix = prefixFromRawKey(input.r2Key);
+            const prefix = prefixFromObjectKey(input.r2Key);
             const [deleted] = yield* sql`SELECT 1 FROM quarantine_cleanup WHERE prefix = ${prefix}`;
             if (deleted) return {
               stored: false, duplicateOf: null, quota: yield* refreshQuotaState(storageQuota), cleanupPrefixes: [prefix],

@@ -14,11 +14,8 @@ import { type FeedItem, feedItemKey, parseFeedItems } from "./feed-items.ts";
 import { dueSubscriptions, fetchableSubscription, recordFetchSuccess, scheduleNextFetch } from "./feed-subscriptions.ts";
 import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
-import { utf8Prefix } from "./text.ts";
+import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 import { MINUTE_MS } from "./time.ts";
-
-/** A feed item's stored text, like a mail body's (`ingest.ts`). */
-const MAX_STORED_TEXT_BYTES = 1024 * 1024;
 
 /**
  * Sends every due subscription (`FEED_LIMITS.subscriptionsPerRun` at most)

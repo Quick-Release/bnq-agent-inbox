@@ -30,7 +30,7 @@ export const rawKey = (inboxId: string, messageId: string): string => `${message
 export const feedItemObjectKey = (inboxId: string, messageId: string): string => `${messagePrefix(inboxId, messageId)}item.json`;
 
 /** The message prefix from a message's stored object key: its raw mail (`raw.eml`) or its feed item (`item.json`). */
-export const prefixFromRawKey = (key: string): string => key.slice(0, key.lastIndexOf("/") + 1);
+export const prefixFromObjectKey = (key: string): string => key.slice(0, key.lastIndexOf("/") + 1);
 
 /** `<inboxId>/<messageId>/att/<n>`: one decoded attachment, numbered from zero. */
 export const attachmentKey = (inboxId: string, messageId: string, index: number): string =>

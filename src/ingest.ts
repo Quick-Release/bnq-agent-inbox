@@ -15,11 +15,10 @@ import { messageIdFromRawKey, messagePrefix, rawKey } from "./mail-keys.ts";
 import { deletePrefix, encodeRawMailMetadata } from "./mail-storage.ts";
 import { duplicateKey, header, splitMessage } from "./mime.ts";
 import { parseMessage } from "./parse.ts";
-import { utf8Prefix } from "./text.ts";
+import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 
 /** One generic reason for address refusals, so senders cannot probe addresses (ADR 0007). */
 const ADDRESS_REJECT_REASON = "Address not accepted";
-const MAX_STORED_TEXT_BYTES = 1024 * 1024;
 /**
  * Per stored header value. Only unparsed mail can exceed it (postal-mime caps
  * the whole header block at 512 KiB); the full value stays in the raw MIME.
