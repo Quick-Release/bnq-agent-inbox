@@ -96,7 +96,7 @@ import { recordErasures } from "./erasure-ledger.ts";
 import {
   addSubscription, customMailDomains, inboxSubscriptions, removeSubscription, subscriptionByRequest, subscriptionOf, type FeedSubscriptionRow,
 } from "./feed-subscriptions.ts";
-import { checkFeedUrl, urlWithoutQuery, type FeedUrlRefusal } from "./feed-url.ts";
+import { checkFeedUrl, auditableUrl, type FeedUrlRefusal } from "./feed-url.ts";
 import type { PolicyEntryRef } from "./inbox-erasure.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
@@ -199,6 +199,8 @@ const FEED_URL_MESSAGES: Record<FeedUrlRefusal, string> = {
 };
 const FEED_ALREADY_FOLLOWED = fail("invalid_input", "the inbox already follows this feed URL");
 const INBOX_NOT_ACTIVE = fail("invalid_state", "inbox is not active");
+/** A late retry of an add whose subscription was removed since: it is not added back. */
+const FEED_SUBSCRIPTION_REMOVED = fail("invalid_state", "the subscription this request added was removed");
 
 /** What a method tells the audit about its call; set as the call learns it. */
 interface AuditNote {
@@ -1109,12 +1111,12 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
    * Checks the URL and stores the subscription, due for its first fetch at
    * once; nothing is fetched here (ADR 0014). Idempotent per (organization,
    * `requestId`): the lookup comes first, so a retry gets the first call's
-   * subscription whatever its input. The audit holds the URL without its
+   * subscription whatever its input, or `invalid_state` once it was removed. The audit holds the URL without its
    * query, which may carry a token.
    */
   addFeedSubscription(ctx: ProvisioningContextV1, input: AddFeedSubscriptionInputV1): Promise<ProvisioningResult<FeedSubscriptionResultV1>> {
     return this.#call("addFeedSubscription", ctx, input, decodeStrict(AddFeedSubscriptionInput), async ({ ctx, input, note, auditRow }) => {
-      const given = urlWithoutQuery(input.url);
+      const given = auditableUrl(input.url);
       note.target = { type: "inbox", id: input.inboxId };
       note.details = { inboxId: input.inboxId, ...given ?? { urlLength: input.url.length } };
 
@@ -1133,7 +1135,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const id = crypto.randomUUID();
       const now = Date.now();
       note.target = feedTarget(row.id, id);
-      note.details = { inboxId: row.id, ...urlWithoutQuery(checked.url) };
+      note.details = { inboxId: row.id, ...auditableUrl(checked.url) };
       const limit = this.env.FEED_LIMITS.subscriptionsPerInbox;
       const { created, subscription, refusal } = await this.#control(addSubscription({
         id, organizationId: ctx.organizationId, inboxId: row.id, url: checked.url, createdBy: ctx.actorUserId, requestId: ctx.requestId, now, limit,
@@ -1184,9 +1186,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const subscription = await this.#control(subscriptionOf(row.id, input.subscriptionId));
       if (!subscription) return { ok: true };
       note.target = feedTarget(row.id, subscription.id);
-      const shown = urlWithoutQuery(subscription.url);
+      const shown = auditableUrl(subscription.url);
       note.details = { inboxId: row.id, ...shown, removed: true };
-      if (await this.#control(removeSubscription(row.id, subscription.id, auditRow("ok", Date.now())))) note.recorded = true;
+      const now = Date.now();
+      if (await this.#control(removeSubscription(row.id, subscription.id, now, auditRow("ok", now)))) note.recorded = true;
       else note.details = { inboxId: row.id, ...shown, removed: false };
       return { ok: true };
     });
@@ -1199,8 +1202,8 @@ const feedTarget = (inboxId: string, subscriptionId: string) => ({ type: "feed_s
 /** The answer to an add that stored the subscription or found an earlier call's, with the audit note to match. */
 const addedFeed = (row: FeedSubscriptionRow, note: AuditNote, retry: boolean): ProvisioningResult<FeedSubscriptionResultV1> => {
   note.target = feedTarget(row.inbox_id, row.id);
-  note.details = { inboxId: row.inbox_id, ...urlWithoutQuery(row.url), ...retry ? { retry: true } : {} };
-  return { ok: true, subscription: feedSubscriptionView(row) };
+  note.details = { inboxId: row.inbox_id, ...auditableUrl(row.url), ...retry ? { retry: true } : {} };
+  return row.removed_at === null ? { ok: true, subscription: feedSubscriptionView(row) } : FEED_SUBSCRIPTION_REMOVED;
 };
 
 const feedSubscriptionView = (row: FeedSubscriptionRow): FeedSubscriptionV1 => ({

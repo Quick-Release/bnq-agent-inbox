@@ -67,7 +67,7 @@ export const checkFeedUrl = (raw: string, ownHosts: ReadonlySet<string>, maxLeng
  * hold a token, and no user name or password. `undefined` for a value that
  * is not a URL.
  */
-export const urlWithoutQuery = (raw: string): { readonly url: string; readonly query: boolean } | undefined => {
+export const auditableUrl = (raw: string): { readonly url: string; readonly query: boolean } | undefined => {
   if (!URL.canParse(raw)) return undefined;
   const url = new URL(raw);
   return { url: `${url.protocol}//${url.host}${url.pathname}`, query: url.search !== "" };

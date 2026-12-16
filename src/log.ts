@@ -71,6 +71,8 @@ export interface ControlPlaneRetentionCounts {
   readonly credentials: number;
   /** Messages whose raw mail the reconciliation sweep gave up on, deleted. */
   readonly orphanedRawMail: number;
+  /** Removed feed subscriptions deleted past their period. */
+  readonly removedFeedSubscriptions: number;
 }
 
 /** Counts per scheduled job; `null` when the job failed before it could count. */

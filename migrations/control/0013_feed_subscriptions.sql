@@ -1,9 +1,12 @@
 -- Feed subscriptions (ADR 0014, #196): the feeds an inbox follows, added and
 -- removed only by Banquinha. `url` is normalised (`src/feed-url.ts`) and
--- unique per inbox; `created_request_id` makes the add idempotent per
--- (organization, request id). Deleting the inbox removes its rows in the
--- same batch, and an add inserts only while the inbox is active, so a
--- deleted inbox never gets one back.
+-- unique among an inbox's live subscriptions; `created_request_id` makes the
+-- add idempotent per (organization, request id). A removal only sets
+-- `removed_at`, so a late retry of its add finds it and adds nothing; the
+-- scheduled run deletes such rows after
+-- `retentionLimits.servicePeriodsDays.removedFeedSubscriptions`. Deleting the
+-- inbox deletes its rows in the same batch, and an add inserts only while the
+-- inbox is active, so a deleted inbox never gets one back.
 --
 -- The fetcher's columns: `next_fetch_at` (due at once on add), the last
 -- response's validators (`etag`, `last_modified`), the failure counters
@@ -33,10 +36,13 @@ CREATE TABLE feed_subscriptions (
   created_at INTEGER NOT NULL,
   created_by TEXT NOT NULL,
   created_request_id TEXT NOT NULL,
-  UNIQUE (inbox_id, url),
+  removed_at INTEGER,
   UNIQUE (organization_id, created_request_id)
 );
 
+CREATE UNIQUE INDEX feed_subscriptions_live_url ON feed_subscriptions(inbox_id, url) WHERE removed_at IS NULL;
 CREATE INDEX feed_subscriptions_inbox ON feed_subscriptions(inbox_id, created_at);
--- The scheduled run's due selection: only statuses that are still fetched.
-CREATE INDEX feed_subscriptions_due ON feed_subscriptions(next_fetch_at) WHERE status IN ('active', 'failing');
+-- The scheduled run's due selection: live subscriptions whose status is still fetched.
+CREATE INDEX feed_subscriptions_due ON feed_subscriptions(next_fetch_at) WHERE status IN ('active', 'failing') AND removed_at IS NULL;
+-- The control-plane retention job's read: removed rows only.
+CREATE INDEX feed_subscriptions_removed ON feed_subscriptions(removed_at) WHERE removed_at IS NOT NULL;

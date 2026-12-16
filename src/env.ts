@@ -55,6 +55,8 @@ export interface ServicePeriodsDays {
   readonly endedPrincipalsAndCredentials: number;
   /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
   readonly orphanedRawMail: number;
+  /** A removed feed subscription's row, kept only to answer a late retry of its add, from the removal. */
+  readonly removedFeedSubscriptions: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */

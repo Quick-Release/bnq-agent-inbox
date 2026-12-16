@@ -949,9 +949,10 @@ export interface ProvisioningMethodsV1 {
    * call arrive, as messages. Checks the URL only; nothing is fetched during
    * the call, and the first fetch is due at once, so read the status with
    * `listFeedSubscriptions`. Idempotent per `requestId`: a retry gets the
-   * subscription the first call created, whatever its input.
+   * subscription the first call created, whatever its input; once that
+   * subscription was removed, a retry is `invalid_state` and adds nothing.
    * `invalid_input` for a URL the rules refuse or the inbox already follows;
-   * `limit_reached` past 10 subscriptions on the inbox; `invalid_state`
+   * `limit_reached` past 10 subscriptions on the inbox (a config value); `invalid_state`
    * unless the inbox is active.
    */
   addFeedSubscription(ctx: ProvisioningContextV1, input: AddFeedSubscriptionInputV1): Promise<ProvisioningResult<FeedSubscriptionResultV1>>;

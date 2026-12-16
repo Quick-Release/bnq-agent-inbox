@@ -3,9 +3,10 @@
  * over the real provisioning binding. Nothing is fetched yet, so a new
  * subscription is `active` with no fetch history.
  */
-import { env } from "cloudflare:test";
+import { createScheduledController, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { freshOrganization, ok } from "./agent-test-helpers.ts";
+import worker from "../src/index.ts";
 import { inboxIdOf } from "./mail-test-helpers.ts";
 import { forbidden, notFound } from "./provisioning-test-helpers.ts";
 
@@ -121,6 +122,32 @@ describe("addFeedSubscription", () => {
       org.addFeedSubscription(inboxId, "https://race.example.com/feed", concurrent),
     ]);
     expect(results[1]).toEqual(ok(results[0]!));
+  });
+
+  it("answers a retry of an add whose subscription was removed with invalid_state, and adds nothing", async () => {
+    const { org, inboxId } = await newInbox();
+    const requestId = crypto.randomUUID();
+    const { subscription } = ok(await org.addFeedSubscription(inboxId, "https://blog.example.com/feed", requestId));
+    ok(await org.removeFeedSubscription(inboxId, subscription.subscriptionId));
+    expect(await org.addFeedSubscription(inboxId, "https://blog.example.com/feed", requestId)).toEqual({
+      ok: false, error: { code: "invalid_state", message: "the subscription this request added was removed" },
+    });
+    expect(await org.listFeedSubscriptions(inboxId)).toEqual({ ok: true, subscriptions: [] });
+    // The removed feed can be followed again with a new request.
+    ok(await org.addFeedSubscription(inboxId, "https://blog.example.com/feed"));
+  });
+
+  it("forgets a removed subscription once its period has passed, through the scheduled run", async () => {
+    const { org, inboxId } = await newInbox();
+    const { subscriptionId } = ok(await org.addFeedSubscription(inboxId, "https://blog.example.com/feed")).subscription;
+    ok(await org.removeFeedSubscription(inboxId, subscriptionId));
+    const left = async () =>
+      (await env.CONTROL.prepare("SELECT count(*) AS n FROM feed_subscriptions WHERE id = ?").bind(subscriptionId).first<{ n: number }>())?.n;
+    const periodMs = env.RETENTION_LIMITS.servicePeriodsDays.removedFeedSubscriptions * 24 * 60 * 60 * 1000;
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() + periodMs - 60_000 }), env);
+    expect(await left()).toBe(1);
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() + periodMs + 60_000 }), env);
+    expect(await left()).toBe(0);
   });
 
   it("refuses a paused or deleted inbox with invalid_state, and takes subscriptions again after a resume", async () => {

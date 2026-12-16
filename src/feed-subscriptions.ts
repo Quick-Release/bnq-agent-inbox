@@ -20,11 +20,13 @@ export interface FeedSubscriptionRow {
   readonly last_error: FeedErrorReasonV1 | null;
   readonly moved_to: string | null;
   readonly created_at: number;
+  /** Set once Banquinha removed it; such a row only answers a late retry of its add. */
+  readonly removed_at: number | null;
 }
 
-const COLUMNS = "id, inbox_id, url, status, last_fetched_at, last_success_at, last_error, moved_to, created_at";
+const COLUMNS = "id, inbox_id, url, status, last_fetched_at, last_success_at, last_error, moved_to, created_at, removed_at";
 
-/** The subscription an (organization, request id) added, if it is still there. */
+/** The subscription an (organization, request id) added, removed or not, until the scheduled run deletes a removed one. */
 export const subscriptionByRequest = (organizationId: string, requestId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -33,19 +35,20 @@ export const subscriptionByRequest = (organizationId: string, requestId: string)
     return rows[0];
   });
 
-/** The inbox's subscriptions, oldest first. */
+/** The inbox's live subscriptions, oldest first. */
 export const inboxSubscriptions = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return yield* sql<FeedSubscriptionRow>`SELECT ${sql.literal(COLUMNS)} FROM feed_subscriptions
-      WHERE inbox_id = ${inboxId} ORDER BY created_at, id`;
+      WHERE inbox_id = ${inboxId} AND removed_at IS NULL ORDER BY created_at, id`;
   });
 
+/** One live subscription of the inbox. */
 export const subscriptionOf = (inboxId: string, subscriptionId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<FeedSubscriptionRow>`SELECT ${sql.literal(COLUMNS)} FROM feed_subscriptions
-      WHERE id = ${subscriptionId} AND inbox_id = ${inboxId}`;
+      WHERE id = ${subscriptionId} AND inbox_id = ${inboxId} AND removed_at IS NULL`;
     return rows[0];
   });
 
@@ -74,8 +77,9 @@ export type AddRefusal = "inbox_not_active" | "duplicate" | "limit";
 /**
  * Stores the subscription, due for its first fetch at once, with its audit
  * row. Inserted only while the inbox is the organization's, provisioned and
- * active, under the limit, and neither the URL (on this inbox) nor the
- * request id (in this organization) is taken. `created` is false for a
+ * active, under the limit of live subscriptions, and neither the URL (among
+ * the inbox's live subscriptions) nor the request id (in this organization)
+ * is taken. `created` is false for a
  * retry, which returns the first call's subscription; when nothing was
  * stored and no earlier call added one, `refusal` says why.
  */
@@ -89,15 +93,15 @@ export const addSubscription = (input: NewFeedSubscription, audit: AuditRow) =>
         SELECT ${input.id}, ${org}, ${inboxId}, ${input.url}, ${input.now}, ${input.now}, ${input.createdBy}, ${input.requestId}
         WHERE EXISTS (SELECT 1 FROM inboxes WHERE id = ${inboxId} AND organization_id = ${org}
             AND status = 'active' AND provisioned_at IS NOT NULL)
-          AND (SELECT count(*) FROM feed_subscriptions WHERE inbox_id = ${inboxId}) < ${input.limit}
+          AND (SELECT count(*) FROM feed_subscriptions WHERE inbox_id = ${inboxId} AND removed_at IS NULL) < ${input.limit}
         ON CONFLICT DO NOTHING
         RETURNING id`,
       auditInsert(d1, audit, true),
       d1<FeedSubscriptionRow>`SELECT ${d1.literal(COLUMNS)} FROM feed_subscriptions
         WHERE organization_id = ${org} AND created_request_id = ${input.requestId}`,
       d1<{ status: string }>`SELECT status FROM inboxes WHERE id = ${inboxId}`,
-      d1<{ id: string }>`SELECT id FROM feed_subscriptions WHERE inbox_id = ${inboxId} AND url = ${input.url}`,
-      d1<{ n: number }>`SELECT count(*) AS n FROM feed_subscriptions WHERE inbox_id = ${inboxId}`,
+      d1<{ id: string }>`SELECT id FROM feed_subscriptions WHERE inbox_id = ${inboxId} AND url = ${input.url} AND removed_at IS NULL`,
+      d1<{ n: number }>`SELECT count(*) AS n FROM feed_subscriptions WHERE inbox_id = ${inboxId} AND removed_at IS NULL`,
     ]);
     const subscription = existing[0] as FeedSubscriptionRow | undefined;
     const refusal: AddRefusal | undefined = subscription !== undefined ? undefined
@@ -108,13 +112,27 @@ export const addSubscription = (input: NewFeedSubscription, audit: AuditRow) =>
     return { created: inserted.length === 1, subscription, refusal };
   });
 
-/** Removes the subscription with its audit row; false (and no row) when it was not there. */
-export const removeSubscription = (inboxId: string, subscriptionId: string, audit: AuditRow) =>
+/**
+ * Marks the subscription removed, with its audit row; false (and no row)
+ * when it was not live. It is no longer listed, fetched or counted.
+ */
+export const removeSubscription = (inboxId: string, subscriptionId: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     const [removed] = yield* d1.batch([
-      d1<{ id: string }>`DELETE FROM feed_subscriptions WHERE id = ${subscriptionId} AND inbox_id = ${inboxId} RETURNING id`,
+      d1<{ id: string }>`UPDATE feed_subscriptions SET removed_at = ${now}
+        WHERE id = ${subscriptionId} AND inbox_id = ${inboxId} AND removed_at IS NULL RETURNING id`,
       auditInsert(d1, audit, true),
     ]);
     return removed.length === 1;
+  });
+
+/** Deletes subscriptions removed before `before`, at most `limit`; returns how many. */
+export const pruneRemovedSubscriptions = (before: number, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`DELETE FROM feed_subscriptions WHERE id IN (
+        SELECT id FROM feed_subscriptions WHERE removed_at IS NOT NULL AND removed_at < ${before} ORDER BY removed_at LIMIT ${limit})
+      RETURNING id`;
+    return rows.length;
   });
