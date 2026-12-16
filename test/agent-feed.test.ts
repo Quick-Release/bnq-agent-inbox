@@ -374,7 +374,7 @@ describe("published schemas", () => {
     expect(Object.keys(detail["responses"]).sort()).toEqual(["200", "401", "404", "429"]);
     const operation = spec.paths["/v1/inboxes/{inboxId}/feed"]!.get;
     expect(operation["parameters"].map((parameter: { name: string; in: string }) => `${parameter.in}:${parameter.name}`).sort())
-      .toEqual(["path:inboxId", "query:cursor", "query:limit"]);
+      .toEqual(["path:inboxId", "query:cursor", "query:limit", "query:source"]);
     expect(Object.keys(operation["responses"]).sort()).toEqual(["200", "400", "401", "404", "429"]);
     expect(JSON.stringify(operation["responses"]["400"])).toContain("BadCursor");
   });

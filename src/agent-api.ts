@@ -53,6 +53,7 @@ import {
   LabelNames,
   listDecisions,
   ListDecisionsInput,
+  listFeedSubscriptions,
   listInboxes,
   listMessages,
   ListMessagesInput,
@@ -110,9 +111,16 @@ class Inboxes extends HttpApiGroup.make("inboxes")
   .add(
     HttpApiEndpoint.get("feed", "/v1/inboxes/:inboxId/feed", {
       params: { inboxId: InboxId },
-      query: { cursor: MessagesSinceInput.fields.cursor, limit: MessagesSinceInput.fields.limit },
+      query: { cursor: MessagesSinceInput.fields.cursor, limit: MessagesSinceInput.fields.limit, source: MessagesSinceInput.fields.source },
       success: messagesSince.output,
       error: [NotFound, BadCursor, TooManyRequests],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.get("listFeedSubscriptions", "/v1/inboxes/:inboxId/feed-subscriptions", {
+      params: { inboxId: InboxId },
+      success: listFeedSubscriptions.output,
+      error: [NotFound, TooManyRequests],
     }),
   )
   .add(
@@ -128,6 +136,7 @@ class Inboxes extends HttpApiGroup.make("inboxes")
         has_attachments: ListMessagesInput.fields.hasAttachments,
         message_id: ListMessagesInput.fields.messageId,
         label: ListMessagesInput.fields.label,
+        source: ListMessagesInput.fields.source,
         changed_since: ListMessagesInput.fields.changedSince,
       },
       success: listMessages.output,
@@ -281,6 +290,12 @@ const InboxesLive = (env: Env) =>
           yield* charge(env.AGENT_READ_LIMIT, principal);
           return yield* messagesSince.run({ ...params, ...present(query) }, { principal, env });
         }))
+      .handle("listFeedSubscriptions", ({ params }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          yield* charge(env.AGENT_READ_LIMIT, principal);
+          return yield* listFeedSubscriptions.run(params, { principal, env });
+        }))
       .handle("listMessages", ({ params, query }) =>
         Effect.gen(function* () {
           const principal = yield* CurrentPrincipal;
@@ -297,6 +312,7 @@ const InboxesLive = (env: Env) =>
               hasAttachments: query.has_attachments,
               messageId: query.message_id,
               label: query.label,
+              source: query.source,
               changedSince: query.changed_since,
             }),
           }, { principal, env });
