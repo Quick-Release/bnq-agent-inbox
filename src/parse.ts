@@ -76,7 +76,7 @@ const toBase64 = (s: string): string => {
  * text/plain part forces conversion of the HTML part. Base64 keeps any line
  * of the HTML from reading as a boundary.
  */
-const htmlToText = async (html: string): Promise<string> => {
+export const htmlToText = async (html: string): Promise<string> => {
   const raw = [
     'Content-Type: multipart/mixed; boundary="b"',
     "",

@@ -40,6 +40,9 @@ type Caught<F> = ErrorLevel<F & { readonly error: LoggedError }>;
 interface InboxField {
   readonly inboxId: string;
 }
+interface FeedField extends InboxField {
+  readonly subscriptionId: string;
+}
 interface RawField extends InboxField {
   readonly r2Key: string;
 }
@@ -95,6 +98,8 @@ export interface ScheduledJobCounts {
   readonly deletionResume: number | null;
   /** Erasure-ledger entries pruned past their period. */
   readonly erasureLedger: number | null;
+  /** Due feed subscriptions sent to the feed-fetch queue. */
+  readonly feedFetches: number | null;
 }
 
 /** Which agent budget refused a request: a burst Rate Limiting binding, or the exact daily act budget. */
@@ -160,8 +165,14 @@ export interface LogEvents {
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   "erasure-ledger.prune-failed": Caught<{}>;
+  "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
+  // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
+  /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
+  "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
+  "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
+  "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;
   /** A client IP went over the failed-authentication limit; the IP itself is not logged. */

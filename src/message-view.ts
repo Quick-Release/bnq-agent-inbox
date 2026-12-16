@@ -172,6 +172,21 @@ const Auth = Schema.Struct({
   spf: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
 });
 
+/** Where a message came from (ADR 0014): mail, or an entry of a feed the inbox follows. */
+const Source = Schema.Literals(["inbound_email", "feed_item"]);
+
+/**
+ * A feed item's provenance, in place of mail's `auth` block (ADR 0014): the
+ * subscription Banquinha added, the feed URL it was fetched from, and the
+ * item's link, which is publisher text.
+ */
+const Feed = Schema.Struct({
+  subscription_id: Schema.String,
+  feed_url: Schema.String,
+  fetched_over: Schema.Literal("https"),
+  item_url: Schema.NullOr(UntrustedText),
+});
+
 export const AgentMessage = Schema.Struct({
   id: Schema.String,
   delivery_sequence: Schema.Int,
@@ -181,9 +196,12 @@ export const AgentMessage = Schema.Struct({
   version: Schema.Int,
   /** Agent labels by name, with who added each. */
   labels: Schema.Array(AgentLabel),
-  source: Schema.Literal("inbound_email"),
+  source: Source,
   trust: Schema.Literal("untrusted_sender_content"),
-  auth: Auth,
+  /** Mail authentication; null on a feed item. */
+  auth: Schema.NullOr(Auth),
+  /** Only on a feed item. */
+  feed: Schema.optionalKey(Feed),
   duplicate_of: Schema.NullOr(Schema.String),
   size: Schema.Int,
   /** Set when the message could not be parsed: then there is no text and no attachments. */
@@ -201,8 +219,9 @@ export const AgentMessage = Schema.Struct({
     message_id: Schema.NullOr(UntrustedText),
     in_reply_to: Schema.NullOr(UntrustedText),
     references: Schema.Array(UntrustedText),
-    envelope_from: UntrustedText,
-    envelope_to: UntrustedText,
+    /** Null on a feed item, which has no envelope. */
+    envelope_from: Schema.NullOr(UntrustedText),
+    envelope_to: Schema.NullOr(UntrustedText),
     list_id: Schema.NullOr(UntrustedText),
     auto_submitted: Schema.NullOr(UntrustedText),
     text: Schema.NullOr(BodyText),
@@ -225,9 +244,12 @@ export const AgentMessageSummary = Schema.Struct({
   version: Schema.Int,
   /** Agent labels by name, with who added each. */
   labels: Schema.Array(AgentLabel),
-  source: Schema.Literal("inbound_email"),
+  source: Source,
   trust: Schema.Literal("untrusted_sender_content"),
-  auth: Auth,
+  /** Mail authentication; null on a feed item. */
+  auth: Schema.NullOr(Auth),
+  /** Only on a feed item. */
+  feed: Schema.optionalKey(Feed),
   duplicate_of: Schema.NullOr(Schema.String),
   size: Schema.Int,
   unparsed: Schema.NullOr(Schema.Struct({ code: Schema.String })),
@@ -347,7 +369,67 @@ const authView = (message: Pick<DeliveredMessage, "auth_record" | "authenticatio
   };
 };
 
+/** A feed item's provenance block; its item link is cleaned like a header. */
+const feedView = (feed: NonNullable<DeliveredMessage["feed"]>): typeof Feed.Type => ({
+  subscription_id: feed.subscription_id,
+  feed_url: feed.feed_url,
+  fetched_over: "https",
+  item_url: feed.item_url === null ? null : pick(cleanDisplayText(feed.item_url)),
+});
+
+/** A feed item's author: a name only, with an empty address. */
+const feedAuthor = (name: string | null) => name === null ? null : mailbox({ name });
+
+/** A feed item's title: publisher text, never a MIME header, so no header decoding. */
+const feedTitle = (title: string | null) => title === null ? null : pick(cleanDisplayText(title));
+
+/** The parts of a feed item's view that differ from mail's. */
+const feedItemView = (message: Pick<DeliveredMessage, "feed" | "feed_author" | "subject">) => ({
+  source: "feed_item" as const,
+  auth: null,
+  ...(message.feed === null ? {} : { feed: feedView(message.feed) }),
+  subject: feedTitle(message.subject),
+  from: feedAuthor(message.feed_author),
+});
+
+const toAgentFeedItem = (message: DeliveredMessage, window: TextWindow): AgentMessage => {
+  const { subject, from, ...provenance } = feedItemView(message);
+  return {
+    id: message.id,
+    delivery_sequence: message.delivery_sequence,
+    delivered_at: new Date(message.delivered_at).toISOString(),
+    agent_state: message.agent_state,
+    version: message.version,
+    labels: message.labels.map(toAgentLabel),
+    ...provenance,
+    trust: "untrusted_sender_content",
+    duplicate_of: message.duplicate_of,
+    size: message.raw_size,
+    unparsed: null,
+    headers_truncated: [],
+    hidden_nested_message: false,
+    untrusted: {
+      subject,
+      from,
+      to: [],
+      cc: [],
+      reply_to: [],
+      date: dateField(message.date_header),
+      message_id: null,
+      in_reply_to: null,
+      references: [],
+      envelope_from: null,
+      envelope_to: null,
+      list_id: null,
+      auto_submitted: null,
+      text: bodyText(message, window),
+    },
+    attachments: [],
+  };
+};
+
 export const toAgentMessage = (message: DeliveredMessage, window: TextWindow): AgentMessage => {
+  if (message.source === "feed_item") return toAgentFeedItem(message, window);
   const [from] = mailboxes(message.from_header);
   return {
     id: message.id,
@@ -390,6 +472,25 @@ const markCut = <T extends { readonly flags: ReadonlyArray<string> }>(value: T |
 
 /** The summary's subject and sender come from previews the inbox cut (`SUMMARY_PREVIEW_CHARS`); a cut is flagged `truncated`. */
 export const toAgentSummary = (message: DeliveredSummary): AgentMessageSummary => {
+  if (message.source === "feed_item") {
+    const { subject, from, ...provenance } = feedItemView(message);
+    return {
+      id: message.id,
+      delivery_sequence: message.delivery_sequence,
+      delivered_at: new Date(message.delivered_at).toISOString(),
+      agent_state: message.agent_state,
+      version: message.version,
+      labels: message.labels.map(toAgentLabel),
+      ...provenance,
+      trust: "untrusted_sender_content",
+      duplicate_of: message.duplicate_of,
+      size: message.raw_size,
+      unparsed: null,
+      attachment_count: 0,
+      has_risky_attachment: false,
+      untrusted: { subject: markCut(subject, message.subject_cut), from },
+    };
+  }
   const [from] = mailboxes(message.from_header);
   return {
     id: message.id,

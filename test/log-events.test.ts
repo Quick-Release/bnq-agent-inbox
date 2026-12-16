@@ -234,7 +234,7 @@ describe("scheduled log events", () => {
             quotaRefresh: 0, reconcile: 0, quarantineExpiry: 0, retention: { delivered: 0, stubs: 0 },
             inboxPruning: { actAudit: 0, readCounters: 0, idempotencyKeys: 0, actBudget: 0, policyChangeActingUsers: 0 },
             controlPlaneRetention: { controlAudit: 0, deadLetters: 0, principals: 0, credentials: 0, orphanedRawMail: 0, removedFeedSubscriptions: 0 },
-            abandonCreates: 0, deletionResume: 0, erasureLedger: 0,
+            abandonCreates: 0, deletionResume: 0, erasureLedger: 0, feedFetches: 0,
           },
           durationMs: expect.any(Number),
         },
@@ -258,6 +258,9 @@ describe("scheduled log events", () => {
     const failing: Env = { ...env, CONTROL: { prepare: () => { throw new Error("D1 unavailable"); } } as unknown as D1Database };
     await worker.scheduled(createScheduledController({ scheduledTime: Date.now() }), failing);
 
+    expect(events("feed.enqueue-failed")).toEqual([
+      { level: "error", entry: { event: "feed.enqueue-failed", error: { name: "effect/sql/SqlError", message: "Failed to prepare statement" } } },
+    ]);
     expect(events("quota.refresh-failed")).toEqual([
       // Effect wraps the D1 failure; only its name and message are logged.
       { level: "error", entry: { event: "quota.refresh-failed", error: { name: "effect/sql/SqlError", message: "Failed to prepare statement" } } },
@@ -269,7 +272,7 @@ describe("scheduled log events", () => {
           event: "scheduled.completed",
           jobs: {
             quotaRefresh: null, reconcile: null, quarantineExpiry: null, retention: null, inboxPruning: null,
-            controlPlaneRetention: null, abandonCreates: null, deletionResume: null, erasureLedger: null,
+            controlPlaneRetention: null, abandonCreates: null, deletionResume: null, erasureLedger: null, feedFetches: null,
           },
           durationMs: expect.any(Number),
         },

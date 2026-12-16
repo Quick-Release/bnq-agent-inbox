@@ -15,7 +15,9 @@ import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
 import type { Env, IngestionLimits, ServicePeriodsDays } from "./env.ts";
 import { log, loggedError, type InboxPruningCounts, type RetentionCounts } from "./log.ts";
-import { prefixFromRawKey } from "./mail-keys.ts";
+import { v7 as uuidv7 } from "uuid";
+import type { FeedItem } from "./feed-items.ts";
+import { feedItemObjectKey, messagePrefix, prefixFromRawKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
 import {
@@ -284,6 +286,36 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     // Queries must include `state = 'delivered'` and `version > 0` literally.
     yield* sql`CREATE INDEX messages_delivered_changed ON messages(version) WHERE state = 'delivered' AND version > 0`;
   }),
+  // Feed items (ADR 0014): a second message source in the same table, so
+  // list, feed, search, state, labels, decisions, retention and erasure by id
+  // work on them unchanged. A feed item's mail-only columns hold neutral
+  // values: empty envelope, no headers but `subject` (the title) and
+  // `date_header` (the publisher's date), an empty `auth_record`.
+  "2_feed_items": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN source TEXT NOT NULL DEFAULT 'inbound_email'
+      CHECK (source IN ('inbound_email', 'feed_item'))`;
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_subscription_id TEXT`;
+    // The item's identity in its subscription (`feedItemKey` in feed-items.ts).
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_item_key TEXT`;
+    // The subscription's URL when the item was fetched.
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_url TEXT`;
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_item_url TEXT`;
+    // The author's name (publisher text), else the feed's title; mail keeps its author in `from_header`.
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_author TEXT`;
+    // Every item key a subscription has seen, delivered or not: an item is stored at most once per subscription.
+    yield* sql`CREATE TABLE feed_seen_items (
+      subscription_id TEXT NOT NULL,
+      item_key TEXT NOT NULL,
+      seen_at INTEGER NOT NULL,
+      PRIMARY KEY (subscription_id, item_key)
+    ) WITHOUT ROWID`;
+    // A subscription's first fetch, which records every key as seen and delivers nothing (spec #195, story 20).
+    yield* sql`CREATE TABLE feed_baselines (
+      subscription_id TEXT PRIMARY KEY,
+      baselined_at INTEGER NOT NULL
+    ) WITHOUT ROWID`;
+  }),
 };
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
@@ -397,6 +429,46 @@ interface QuarantineUsage {
   readonly evictions: number;
   readonly stubs: number;
 }
+
+/** Where a message came from (ADR 0014). */
+export type MessageSource = "inbound_email" | "feed_item";
+
+/** A feed item's subscription, feed URL and item link; null on mail. */
+export interface FeedProvenance {
+  readonly subscription_id: string;
+  readonly feed_url: string;
+  readonly item_url: string | null;
+}
+
+/** One new entry for `ingestFeedItems`. */
+export interface FeedItemInput {
+  /** `feedItemKey` of the entry. */
+  readonly key: string;
+  /** Stored as JSON in R2 under the message's prefix. */
+  readonly item: FeedItem;
+  /** The item's text as stored for agents, cut at the stored-text cap. */
+  readonly bodyText: string | null;
+  readonly textTruncated: boolean;
+}
+
+/** One fetch of one subscription, for `ingestFeedItems`. */
+export interface FeedItemBatch {
+  readonly inboxId: string;
+  readonly subscriptionId: string;
+  readonly feedUrl: string;
+  readonly items: ReadonlyArray<FeedItemInput>;
+}
+
+export interface FeedIngestResult {
+  /** This was the subscription's first fetch: every key was recorded as seen and nothing delivered. */
+  readonly baseline: boolean;
+  /** Feed items delivered by this call. */
+  readonly stored: number;
+  readonly quota: QuotaState;
+}
+
+/** The auth record of a feed item: no mail authentication applies. */
+const FEED_ITEM_AUTH_RECORD = JSON.stringify({ dkim: [], spf: [] } satisfies AuthRecord);
 
 export interface InboxUsageStatus {
   readonly delivered: { readonly messages: number; readonly bytes: number };
@@ -517,12 +589,16 @@ export interface DeliveredMessage extends MessageHeaders {
   /** Agent labels by name, with who added them. */
   readonly labels: ReadonlyArray<LabelRecord>;
   readonly attachments: ReadonlyArray<Omit<AttachmentRecord, "r2_key">>;
+  readonly source: MessageSource;
+  readonly feed: FeedProvenance | null;
+  /** A feed item's author name (or feed title); null on mail. */
+  readonly feed_author: string | null;
 }
 
 /** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
 export type DeliveredSummary = Pick<DeliveredMessage,
   | "id" | "delivery_sequence" | "delivered_at" | "agent_state" | "version" | "duplicate_of" | "raw_size" | "unparsed_code"
-  | "author_mailbox" | "authentication_verdict" | "auth_record" | "labels"
+  | "author_mailbox" | "authentication_verdict" | "auth_record" | "labels" | "source" | "feed" | "feed_author"
 > & {
   /** The raw `Subject` and `From` header, each cut to its first `SUMMARY_PREVIEW_CHARS` characters. */
   readonly subject: string | null;
@@ -879,15 +955,21 @@ const readCleanupPrefixes = Effect.fnUntraced(function* (ingestId: string, stubK
 
 const unfoldHeader = (value: string): string => value.replace(/\r?\n(?=[ \t])/g, "");
 
-const indexMessage = Effect.fnUntraced(function* (id: string) {
+/**
+ * Indexes a delivered message for search. `feedItem` carries a feed item's
+ * author: its title and author are publisher text, not mail headers, so no
+ * header decoding. Mail reads no feed column, so a mail path never depends
+ * on the feeds migration having run.
+ */
+const indexMessage = Effect.fnUntraced(function* (id: string, feedItem?: { readonly author: string | null }) {
   const sql = yield* SqlClient.SqlClient;
   const [message] = yield* sql<
     Pick<MessageRecord, "from_header" | "subject" | "body_text" | "author_mailbox"> & { delivery_sequence: number }
   >`SELECT from_header, subject, body_text, author_mailbox, delivery_sequence
     FROM messages WHERE id = ${id} AND state = 'delivered'`;
   if (!message) return;
-  const [author] = addressParser(unfoldHeader(message.from_header ?? ""));
-  const subject = cleanDisplayText(decodeWords(unfoldHeader(message.subject ?? ""))).value;
+  const [author] = feedItem ? [{ name: feedItem.author ?? "", address: "" }] : addressParser(unfoldHeader(message.from_header ?? ""));
+  const subject = cleanDisplayText(feedItem ? message.subject ?? "" : decodeWords(unfoldHeader(message.subject ?? ""))).value;
   // Keep control characters (line breaks, form feeds, tabs) as word boundaries
   // when the display clean-up strips them; invisible and bidi characters are
   // still removed, so they cannot split a word.
@@ -911,7 +993,7 @@ const readAttachments = Effect.fnUntraced(function* (messageId: string) {
 });
 
 /** A `DeliveredSummary` row as SQLite returns it, from `summaryColumns` over `messages m`. */
-type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels" | "subject_cut" | "from_header_cut"> & {
+type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" | "labels" | "subject_cut" | "from_header_cut" | "feed"> & FeedColumns & {
   readonly subject_cut: 0 | 1;
   readonly from_header_cut: 0 | 1;
   readonly auth_record: string;
@@ -920,10 +1002,21 @@ type SummaryRow = Omit<DeliveredSummary, "auth_record" | "has_risky_attachment" 
   readonly has_risky_attachment: 0 | 1;
 };
 
+/** A message's feed columns as SQLite returns them. */
+interface FeedColumns {
+  readonly feed_subscription_id: string | null;
+  readonly feed_url: string | null;
+  readonly feed_item_url: string | null;
+}
+
+const feedProvenance = ({ feed_subscription_id, feed_url, feed_item_url }: FeedColumns): FeedProvenance | null =>
+  feed_subscription_id === null || feed_url === null ? null : { subscription_id: feed_subscription_id, feed_url, item_url: feed_item_url };
+
 /** The columns of a `DeliveredSummary`, selected from `messages m`; shared by list and search. */
 const summaryColumns = (sql: SqlClient.SqlClient) =>
   sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
     m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record,
+    m.source, m.feed_subscription_id, m.feed_url, m.feed_item_url, m.feed_author,
     substr(m.subject, 1, ${SUMMARY_PREVIEW_CHARS}) AS subject, length(m.subject) > ${SUMMARY_PREVIEW_CHARS} AS subject_cut,
     substr(m.from_header, 1, ${SUMMARY_PREVIEW_CHARS}) AS from_header,
     length(m.from_header) > ${SUMMARY_PREVIEW_CHARS} AS from_header_cut,
@@ -932,8 +1025,9 @@ const summaryColumns = (sql: SqlClient.SqlClient) =>
     (SELECT json_group_array(json_object('name', l.label, 'added_by', l.added_by, 'added_at', l.added_at))
       FROM (SELECT label, added_by, added_at FROM message_labels WHERE message_id = m.id ORDER BY label) l) AS labels`;
 
-const toDeliveredSummary = (row: SummaryRow): DeliveredSummary => ({
+const toDeliveredSummary = ({ feed_subscription_id, feed_url, feed_item_url, ...row }: SummaryRow): DeliveredSummary => ({
   ...row,
+  feed: feedProvenance({ feed_subscription_id, feed_url, feed_item_url }),
   auth_record: JSON.parse(row.auth_record) as AuthRecord,
   has_risky_attachment: row.has_risky_attachment === 1,
   subject_cut: row.subject_cut === 1,
@@ -1349,6 +1443,84 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
+  /**
+   * Stores one fetch of a subscription's entries (ADR 0014). On the
+   * subscription's first fetch every key is recorded as seen and nothing is
+   * delivered. Afterwards, per entry: a key already seen is skipped; a new
+   * one is written to R2 as JSON under a new message prefix, then, in one
+   * transaction, inserted as a delivered feed item with the next delivery
+   * sequence and state `new`, indexed for search, and its key recorded. A
+   * retried fetch therefore stores nothing twice; an entry that lost a race
+   * with a concurrent call has its R2 object deleted again.
+   */
+  async ingestFeedItems(batch: FeedItemBatch, quota: IngestionLimits["storageQuota"]): Promise<FeedIngestResult> {
+    const { subscriptionId } = batch;
+    const baseline = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function* () {
+        const [done] = yield* sql`SELECT 1 FROM feed_baselines WHERE subscription_id = ${subscriptionId}`;
+        if (done) return false;
+        const now = Date.now();
+        yield* sql`INSERT OR IGNORE INTO feed_seen_items (subscription_id, item_key, seen_at)
+          SELECT ${subscriptionId}, value, ${now} FROM json_each(${JSON.stringify(batch.items.map(({ key }) => key))})`;
+        yield* sql`INSERT INTO feed_baselines (subscription_id, baselined_at) VALUES (${subscriptionId}, ${now})`;
+        return true;
+      }));
+    }));
+    let stored = 0;
+    for (const input of baseline ? [] : batch.items) {
+      const seen = (key: string) => Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
+        return row !== undefined;
+      });
+      if (await this.#run(seen(input.key))) continue;
+      const id = uuidv7();
+      const r2Key = feedItemObjectKey(batch.inboxId, id);
+      const json = JSON.stringify(input.item);
+      await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
+      const inserted = await this.#run(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql.withTransaction(Effect.gen(function* () {
+          if (yield* seen(input.key)) return false;
+          const now = Date.now();
+          yield* sql`INSERT INTO messages ${sql.insert({
+            id,
+            r2_key: r2Key,
+            envelope_from: "",
+            envelope_to: "",
+            subject: input.item.title,
+            date_header: input.item.date,
+            headers_truncated: "[]",
+            raw_size: new TextEncoder().encode(json).byteLength,
+            received_at: now,
+            delivery_sequence: yield* nextDeliverySequence,
+            delivered_at: now,
+            body_text: input.bodyText,
+            text_source: input.bodyText === null ? "none" : input.item.textSource,
+            text_truncated: input.textTruncated ? 1 : 0,
+            state: "delivered",
+            auth_record: FEED_ITEM_AUTH_RECORD,
+            // Never matches mail: a mail key is a bare hash (mime.ts).
+            dup_key: `feed:${input.key}`,
+            source: "feed_item",
+            feed_subscription_id: subscriptionId,
+            feed_item_key: input.key,
+            feed_url: batch.feedUrl,
+            feed_item_url: input.item.link,
+            feed_author: input.item.author,
+          })}`;
+          yield* indexMessage(id, { author: input.item.author });
+          yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${input.key}, ${now})`;
+          return true;
+        }));
+      }));
+      if (inserted) stored++;
+      else await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
+    }
+    return { baseline, stored, quota: await this.refreshQuota(quota) };
+  }
+
   /** Queue cleanup is immediate. The alarm also covers exhausted retries and late attachment writes. */
   async alarm(): Promise<void> {
     this.#assertEu();
@@ -1467,7 +1639,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments" | "labels"> & {
+        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments" | "labels" | "feed"> & FeedColumns & {
           auth_record: string;
           text_truncated: 0 | 1;
           headers_truncated: string;
@@ -1476,16 +1648,19 @@ export class InboxDO extends DurableObject<Env> {
                  from_header, to_header, cc_header, reply_to, subject, date_header, message_id, in_reply_to,
                  references_header, auto_submitted, list_id, content_type,
                  raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
-                 auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version
+                 auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version,
+                 source, feed_subscription_id, feed_url, feed_item_url, feed_author
           FROM messages WHERE id = ${id} AND state = 'delivered'`;
         if (!row) return null;
+        const { feed_subscription_id, feed_url, feed_item_url, ...fields } = row;
         const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
         const labels = yield* readLabels(id);
         const now = Date.now();
         yield* countRead(reader, now);
         yield* recordAccess(id, reader.principalId, "body", now);
         return {
-          ...row,
+          ...fields,
+          feed: feedProvenance({ feed_subscription_id, feed_url, feed_item_url }),
           auth_record: JSON.parse(row.auth_record) as AuthRecord,
           text_truncated: row.text_truncated === 1,
           headers_truncated: JSON.parse(row.headers_truncated) as string[],

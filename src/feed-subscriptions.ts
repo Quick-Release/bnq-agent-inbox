@@ -136,3 +136,47 @@ export const pruneRemovedSubscriptions = (before: number, limit: number) =>
       RETURNING id`;
     return rows.length;
   });
+
+/**
+ * Due subscriptions, oldest due first, at most `limit`: live, `active` or
+ * `failing`, of an inbox that is active, provisioned and not over quota.
+ * Removed subscriptions (kept a day for a late retry of their add) are never
+ * due. The conditions repeat `feed_subscriptions_due`'s literally.
+ */
+export const dueSubscriptions = (now: number, limit: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ id: string; inbox_id: string }>`SELECT s.id, s.inbox_id FROM feed_subscriptions s
+      JOIN inboxes i ON i.id = s.inbox_id
+      WHERE s.status IN ('active', 'failing') AND s.removed_at IS NULL AND s.next_fetch_at <= ${now}
+        AND i.status = 'active' AND i.provisioned_at IS NOT NULL AND i.over_quota = 0
+      ORDER BY s.next_fetch_at, s.id LIMIT ${limit}`;
+  });
+
+/** Sets when the subscriptions are next due: once sent for fetching, a subscription waits its interval. */
+export const scheduleNextFetch = (ids: ReadonlyArray<string>, nextFetchAt: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    if (ids.length === 0) return;
+    yield* sql`UPDATE feed_subscriptions SET next_fetch_at = ${nextFetchAt}
+      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+  });
+
+/** The subscription a feed-fetch message names, if it may still be fetched: live, `active` or `failing`, of an active inbox. */
+export const fetchableSubscription = (subscriptionId: string, inboxId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string; url: string; quota_revision: number }>`SELECT s.id, s.url, i.quota_revision
+      FROM feed_subscriptions s JOIN inboxes i ON i.id = s.inbox_id
+      WHERE s.id = ${subscriptionId} AND s.inbox_id = ${inboxId} AND s.removed_at IS NULL AND s.status IN ('active', 'failing')
+        AND i.status = 'active' AND i.provisioned_at IS NOT NULL`;
+    return rows[0];
+  });
+
+/** Records a fetch whose feed was read and stored. */
+export const recordFetchSuccess = (subscriptionId: string, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_success_at = ${now}, last_error = NULL
+      WHERE id = ${subscriptionId}`;
+  });

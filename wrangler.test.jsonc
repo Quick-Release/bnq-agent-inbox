@@ -15,7 +15,7 @@
   ],
   "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
   "queues": {
-    "producers": [{ "binding": "INGEST", "queue": "ingest" }]
+    "producers": [{ "binding": "INGEST", "queue": "ingest" }, { "binding": "FEED_FETCH", "queue": "feed-fetch" }]
   },
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "InboxDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO"] }],
@@ -34,6 +34,8 @@
     "MAIL_ZONE_ID": "test-zone-id",
     "AGENT_HOSTNAME": "agents.example.test",
     "DEAD_LETTER_QUEUE": "ingest-dlq",
+    "FEED_FETCH_QUEUE": "feed-fetch",
+    "FEED_DEAD_LETTER_QUEUE": "feed-fetch-dlq",
     "LOCAL_TEST": "1"
   }
 }

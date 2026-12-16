@@ -1,6 +1,7 @@
 import { handleAgentFetch } from "./agent-api.ts";
 import { handleMcpFetch, MCP_PATH } from "./agent-mcp.ts";
-import type { Env, IngestMessage } from "./env.ts";
+import type { Env, FeedFetchMessage, IngestMessage } from "./env.ts";
+import { handleFeedQueue } from "./feed-consumer.ts";
 import { handleEmail, handleQueue } from "./ingest.ts";
 import { handleScheduled } from "./scheduled.ts";
 
@@ -14,6 +15,10 @@ export default {
   fetch: (request, env, ctx) =>
     new URL(request.url).pathname === MCP_PATH ? handleMcpFetch(request, env, ctx) : handleAgentFetch(request, env, ctx),
   email: (message, env) => handleEmail(message, env),
-  queue: (batch, env) => handleQueue(batch, env),
+  // Two queues and their dead-letter queues; the feed-fetch pair by name.
+  queue: (batch, env) =>
+    batch.queue === env.FEED_FETCH_QUEUE || batch.queue === env.FEED_DEAD_LETTER_QUEUE
+      ? handleFeedQueue(batch as MessageBatch<FeedFetchMessage>, env)
+      : handleQueue(batch as MessageBatch<IngestMessage>, env),
   scheduled: (controller, env) => handleScheduled(controller.scheduledTime, env),
-} satisfies ExportedHandler<Env, IngestMessage>;
+} satisfies ExportedHandler<Env, IngestMessage | FeedFetchMessage>;

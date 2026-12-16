@@ -6,6 +6,7 @@ import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-l
 import { retentionLimits } from "./retention-limits.ts";
 import { TEST_DNS_READ_TOKEN, TEST_ZONE_ID, TEST_ZONE_RECORDS } from "./test/dns-zone.ts";
 import { fakeDnsRecordsApi } from "./test/fake-dns-records.ts";
+import { fakeFeedHost } from "./test/fake-feed-host.ts";
 
 /** `InboxRefusalCode` in `src/inbox-do.ts`, which this Node-side config cannot import (it needs `cloudflare:workers`). */
 const INBOX_REFUSALS: ReadonlySet<string> = new Set(["inbox_not_provisioned", "inbox_deleting", "inbox_not_deleting"]);
@@ -23,6 +24,8 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: { TEST_MIGRATIONS: migrations, INGESTION_LIMITS: ingestionLimits, IDENTITY_LIMITS: identityLimits, AGENT_ACTION_LIMITS: agentActionLimits, RETENTION_LIMITS: retentionLimits, FEED_LIMITS: feedLimits },
           // Tests never reach Cloudflare: the host check asks a fake DNS records API (test/dns-zone.ts).
+          // Seam A (spec #195): every other outbound fetch, the feed fetcher's included, goes to a scripted fake feed host.
+          outboundService: fakeFeedHost(),
           serviceBindings: { DNS_RECORDS_API: fakeDnsRecordsApi({ zoneId: TEST_ZONE_ID, token: TEST_DNS_READ_TOKEN, records: TEST_ZONE_RECORDS }) },
           // The same limiter as the Alchemy stack, from the same configuration.
           ratelimits: {

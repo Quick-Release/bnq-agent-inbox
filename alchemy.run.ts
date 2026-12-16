@@ -109,12 +109,20 @@ export default Stack(
       jurisdiction: "eu",
     });
 
+    // Feeds (ADR 0014): one message per due subscription, with its own dead-letter queue.
+    const feedFetch = yield* Cloudflare.Queues.Queue("FeedFetch", { name: `${PREFIX}-feed-fetch`, jurisdiction: "eu" });
+    const feedDeadLetter = yield* Cloudflare.Queues.Queue("FeedFetchDeadLetter", {
+      name: `${PREFIX}-feed-fetch-dlq`,
+      jurisdiction: "eu",
+    });
+
     const secretsStore = Cloudflare.SecretsStore.Store.lookup({ name: SECRETS_STORE });
 
     const workerEnv = {
       CONTROL: control,
       MAIL: mail,
       INGEST: ingest,
+      FEED_FETCH: feedFetch,
       INBOX_RATE_LIMIT: Cloudflare.RateLimit("INBOX_RATE_LIMIT", {
         namespaceId: INBOX_RATE_LIMIT_NAMESPACE_ID,
         simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },
@@ -141,6 +149,8 @@ export default Stack(
       DNS_READ_TOKEN: Cloudflare.SecretsStore.Secret.lookup({ storeId: secretsStore.storeId, name: dnsReadTokenSecret(stage) }),
       AGENT_HOSTNAME,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
+      FEED_FETCH_QUEUE: `${PREFIX}-feed-fetch`,
+      FEED_DEAD_LETTER_QUEUE: `${PREFIX}-feed-fetch-dlq`,
       INGESTION_LIMITS: ingestionLimits,
       IDENTITY_LIMITS: identityLimits,
       AGENT_ACTION_LIMITS: agentActionLimits,
@@ -171,6 +181,18 @@ export default Stack(
     });
     yield* Cloudflare.Queues.Consumer("DeadLetterConsumer", {
       queueId: deadLetter.queueId,
+      scriptName: worker.workerName,
+      settings: { batchSize: 1 },
+    });
+
+    yield* Cloudflare.Queues.Consumer("FeedFetchConsumer", {
+      queueId: feedFetch.queueId,
+      scriptName: worker.workerName,
+      deadLetterQueue: feedDeadLetter.queueName,
+      settings: { batchSize: 1, maxRetries: 3, maxWaitTimeMs: 1000 },
+    });
+    yield* Cloudflare.Queues.Consumer("FeedFetchDeadLetterConsumer", {
+      queueId: feedDeadLetter.queueId,
       scriptName: worker.workerName,
       settings: { batchSize: 1 },
     });

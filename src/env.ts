@@ -83,6 +83,18 @@ export interface FeedLimits {
   readonly subscriptionsPerInbox: number;
   /** A feed URL's length, as given and once normalised. */
   readonly urlMaxLength: number;
+  /** At most this many due subscriptions sent to the `feed-fetch` queue per scheduled run. */
+  readonly subscriptionsPerRun: number;
+  /** A subscription is due again this long after it was sent for fetching. */
+  readonly defaultIntervalMinutes: number;
+  /** One feed request, headers and body, at most this long. */
+  readonly fetchTimeoutMs: number;
+}
+
+/** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0014). */
+export interface FeedFetchMessage {
+  readonly subscriptionId: string;
+  readonly inboxId: string;
 }
 
 /** Agent acts (spec #36): one service-wide default for every inbox. */
@@ -97,6 +109,8 @@ export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
   readonly INGEST: Queue<IngestMessage>;
+  /** One message per due feed subscription (ADR 0014). */
+  readonly FEED_FETCH: Queue<FeedFetchMessage>;
   readonly INBOX_RATE_LIMIT: RateLimit;
   /** Agent API reads, keyed by principal id (ADR 0006). */
   readonly AGENT_READ_LIMIT: RateLimit;
@@ -116,6 +130,9 @@ export interface Env {
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
   readonly DEAD_LETTER_QUEUE: string;
+  /** Names of the feed-fetch queue and its dead-letter queue, for the same reason. */
+  readonly FEED_FETCH_QUEUE: string;
+  readonly FEED_DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
