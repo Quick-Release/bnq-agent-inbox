@@ -31,11 +31,12 @@ datasets for invocations, queues and Durable Objects.
   `LoggableUrl`, with no query string, fragment or user name. Item titles,
   authors and text are never logged.
   - `info`: `feed.fetched` (status, bytes, items new, items held back by a
-    cap), `feed.postponed` (the inbox filled up: items new, postponed and
-    over the cap), `feed.fetch-error` (one failed fetch: status or `null`,
+    cap, items still held), `feed.postponed` (the inbox filled up: items
+    new, postponed and over the cap, items still held), `feed.fetch-error` (one failed fetch: status or `null`,
     reason, failures in a row; the publisher's state, not ours),
     `feed.gone` (`410`), `feed.moved` (old and new URL).
   - `warn`: `feed.failing` and `feed.disabled` (the status turns),
+    `feed.held-dropped` (held items dropped past the per-subscription limit),
     `feed.refused` (a redirect hop our URL rules refuse or one too many,
     Cloudflare's refusal with its code, or a body or entry count over its
     cap; it follows the fetch's `feed.fetch-error`).

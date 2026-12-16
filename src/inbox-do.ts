@@ -48,7 +48,7 @@ import {
   type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
-import { utf8Prefix } from "./text.ts";
+import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 import { DAY_MS } from "./time.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
@@ -331,6 +331,20 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
       delivered INTEGER NOT NULL
     ) WITHOUT ROWID`;
   }),
+  // Held-back feed items (owner decision 5 on PR #206): entries past an item cap or the storage quota wait here,
+  // seen but not delivered, until a fetch has room. The entry's JSON is already at its message's R2 key.
+  "4_feed_held_items": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE feed_held_items (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      subscription_id TEXT NOT NULL,
+      item_key TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      held_at INTEGER NOT NULL,
+      UNIQUE (subscription_id, item_key)
+    )`;
+    yield* sql`CREATE INDEX feed_held_items_order ON feed_held_items(subscription_id, seq)`;
+  }),
 };
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
@@ -472,22 +486,29 @@ export interface FeedItemBatch {
   readonly subscriptionId: string;
   readonly feedUrl: string;
   readonly items: ReadonlyArray<FeedItemInput>;
-  /** New items past either cap are not delivered nor recorded as seen, so a later fetch can deliver them. */
-  readonly caps: { readonly perFetch: number; readonly perDay: number };
+  /**
+   * New items past either cap, or past the storage quota, are held back and
+   * delivered by a later fetch with room; at most `held` wait per subscription.
+   */
+  readonly caps: { readonly perFetch: number; readonly perDay: number; readonly held: number };
 }
 
 export interface FeedIngestResult {
   /** This was the subscription's first fetch: every key was recorded as seen and nothing delivered. */
   readonly baseline: boolean;
-  /** Feed items delivered by this call. */
+  /** Feed items delivered by this call, held ones included. */
   readonly stored: number;
   /**
-   * New entries left unseen because the inbox is over its storage quota
+   * New entries held back because the inbox is over its storage quota
    * (spec #195, story 32): a later fetch delivers them once there is room.
    */
   readonly postponed: number;
   /** New items held back by the per-fetch or per-day cap. */
   readonly overCap: number;
+  /** Held items still waiting for this subscription after this call. */
+  readonly held: number;
+  /** The oldest held items dropped by this call to keep at most `caps.held`; they are never delivered. */
+  readonly heldDropped: number;
   readonly quota: QuotaState;
 }
 
@@ -822,6 +843,124 @@ const findFeedDuplicate = Effect.fnUntraced(function* (link: string) {
   const [duplicate] = yield* sql<{ id: string }>`
     SELECT id FROM messages WHERE feed_item_link = ${link} AND state = 'delivered' ORDER BY delivery_sequence LIMIT 1`;
   return duplicate?.id ?? null;
+});
+
+/** An entry as `ingestFeedItems` takes it: its key, and its text cut at the stored-text cap. */
+export const feedItemInput = (key: string, item: FeedItem): FeedItemInput => {
+  const bodyText = item.text === null ? null : utf8Prefix(item.text, MAX_STORED_TEXT_BYTES);
+  return { key, item, bodyText, textTruncated: bodyText !== item.text };
+};
+
+/** Whether the subscription has seen this key: delivered it, held it back, or listed it on its first fetch. */
+const feedItemSeen = Effect.fnUntraced(function* (subscriptionId: string, key: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
+  return row !== undefined;
+});
+
+/**
+ * Inserts one entry as a delivered feed item, in one transaction: the
+ * message, its search index entry, its key as seen (or, for a held item,
+ * the end of its hold) and the day's count. `gone` when the key was seen
+ * meanwhile (or the held item already released or dropped); `over_quota`
+ * or `over_cap` when a concurrent call used the room. The entry's JSON is
+ * already at `r2Key`.
+ */
+const insertFeedItem = Effect.fnUntraced(function* (
+  batch: Omit<FeedItemBatch, "items">, input: FeedItemInput, quota: IngestionLimits["storageQuota"],
+  stored: { readonly id: string; readonly r2Key: string; readonly rawSize: number; readonly held: boolean },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const { subscriptionId } = batch;
+  return yield* sql.withTransaction(Effect.gen(function* () {
+    if (stored.held) {
+      const [row] = yield* sql`SELECT 1 FROM feed_held_items WHERE subscription_id = ${subscriptionId} AND item_key = ${input.key}`;
+      if (row === undefined) return "gone" as const;
+    } else if (yield* feedItemSeen(subscriptionId, input.key)) {
+      return "gone" as const;
+    }
+    if (yield* usageOverQuota(quota)) return "over_quota" as const;
+    const now = Date.now();
+    // Checked again here: a concurrent fetch may have used the day's allowance meanwhile.
+    if ((yield* deliveredToday(subscriptionId, now)) >= batch.caps.perDay) return "over_cap" as const;
+    const link = normalisedFeedLink(input.item.link);
+    yield* sql`INSERT INTO messages ${sql.insert({
+      id: stored.id,
+      r2_key: stored.r2Key,
+      envelope_from: "",
+      envelope_to: "",
+      subject: input.item.title,
+      date_header: input.item.date,
+      headers_truncated: "[]",
+      raw_size: stored.rawSize,
+      received_at: now,
+      delivery_sequence: yield* nextDeliverySequence,
+      delivered_at: now,
+      body_text: input.bodyText,
+      text_source: input.bodyText === null ? "none" : input.item.textSource,
+      text_truncated: input.textTruncated ? 1 : 0,
+      state: "delivered",
+      auth_record: FEED_ITEM_AUTH_RECORD,
+      // Never matches mail: a mail key is a bare hash (mime.ts).
+      dup_key: `feed:${input.key}`,
+      source: "feed_item",
+      feed_subscription_id: subscriptionId,
+      feed_item_key: input.key,
+      feed_url: batch.feedUrl,
+      feed_item_url: input.item.link,
+      feed_author: input.item.author,
+      feed_enclosures: input.item.enclosures.length === 0 ? null : JSON.stringify(input.item.enclosures),
+      feed_item_link: link,
+      duplicate_of: link === null ? null : yield* findFeedDuplicate(link),
+    })}`;
+    yield* indexMessage(stored.id, { author: input.item.author });
+    if (stored.held) {
+      yield* sql`DELETE FROM feed_held_items WHERE subscription_id = ${subscriptionId} AND item_key = ${input.key}`;
+    } else {
+      yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${input.key}, ${now})`;
+    }
+    yield* countDeliveredToday(subscriptionId, now);
+    return "stored" as const;
+  }));
+});
+
+/**
+ * Holds an entry back: its key is recorded as seen, so the feed listing it
+ * again changes nothing, and it waits in `feed_held_items` for a fetch with
+ * room. Its JSON is already at the message's R2 key. False when the key was
+ * seen meanwhile.
+ */
+const holdFeedItem = Effect.fnUntraced(function* (subscriptionId: string, key: string, messageId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(Effect.gen(function* () {
+    if (yield* feedItemSeen(subscriptionId, key)) return false;
+    const now = Date.now();
+    yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${key}, ${now})`;
+    yield* sql`INSERT INTO feed_held_items (subscription_id, item_key, message_id, held_at)
+      VALUES (${subscriptionId}, ${key}, ${messageId}, ${now})`;
+    return true;
+  }));
+});
+
+const dropHeldFeedItem = Effect.fnUntraced(function* (subscriptionId: string, key: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DELETE FROM feed_held_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
+});
+
+/**
+ * Drops the subscription's oldest held items beyond `limit`; returns how
+ * many are left and the message ids dropped, whose R2 objects the caller
+ * deletes. A dropped item stays seen: it is never delivered.
+ */
+const trimHeldFeedItems = Effect.fnUntraced(function* (subscriptionId: string, limit: number) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(Effect.gen(function* () {
+    const dropped = yield* sql<{ seq: number; message_id: string }>`SELECT seq, message_id FROM feed_held_items
+      WHERE subscription_id = ${subscriptionId} ORDER BY seq DESC LIMIT -1 OFFSET ${limit}`;
+    yield* sql`DELETE FROM feed_held_items WHERE seq IN (SELECT value FROM json_each(${JSON.stringify(dropped.map(({ seq }) => seq))}))`;
+    const [count] = yield* sql<{ left: number }>`SELECT COUNT(*) AS "left" FROM feed_held_items WHERE subscription_id = ${subscriptionId}`;
+    return { left: count!.left, dropped: dropped.map(({ message_id }) => message_id) };
+  }));
 });
 
 const nextDeliverySequence = Effect.gen(function* () {
@@ -1512,19 +1651,24 @@ export class InboxDO extends DurableObject<Env> {
   /**
    * Stores one fetch of a subscription's entries (ADR 0014). On the
    * subscription's first fetch every key is recorded as seen and nothing is
-   * delivered. Afterwards, per entry: a key already seen is skipped; a new
-   * one is written to R2 as JSON under a new message prefix, then, in one
-   * transaction, inserted as a delivered feed item with the next delivery
-   * sequence and state `new`, indexed for search, and its key recorded. A
-   * retried fetch therefore stores nothing twice; an entry that lost a race
-   * with a concurrent call has its R2 object deleted again.
+   * delivered. Afterwards the subscription's held items are delivered first,
+   * oldest first, then each new entry, while there is room: a new entry
+   * whose key is already seen is skipped, and one that finds no room is held
+   * back (`#holdFeedItem`).
    *
-   * Like mail, an entry is stored only while the inbox is not over its
-   * storage quota (ADR 0005). Once it is, the remaining new entries stay
-   * unseen and are counted as `postponed`: a later fetch delivers those the
-   * feed still lists once there is room. Entries come in feed order, usually
-   * newest first, so when the inbox fills mid-fetch the older ones arrive
-   * later, with higher delivery sequences.
+   * There is room while this call has delivered fewer than `caps.perFetch`
+   * items, the subscription fewer than `caps.perDay` today, and the inbox is
+   * not over its storage quota (ADR 0005). A held item is kept in the inbox,
+   * not shown to agents, and delivered by a later fetch even if the feed no
+   * longer lists it; at most `caps.held` wait per subscription, and the
+   * oldest beyond that are dropped.
+   *
+   * Each delivery writes the entry to R2 as JSON under a new message prefix,
+   * then, in one transaction, inserts it as a delivered feed item with the
+   * next delivery sequence and state `new`, indexes it for search and
+   * records its key. A retried fetch therefore stores nothing twice; an
+   * entry that lost a race with a concurrent call has its R2 object deleted
+   * again.
    */
   async ingestFeedItems(batch: FeedItemBatch, quota: IngestionLimits["storageQuota"]): Promise<FeedIngestResult> {
     const { subscriptionId } = batch;
@@ -1540,104 +1684,138 @@ export class InboxDO extends DurableObject<Env> {
         return true;
       }));
     }));
-    let stored = 0;
-    let postponed = 0;
-    let overCap = 0;
-    const seen = (key: string) => Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
-      return row !== undefined;
-    });
-    for (const input of baseline ? [] : batch.items) {
-      if (await this.#run(seen(input.key))) continue;
-      // Held back, both left unseen: past the item caps, or once the inbox is over its quota.
-      const capped = postponed === 0
-        && (stored >= batch.caps.perFetch || await this.#run(deliveredToday(subscriptionId, Date.now())) >= batch.caps.perDay);
-      if (capped) {
-        overCap++;
-        continue;
-      }
-      if (postponed > 0 || await this.#run(usageOverQuota(quota))) {
-        postponed++;
-        continue;
-      }
-      const id = uuidv7();
-      const link = normalisedFeedLink(input.item.link);
-      const r2Key = feedItemObjectKey(batch.inboxId, id);
-      const json = JSON.stringify(input.item);
-      await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
-      const outcome = await this.#run(Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        return yield* sql.withTransaction(Effect.gen(function* () {
-          if (yield* seen(input.key)) return "seen" as const;
-          if (yield* usageOverQuota(quota)) return "over_quota" as const;
-          const now = Date.now();
-          // Checked again here: a concurrent fetch may have used the day's allowance meanwhile.
-          if ((yield* deliveredToday(subscriptionId, now)) >= batch.caps.perDay) return "over_cap" as const;
-          yield* sql`INSERT INTO messages ${sql.insert({
-            id,
-            r2_key: r2Key,
-            envelope_from: "",
-            envelope_to: "",
-            subject: input.item.title,
-            date_header: input.item.date,
-            headers_truncated: "[]",
-            raw_size: new TextEncoder().encode(json).byteLength,
-            received_at: now,
-            delivery_sequence: yield* nextDeliverySequence,
-            delivered_at: now,
-            body_text: input.bodyText,
-            text_source: input.bodyText === null ? "none" : input.item.textSource,
-            text_truncated: input.textTruncated ? 1 : 0,
-            state: "delivered",
-            auth_record: FEED_ITEM_AUTH_RECORD,
-            // Never matches mail: a mail key is a bare hash (mime.ts).
-            dup_key: `feed:${input.key}`,
-            source: "feed_item",
-            feed_subscription_id: subscriptionId,
-            feed_item_key: input.key,
-            feed_url: batch.feedUrl,
-            feed_item_url: input.item.link,
-            feed_author: input.item.author,
-            feed_enclosures: input.item.enclosures.length === 0 ? null : JSON.stringify(input.item.enclosures),
-            feed_item_link: link,
-            duplicate_of: link === null ? null : yield* findFeedDuplicate(link),
-          })}`;
-          yield* indexMessage(id, { author: input.item.author });
-          yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${input.key}, ${now})`;
-          yield* countDeliveredToday(subscriptionId, now);
-          return "stored" as const;
-        }));
-      }));
-      if (outcome === "stored") stored++;
-      else {
-        if (outcome === "over_cap") overCap++;
-        if (outcome === "over_quota") postponed++;
-        await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
-      }
+    if (baseline) {
+      return { baseline, stored: 0, postponed: 0, overCap: 0, held: 0, heldDropped: 0, quota: await this.refreshQuota(quota) };
     }
-    return { baseline, stored, postponed, overCap, quota: await this.refreshQuota(quota) };
+    return this.#deliverFeedItems(batch, quota);
   }
 
   /**
-   * Forgets removed subscriptions (ADR 0010): their seen keys, at most
-   * `limit` rows per call, then the first-fetch record and daily delivery
-   * count of each subscription with none left. Called once the control plane drops their tombstones, a
+   * Delivers a subscription's held items while there is room, as
+   * `ingestFeedItems` does before the new entries: for a fetch that brought
+   * nothing new (`304`). Does nothing before the subscription's first fetch.
+   */
+  async releaseHeldFeedItems(
+    batch: Omit<FeedItemBatch, "items">, quota: IngestionLimits["storageQuota"],
+  ): Promise<FeedIngestResult> {
+    const { subscriptionId } = batch;
+    const baselined = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [done] = yield* sql`SELECT 1 FROM feed_baselines WHERE subscription_id = ${subscriptionId}`;
+      return done !== undefined;
+    }));
+    if (!baselined) {
+      return { baseline: false, stored: 0, postponed: 0, overCap: 0, held: 0, heldDropped: 0, quota: await this.refreshQuota(quota) };
+    }
+    return this.#deliverFeedItems({ ...batch, items: [] }, quota);
+  }
+
+  async #deliverFeedItems(batch: FeedItemBatch, quota: IngestionLimits["storageQuota"]): Promise<FeedIngestResult> {
+    const { subscriptionId, caps } = batch;
+    let stored = 0;
+    let postponed = 0;
+    let overCap = 0;
+    let full = false;
+    const room = async (): Promise<"ok" | "over_cap" | "over_quota"> => {
+      if (full) return "over_quota";
+      if (stored >= caps.perFetch || await this.#run(deliveredToday(subscriptionId, Date.now())) >= caps.perDay) return "over_cap";
+      if (await this.#run(usageOverQuota(quota))) {
+        full = true;
+        return "over_quota";
+      }
+      return "ok";
+    };
+
+    // Held items first, oldest first: they were new before anything this fetch lists.
+    const waiting = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ item_key: string; message_id: string }>`SELECT item_key, message_id FROM feed_held_items
+        WHERE subscription_id = ${subscriptionId} ORDER BY seq LIMIT ${caps.perFetch}`;
+    }));
+    for (const held of waiting) {
+      if (await room() !== "ok") break;
+      const r2Key = feedItemObjectKey(batch.inboxId, held.message_id);
+      const object = await this.env.MAIL.get(r2Key);
+      if (object === null) {
+        // Its object is gone (never expected): nothing left to deliver.
+        await this.#run(dropHeldFeedItem(subscriptionId, held.item_key));
+        continue;
+      }
+      const json = await object.text();
+      const input = feedItemInput(held.item_key, JSON.parse(json) as FeedItem);
+      const outcome = await this.#run(insertFeedItem(batch, input, quota, {
+        id: held.message_id, r2Key, rawSize: new TextEncoder().encode(json).byteLength, held: true,
+      }));
+      if (outcome === "stored") stored++;
+      else if (outcome !== "gone") break;
+    }
+
+    for (const input of batch.items) {
+      if (await this.#run(feedItemSeen(subscriptionId, input.key))) continue;
+      const id = uuidv7();
+      const r2Key = feedItemObjectKey(batch.inboxId, id);
+      const json = JSON.stringify(input.item);
+      await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
+      let reason = await room();
+      if (reason === "ok") {
+        const outcome = await this.#run(insertFeedItem(batch, input, quota, {
+          id, r2Key, rawSize: new TextEncoder().encode(json).byteLength, held: false,
+        }));
+        if (outcome === "stored") {
+          stored++;
+          continue;
+        }
+        if (outcome === "over_quota") full = true;
+        reason = outcome === "gone" ? reason : outcome;
+        if (outcome === "gone") {
+          await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
+          continue;
+        }
+      }
+      if (await this.#run(holdFeedItem(subscriptionId, input.key, id))) {
+        if (reason === "over_quota") postponed++;
+        else overCap++;
+      } else {
+        await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
+      }
+    }
+
+    const { left, dropped } = await this.#run(trimHeldFeedItems(subscriptionId, caps.held));
+    for (const messageId of dropped) await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, messageId));
+    return {
+      baseline: false, stored, postponed, overCap, held: left, heldDropped: dropped.length, quota: await this.refreshQuota(quota),
+    };
+  }
+
+  /**
+   * Forgets removed subscriptions (ADR 0010): their held items (rows and R2
+   * objects) and seen keys, at most `limit` of each per call, then the
+   * first-fetch record and daily delivery count of each subscription with
+   * none left. Called once the control plane drops their tombstones, a
    * day after removal; no fetch can come by then, as the consumer reads the
    * subscription in D1 first. Feed items they delivered stay until retention
    * or erasure. Idempotent; returns the subscriptions fully forgotten, so the
    * rest wait for the next run.
    */
-  forgetFeedSubscriptions(subscriptionIds: ReadonlyArray<string>, limit: number): Promise<ReadonlyArray<string>> {
+  async forgetFeedSubscriptions(inboxId: string, subscriptionIds: ReadonlyArray<string>, limit: number): Promise<ReadonlyArray<string>> {
+    const ids = JSON.stringify(subscriptionIds);
+    const held = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql<{ seq: number; message_id: string }>`SELECT seq, message_id FROM feed_held_items
+        WHERE subscription_id IN (SELECT value FROM json_each(${ids})) LIMIT ${limit}`;
+    }));
+    // Objects first: a row whose object delete failed is found again by the next run.
+    for (const { message_id } of held) await deletePrefix(this.env.MAIL, messagePrefix(inboxId, message_id));
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const ids = JSON.stringify(subscriptionIds);
       return yield* sql.withTransaction(Effect.gen(function* () {
+        yield* sql`DELETE FROM feed_held_items WHERE seq IN (SELECT value FROM json_each(${JSON.stringify(held.map(({ seq }) => seq))}))`;
         yield* sql`DELETE FROM feed_seen_items WHERE (subscription_id, item_key) IN (
           SELECT subscription_id, item_key FROM feed_seen_items
           WHERE subscription_id IN (SELECT value FROM json_each(${ids})) LIMIT ${limit})`;
-        const left = yield* sql<{ id: string }>`SELECT DISTINCT subscription_id AS id FROM feed_seen_items
-          WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
+        const left = yield* sql<{ id: string }>`SELECT subscription_id AS id FROM feed_seen_items
+          WHERE subscription_id IN (SELECT value FROM json_each(${ids}))
+          UNION SELECT subscription_id AS id FROM feed_held_items WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
         const kept = new Set(left.map(({ id }) => id));
         const done = subscriptionIds.filter((id) => !kept.has(id));
         const forgotten = JSON.stringify(done);

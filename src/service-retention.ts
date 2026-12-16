@@ -125,7 +125,7 @@ const deleteRemovedFeedSubscriptions = async (env: Env, removed: ReadonlyArray<S
   let deleted = 0;
   for (const [inboxId, ids] of byInbox) {
     try {
-      const forgotten = await inboxStub(env, inboxId).forgetFeedSubscriptions(ids, rowsPerRun);
+      const forgotten = await inboxStub(env, inboxId).forgetFeedSubscriptions(inboxId, ids, rowsPerRun);
       deleted += await runControl(env, deleteRemovedSubscriptions(forgotten));
     } catch (error) {
       log("error", "retention.feed-records-failed", { inboxId, error: loggedError(error) });

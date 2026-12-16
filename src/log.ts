@@ -187,16 +187,24 @@ export interface LogEvents {
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
   // Feeds (ADR 0014): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
   /**
-   * A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch),
-   * `itemsOverCap` the new items held back by the per-fetch or per-day item cap.
+   * A feed answered; `itemsNew` counts items stored as feed items, held ones released included (none on the
+   * subscription's first fetch), `itemsOverCap` the new items held back by the per-fetch or per-day item cap, and
+   * `itemsHeld` the held items still waiting.
    */
-  "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number; readonly itemsOverCap: number }>;
+  "feed.fetched": Info<FeedField & {
+    readonly status: number; readonly bytes: number; readonly itemsNew: number; readonly itemsOverCap: number; readonly itemsHeld: number;
+  }>;
   /**
    * A feed answered while its inbox was over its storage quota: `itemsNew`
-   * were stored before it filled up, `itemsPostponed` wait for a later fetch,
-   * `itemsOverCap` were held back by an item cap.
+   * were stored before it filled up, `itemsPostponed` were held back for a
+   * later fetch, `itemsOverCap` were held back by an item cap, and
+   * `itemsHeld` held items wait in all.
    */
-  "feed.postponed": Info<FeedField & { readonly itemsNew: number; readonly itemsPostponed: number; readonly itemsOverCap: number }>;
+  "feed.postponed": Info<FeedField & {
+    readonly itemsNew: number; readonly itemsPostponed: number; readonly itemsOverCap: number; readonly itemsHeld: number;
+  }>;
+  /** Held items dropped, oldest first, to keep at most `heldItemsPerSubscription`: they are never delivered. */
+  "feed.held-dropped": Warn<FeedField & { readonly itemsDropped: number }>;
   /**
    * A fetch failed (no answer, an unexpected status, or a body that is no
    * feed). Info: it is the publisher's state, not ours; `status` is `null`

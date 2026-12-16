@@ -91,7 +91,7 @@ describe("conditional requests", () => {
     expect(await listMessages(reader.token, inbox.id)).toEqual([]);
     expect(await status()).toMatchObject({ status: "active", lastFetchedAt: T0 + HOUR_MS, lastSuccessAt: T0 + HOUR_MS, lastError: null });
     expect(events(info, "feed.fetched", subscriptionId)).toEqual([
-      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 304, bytes: 0, itemsNew: 0, itemsOverCap: 0 },
+      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 304, bytes: 0, itemsNew: 0, itemsOverCap: 0, itemsHeld: 0 },
     ]);
     // The validators survive a 304 that repeats them, and stay for the next request.
     await fetchAt(message, T0 + 2 * HOUR_MS);

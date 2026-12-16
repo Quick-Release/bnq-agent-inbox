@@ -165,15 +165,16 @@ describe("item caps", () => {
       perFetch.push((await delivered()) - before);
     }
     expect(perFetch).toEqual([20, 20, 20, 20, 20, 0]);
-    expect(fetchedEvents(info, setup.subscriptionId).map(({ itemsNew, itemsOverCap }) => [itemsNew, itemsOverCap])).toEqual([
-      [0, 0], [20, 5], [20, 5], [20, 5], [20, 5], [20, 5], [0, 25],
-    ]);
+    // Each fetch delivers the held items first: the backlog grows by 5 a fetch, and by all 25 once the day's 100 are used.
+    expect(fetchedEvents(info, setup.subscriptionId).map(({ itemsNew, itemsOverCap, itemsHeld }) => [itemsNew, itemsOverCap, itemsHeld]))
+      .toEqual([[0, 0, 0], [20, 5, 5], [20, 10, 10], [20, 15, 15], [20, 20, 20], [20, 25, 25], [0, 25, 50]]);
 
     // A new UTC day starts a new allowance.
     vi.setSystemTime(day + 24 * 60 * 60 * 1000);
     await fetchFeedNow(setup, RSS, rewritten(7));
     expect(await delivered()).toBe(120);
-    expect(fetchedEvents(info, setup.subscriptionId).at(-1)).toMatchObject({ itemsNew: 20, itemsOverCap: 5 });
+    // The 20 oldest held items arrive; the 25 new ones join the backlog.
+    expect(fetchedEvents(info, setup.subscriptionId).at(-1)).toMatchObject({ itemsNew: 20, itemsOverCap: 25, itemsHeld: 55 });
   });
 
   it("delivers the items held back by the per-fetch cap on the next fetch", async () => {

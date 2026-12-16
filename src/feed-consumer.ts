@@ -21,9 +21,8 @@ import {
   updateSubscriptionUrl,
 } from "./feed-subscriptions.ts";
 import { checkFeedUrl } from "./feed-url.ts";
-import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
+import { type FeedIngestResult, type FeedItemInput, feedItemInput, inboxStub } from "./inbox-do.ts";
 import { log, loggableUrl, loggedError } from "./log.ts";
-import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 
 /**
  * Sends every due subscription (`FEED_LIMITS.subscriptionsPerRun` at most)
@@ -48,10 +47,18 @@ export const enqueueDueFeeds = async (now: number, env: Env): Promise<number> =>
   return due.length;
 };
 
-const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItemInput> => {
-  const key = await feedItemKey(subscriptionId, item);
-  const bodyText = item.text === null ? null : utf8Prefix(item.text, MAX_STORED_TEXT_BYTES);
-  return { key, item, bodyText, textTruncated: bodyText !== item.text };
+const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItemInput> =>
+  feedItemInput(await feedItemKey(subscriptionId, item), item);
+
+const feedCaps = (env: Env) => ({
+  perFetch: env.FEED_LIMITS.itemsPerFetch,
+  perDay: env.FEED_LIMITS.itemsPerSubscriptionPerDay,
+  held: env.FEED_LIMITS.heldItemsPerSubscription,
+});
+
+/** Logs the held items a call dropped to stay within `heldItemsPerSubscription`: they are never delivered. */
+const logHeldDropped = (inboxId: string, subscriptionId: string, result: FeedIngestResult) => {
+  if (result.heldDropped > 0) log("warn", "feed.held-dropped", { inboxId, subscriptionId, itemsDropped: result.heldDropped });
 };
 
 /** Hosts no redirect may lead to, as for the URL Banquinha adds: every stage's, this stage's and every custom mail domain. */
@@ -161,13 +168,11 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   const items: FeedItemInput[] = [];
   for (const item of parsed.items) items.push(await toInput(subscriptionId, item));
   const result = await inboxStub(env, inboxId).ingestFeedItems(
-    {
-      inboxId, subscriptionId, feedUrl, items,
-      caps: { perFetch: env.FEED_LIMITS.itemsPerFetch, perDay: env.FEED_LIMITS.itemsPerSubscriptionPerDay },
-    },
+    { inboxId, subscriptionId, feedUrl, items, caps: feedCaps(env) },
     env.INGESTION_LIMITS.storageQuota,
   );
   await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
+  logHeldDropped(inboxId, subscriptionId, result);
   if (result.postponed > 0) {
     // Not a success: the inbox had no room. The cron skips it while it is over quota.
     const now = Date.now();
@@ -175,16 +180,15 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
     await Effect.runPromise(recordFetchPostponed(subscriptionId, { now, nextFetchAt }).pipe(Effect.provide(control)));
     log("info", "feed.postponed", {
       inboxId, subscriptionId, itemsNew: result.stored, itemsPostponed: result.postponed, itemsOverCap: result.overCap,
+      itemsHeld: result.held,
     });
     return;
   }
-  // Items held back by a cap stay unseen: no validators, so the next fetch is a full `200` that lists them again.
-  const heldBack = result.overCap > 0;
-  await recordSuccess(env, subscriptionId, {
-    etag: heldBack ? null : outcome.etag, lastModified: heldBack ? null : outcome.lastModified, ttlMinutes: parsed.ttlMinutes,
-  });
+  // Items held back wait in the inbox, so the validators stay: a later `304` still delivers them.
+  await recordSuccess(env, subscriptionId, { etag: outcome.etag, lastModified: outcome.lastModified, ttlMinutes: parsed.ttlMinutes });
   log("info", "feed.fetched", {
     inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: result.stored, itemsOverCap: result.overCap,
+    itemsHeld: result.held,
   });
 };
 
@@ -199,12 +203,20 @@ const recordAnswer = async (
   const control = ControlLayer(env.CONTROL);
   const now = Date.now();
   if (outcome.status === 304) {
+    // Nothing new, but items held back by an earlier fetch may now have room.
+    const result = await inboxStub(env, inboxId).releaseHeldFeedItems(
+      { inboxId, subscriptionId, feedUrl: subscription.url, caps: feedCaps(env) }, env.INGESTION_LIMITS.storageQuota,
+    );
+    await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
+    logHeldDropped(inboxId, subscriptionId, result);
     // A 304 may update the validators; a missing one keeps the last.
     await recordSuccess(env, subscriptionId, {
       etag: outcome.etag ?? subscription.etag, lastModified: outcome.lastModified ?? subscription.last_modified,
       ttlMinutes: subscription.ttl_minutes,
     });
-    log("info", "feed.fetched", { inboxId, subscriptionId, status: 304, bytes: 0, itemsNew: 0, itemsOverCap: 0 });
+    log("info", "feed.fetched", {
+      inboxId, subscriptionId, status: 304, bytes: 0, itemsNew: result.stored, itemsOverCap: 0, itemsHeld: result.held,
+    });
     return;
   }
   if (outcome.status === 410) {

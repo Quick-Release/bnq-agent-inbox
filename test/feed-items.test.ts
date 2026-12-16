@@ -131,8 +131,8 @@ describe("a new blog post reaches the agent as a feed item", () => {
 
     const events = fetchedEvents(info, subscriptionId);
     expect(events).toEqual([
-      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 200, bytes: expect.any(Number), itemsNew: 0, itemsOverCap: 0 },
-      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 200, bytes: expect.any(Number), itemsNew: 1, itemsOverCap: 0 },
+      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 200, bytes: expect.any(Number), itemsNew: 0, itemsOverCap: 0, itemsHeld: 0 },
+      { event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 200, bytes: expect.any(Number), itemsNew: 1, itemsOverCap: 0, itemsHeld: 0 },
     ]);
     // A generic User-Agent and nothing that names the customer.
     const [request] = await feedRequests(url);

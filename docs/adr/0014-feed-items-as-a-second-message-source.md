@@ -65,13 +65,23 @@ tickets #196–#202 and #204.)
 - **`429` and `503` count as failures** (reason `rate_limited`): they honour
   `Retry-After` but still count towards `failing` and `disabled`, so a host
   that never stops refusing ends disabled.
-- **Items held back clear the validators.** When the per-fetch or per-day
-  item cap, or a full inbox, holds items back, the stored `ETag` and
-  `Last-Modified` are cleared, so the next fetch is a full `200` that lists
-  them again instead of a `304` that would hide them.
-- **Held-back items arrive only if the feed still lists them.** They are
-  left unseen, not stored aside; an entry that drops out of the feed's window
-  before the next fetch is lost.
+- **Held-back items wait in the inbox** (owner decision 5 on PR #206,
+  replacing "held-back items arrive only if the feed still lists them"). An
+  entry past the per-fetch or per-day item cap, or past the storage quota, is
+  recorded as seen and kept in `feed_held_items` with its JSON already at its
+  message's R2 key; agents don't see it. Each later fetch, a `304` included,
+  delivers the subscription's held items first, oldest first, while there is
+  room, even if the feed no longer lists them. At most
+  `feedLimits.heldItemsPerSubscription` (200) wait per subscription; past
+  that the oldest are dropped, never delivered, with `feed.held-dropped`.
+  Held items are not delivered usage, so they don't count towards the quota;
+  the cap bounds them. A removed subscription's held items go when it is
+  forgotten. Cloudflare Queues was considered and rejected: a message holds
+  at most 128 KB, a delay at most 12 hours (the daily cap can need 24), and
+  each redelivery counts as a retry towards the dead-letter queue.
+- **Validators stay when items are held back by a cap**, since held items no
+  longer depend on the feed listing them again. An over-quota postpone still
+  clears them (`recordFetchPostponed`).
 - **A removed subscription is kept one day as a tombstone**
   (`retentionLimits.servicePeriodsDays.removedFeedSubscriptions`), so a late
   retry of the add answers `invalid_state` instead of adding it back. The

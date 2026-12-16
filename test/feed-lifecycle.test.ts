@@ -110,7 +110,7 @@ describe("an inbox over its storage quota", () => {
     await consumeFeed({ subscriptionId, inboxId: inbox.id }, small);
     expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
     expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
-      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 0, itemsPostponed: 2, itemsOverCap: 0 }]);
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 0, itemsPostponed: 2, itemsOverCap: 0, itemsHeld: 2 }]);
 
     // Space frees: the next run clears the quota state and the subscription is due, so both items arrive.
     await eraseIds(org, inbox.id, mail.slice(1));
@@ -133,7 +133,7 @@ describe("an inbox that fills up during a fetch", () => {
     await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, small);
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post", "Newest post"]);
     expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
-      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 2, itemsPostponed: 1, itemsOverCap: 0 }]);
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 2, itemsPostponed: 1, itemsOverCap: 0, itemsHeld: 1 }]);
 
     await eraseIds(org, inbox.id, [mail]);
     await cronAndFetch(subscriptionId, at + 2 * HOUR_MS + 2 * 60_000, small);
@@ -173,21 +173,91 @@ describe("validators when new items are held back", () => {
       [null, null],
     ]);
   });
+});
 
-  it("are not kept after a fetch whose items went over the per-fetch cap, so the next fetch delivers the rest", async () => {
+describe("held-back items (owner decision 5 on PR #206)", () => {
+  const VALIDATED = { ...RSS_HEADERS, etag: '"v2"', "last-modified": "Wed, 16 Dec 2026 10:00:00 GMT" };
+  const conditionals = async (url: string) =>
+    (await feedRequests(url)).map(({ headers }) => [headers["if-none-match"] ?? null, headers["if-modified-since"] ?? null]);
+  const capped = (limits: Partial<Env["FEED_LIMITS"]>): Env => ({ ...env, FEED_LIMITS: { ...env.FEED_LIMITS, ...limits } });
+  /** The R2 objects under the inbox's prefix. */
+  const objects = async (inboxId: string) => (await env.MAIL.list({ prefix: `${inboxId}/` })).objects.length;
+
+  it("keep the validators, so a later 304 still delivers the item the per-fetch cap held back", async () => {
     const { inbox, reader, url, subscriptionId } = await subscribedInbox();
-    const capped: Env = { ...env, FEED_LIMITS: { ...env.FEED_LIMITS, itemsPerFetch: 1 } };
-    const at = await baselined(url, subscriptionId, capped);
+    const one = capped({ itemsPerFetch: 1 });
+    const at = await baselined(url, subscriptionId, one);
     await scriptFeed(url, { status: 200, headers: VALIDATED, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
 
-    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, capped);
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, one);
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post"]);
-    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, capped);
+    const info = vi.spyOn(console, "info");
+    await scriptFeed(url, { status: 304, headers: { etag: '"v2"' } });
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, one);
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newer post"]);
-    // The capped fetch kept no validators; the complete one did, for the fetch after it.
-    expect((await conditionals(url)).slice(1)).toEqual([[null, null], [null, null]]);
-    await cronAndFetch(subscriptionId, at + 5 * HOUR_MS, capped);
     expect((await conditionals(url)).at(-1)).toEqual(['"v2"', "Wed, 16 Dec 2026 10:00:00 GMT"]);
+    expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
+      .toEqual([{ event: "feed.fetched", inboxId: inbox.id, subscriptionId, status: 304, bytes: 0, itemsNew: 1, itemsOverCap: 0, itemsHeld: 0 }]);
+  });
+
+  it("arrive even after the feed stopped listing them, before the newer entries of that fetch", async () => {
+    const { inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const one = capped({ itemsPerFetch: 1 });
+    const at = await baselined(url, subscriptionId, one);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, one);
+    const NEWEST: RssEntry = { guid: "post-4", title: "Newest post", html: "<p>Newest</p>" };
+    // The feed's window moved on: "New post" is no longer listed.
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWEST, NEWER]) });
+
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, one);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newer post"]);
+    await cronAndFetch(subscriptionId, at + 5 * HOUR_MS, one);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newest post", "New post", "Newer post"]);
+    // Each delivered item has its one R2 object; nothing is left waiting.
+    expect(await objects(inbox.id)).toBe(3);
+  });
+
+  it("are dropped oldest first past heldItemsPerSubscription, with a warning, and their R2 objects deleted", async () => {
+    const { inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const tight = capped({ itemsPerFetch: 1, heldItemsPerSubscription: 1 });
+    const at = await baselined(url, subscriptionId, tight);
+    const NEWEST: RssEntry = { guid: "post-4", title: "Newest post", html: "<p>Newest</p>" };
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWEST, NEWER, NEW, OLD]) });
+
+    const warn = vi.spyOn(console, "warn");
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, tight);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newest post"]);
+    expect(warn.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
+      .toEqual([{ event: "feed.held-dropped", inboxId: inbox.id, subscriptionId, itemsDropped: 1 }]);
+    // One delivered, one held; the dropped one's object is gone.
+    expect(await objects(inbox.id)).toBe(2);
+
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, tight);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newest post"]);
+    // "Newer post" was dropped: it stays seen and never arrives.
+    await cronAndFetch(subscriptionId, at + 5 * HOUR_MS, tight);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newest post"]);
+  });
+
+  it("are deleted with their R2 objects when a removed subscription is forgotten", async () => {
+    const { org, inbox, url, subscriptionId } = await subscribedInbox();
+    const one = capped({ itemsPerFetch: 1 });
+    const at = await baselined(url, subscriptionId, one);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, one);
+    expect(await objects(inbox.id)).toBe(2);
+    ok(await org.removeFeedSubscription(inbox.id, subscriptionId));
+
+    const period = env.RETENTION_LIMITS.servicePeriodsDays.removedFeedSubscriptions * DAY_MS;
+    await runCron(Date.now() + period + HOUR_MS, subscriptionId);
+    expect(await env.CONTROL.prepare("SELECT count(*) AS n FROM feed_subscriptions WHERE id = ?").bind(subscriptionId).first())
+      .toEqual({ n: 0 });
+    // The delivered item stays; the held one is gone.
+    expect(await objects(inbox.id)).toBe(1);
+    const held = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
+      state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM feed_held_items").one().n);
+    expect(held).toBe(0);
   });
 });
 

@@ -31,6 +31,9 @@ with `source: "feed_item"`, read, searched and acted on like mail.
 - **Feed items:** title as subject, author as display name, text from the
   content (HTML converted), enclosures as metadata, a `feed` block instead of
   `auth`, probable duplicates flagged by link (scheme, `utm_*` parameters and fragment ignored). No backfill on subscribe.
+- **Caps:** at most 20 items per fetch and 100 per subscription per day.
+  Items past a cap or the storage quota are held in the inbox and delivered
+  first by a later fetch with room; at most 200 wait per subscription.
 - **Data protection:** kept like mail, erasable by id (not by sender),
   purged with the inbox; recorded in the
   [processing facts sheet](../data-protection/processing-facts-sheet.md) and

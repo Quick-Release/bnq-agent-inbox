@@ -168,7 +168,7 @@ A separate, smaller allowance for **quarantined** mail in one **inbox**, so unwa
 Turning an older non-**releasable** **quarantined** message into a **quarantine stub** to make room in the **quarantine budget** for a new one; done only when it actually makes room. Every eviction is also a stub.
 
 **Feed item cap**:
-The most new **feed items** one **feed subscription** delivers: 20 per fetch and 100 per UTC day. Items past it are counted, not dropped for good: they are not marked as seen, so a later fetch can still deliver them.
+The most new **feed items** one **feed subscription** delivers: 20 per fetch and 100 per UTC day. Items past it are held back in the **inbox**, unseen by agents, and delivered first by a later fetch with room, even if the feed no longer lists them; at most 200 wait per subscription, and older ones beyond that are dropped.
 
 ## Agents
 

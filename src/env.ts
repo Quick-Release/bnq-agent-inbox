@@ -103,6 +103,8 @@ export interface FeedLimits {
   readonly itemsPerFetch: number;
   /** At most this many feed items delivered per subscription per UTC day. */
   readonly itemsPerSubscriptionPerDay: number;
+  /** Items held back by a cap or a full inbox wait for a later fetch; at most this many per subscription, the oldest dropped. */
+  readonly heldItemsPerSubscription: number;
   /** A feed body is read as a stream and abandoned past this many bytes. */
   readonly maxBodyBytes: number;
   /** A feed with more entries than this is refused before parsing (spike 0009). */
