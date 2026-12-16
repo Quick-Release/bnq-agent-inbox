@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<!DOCTYPE rss SYSTEM "http://attacker.example/rss.dtd">
+<rss version="2.0"><channel><title>dtd &amp; &nbsp; &copy;</title><link>https://dtd.example.org/</link><description>x</description>
+<item><title>t</title><guid>dtd</guid></item></channel></rss>

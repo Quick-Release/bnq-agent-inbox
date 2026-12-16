@@ -1,0 +1,6 @@
+node_modules/
+local/fixtures/real/
+# Large generated fixtures: rerun local/gen-fixtures.mjs.
+local/fixtures/synthetic-2mib.rss.xml
+local/fixtures/synthetic-2mib-many-items.rss.xml
+local/fixtures/attack-deep-nesting.rss.xml
