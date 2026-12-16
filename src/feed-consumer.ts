@@ -39,9 +39,8 @@ export const enqueueDueFeeds = async (now: number, env: Env): Promise<number> =>
   return due.length;
 };
 
-const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItemInput | undefined> => {
+const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItemInput> => {
   const key = await feedItemKey(subscriptionId, item);
-  if (key === undefined) return undefined;
   const bodyText = item.text === null ? null : utf8Prefix(item.text, MAX_STORED_TEXT_BYTES);
   return { key, item, bodyText, textTruncated: bodyText !== item.text };
 };
@@ -55,26 +54,28 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   if (subscription === undefined) return;
   const outcome = await fetchFeed(subscription.url, { timeoutMs: env.FEED_LIMITS.fetchTimeoutMs });
   if (outcome.kind !== "ok") {
-    log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: 0, itemsNew: 0 });
+    log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: 0, itemsNew: 0, itemsOverCap: 0 });
     return;
   }
   const parsed = await parseFeedItems(outcome.body, outcome.url);
   if (!parsed.ok) {
-    log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: 0 });
+    log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: 0, itemsOverCap: 0 });
     return;
   }
   const items: FeedItemInput[] = [];
-  for (const item of parsed.items) {
-    const input = await toInput(subscriptionId, item);
-    if (input !== undefined) items.push(input);
-  }
+  for (const item of parsed.items) items.push(await toInput(subscriptionId, item));
   const result = await inboxStub(env, inboxId).ingestFeedItems(
-    { inboxId, subscriptionId, feedUrl: subscription.url, items },
+    {
+      inboxId, subscriptionId, feedUrl: subscription.url, items,
+      caps: { perFetch: env.FEED_LIMITS.itemsPerFetch, perDay: env.FEED_LIMITS.itemsPerSubscriptionPerDay },
+    },
     env.INGESTION_LIMITS.storageQuota,
   );
   await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
   await Effect.runPromise(recordFetchSuccess(subscriptionId, Date.now()).pipe(Effect.provide(control)));
-  log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: result.stored });
+  log("info", "feed.fetched", {
+    inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: result.stored, itemsOverCap: result.overCap,
+  });
 };
 
 /** The feed-fetch queue and its dead-letter queue (batch size 1, like ingestion). */

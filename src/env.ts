@@ -89,6 +89,10 @@ export interface FeedLimits {
   readonly defaultIntervalMinutes: number;
   /** One feed request, headers and body, at most this long. */
   readonly fetchTimeoutMs: number;
+  /** At most this many new feed items delivered per fetch; the rest wait for a later fetch. */
+  readonly itemsPerFetch: number;
+  /** At most this many feed items delivered per subscription per UTC day. */
+  readonly itemsPerSubscriptionPerDay: number;
 }
 
 /** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0014). */

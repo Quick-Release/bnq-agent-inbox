@@ -7,4 +7,6 @@ export const feedLimits = {
   subscriptionsPerRun: 100,
   defaultIntervalMinutes: 60,
   fetchTimeoutMs: 15_000,
+  itemsPerFetch: 20,
+  itemsPerSubscriptionPerDay: 100,
 } satisfies FeedLimits;

@@ -170,7 +170,7 @@ export interface LogEvents {
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
   // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
   /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
-  "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
+  "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number; readonly itemsOverCap: number }>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
