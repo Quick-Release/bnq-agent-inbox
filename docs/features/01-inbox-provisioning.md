@@ -84,6 +84,14 @@ address is never reissued (ADR 0005).
   (`code`), but across Workers the callee logs it as "code had hung". Keep
   expected failures as return values (ADR 0004).
 
+## Custom mail domains (2026-12-15, #191)
+
+An organization with a custom mail domain (ADR 0013) reads it through
+`listMailDomains`: the domain, whether intake is enabled, and each approved
+recipient's state (`available`, `in_use`, `tombstoned`) and inbox. `listInboxes`
+filters by `domain`. Both are reads; registration stays with operators.
+Research: [mail-domain-listing.md](../research/mail-domain-listing.md).
+
 ## Start from
 
 - Service bindings (RPC): https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/

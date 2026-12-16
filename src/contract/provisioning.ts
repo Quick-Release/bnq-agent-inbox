@@ -99,6 +99,19 @@ export interface ListInboxesInputV1 {
   readonly cursor?: InboxCursorV1;
   /** Deleted inboxes are left out unless asked for. */
   readonly includeDeleted?: boolean;
+  /**
+   * Only inboxes whose address is on this domain, as addresses show it: the
+   * shared domain (such as `bnq.pt`) or the organization's custom mail domain.
+   * A DNS name of at most 253 characters, lower-cased before matching; `""`
+   * or anything else that is not a domain is `invalid_input`. A domain the
+   * organization has no inbox on gives an empty page. Older services refuse
+   * the key as `invalid_input`.
+   */
+  readonly domain?: string;
+}
+
+export interface ListMailDomainsInputV1 {
+  readonly schemaVersion: 1;
 }
 
 /**
@@ -376,6 +389,50 @@ export interface InboxListV1 {
   readonly mailDomain?: string;
   readonly inboxes: ReadonlyArray<InboxViewV1>;
   readonly nextCursor: InboxCursorV1 | null;
+}
+
+export const MAIL_DOMAIN_RECIPIENT_STATES = ["available", "in_use", "tombstoned"] as const;
+/**
+ * `available`: approved and never used, so `createInbox` may take it while the
+ * domain is enabled. `in_use`: an active or paused inbox holds it, or one still
+ * being created. `tombstoned`: its inbox was deleted; it can never be used again.
+ */
+export type MailDomainRecipientStateV1 = (typeof MAIL_DOMAIN_RECIPIENT_STATES)[number];
+
+/** A local part an operator approved on a custom mail domain (ADR 0013). */
+export interface MailDomainRecipientV1 {
+  readonly localPart: string;
+  /** `localPart@domain`. */
+  readonly address: string;
+  readonly approvedAt: number;
+  readonly state: MailDomainRecipientStateV1;
+  /**
+   * The inbox holding it, or that held it before it was tombstoned. Left out
+   * while `available`, and for an inbox still being created or abandoned
+   * before it was (such an inbox is hidden from every other method too).
+   */
+  readonly inboxId?: string;
+}
+
+/**
+ * One of the organization's custom mail domains, registered by an operator.
+ * While `enabled` is false, mail to it is refused and `createInbox` and
+ * `isAddressAvailable` answer `unavailable`; existing inboxes stay.
+ */
+export interface MailDomainV1 {
+  readonly domain: string;
+  readonly enabled: boolean;
+  readonly verifiedAt: number;
+  /** Ordered by local part. */
+  readonly recipients: ReadonlyArray<MailDomainRecipientV1>;
+}
+
+/**
+ * Custom mail domains only: empty when the organization uses the shared
+ * domain alone (`InboxListV1.mailDomain` names the default for new inboxes).
+ */
+export interface MailDomainListV1 {
+  readonly mailDomains: ReadonlyArray<MailDomainV1>;
 }
 
 /** `reason` only when not available; a failed host check is the error `unavailable` instead. */
@@ -709,6 +766,14 @@ export interface ProvisioningMethodsV1 {
   getInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<InboxResultV1>>;
   /** Oldest first. */
   listInboxes(ctx: ProvisioningContextV1, input: ListInboxesInputV1): Promise<ProvisioningResult<InboxListV1>>;
+  /**
+   * The organization's custom mail domains (at most one today) and every
+   * recipient an operator approved on them, in one unpaged reply. Operators
+   * approve at most 50 recipients per registration and a domain rarely has
+   * more than a few hundred, so no cursor; a cursor would come as an optional
+   * field. Read-only: operators register, approve and disable (ADR 0013).
+   */
+  listMailDomains(ctx: ProvisioningContextV1, input: ListMailDomainsInputV1): Promise<ProvisioningResult<MailDomainListV1>>;
   /** `invalid_state` for a deleted inbox. */
   updateInbox(ctx: ProvisioningContextV1, input: UpdateInboxInputV1): Promise<ProvisioningResult<InboxResultV1>>;
   isAddressAvailable(ctx: ProvisioningContextV1, input: IsAddressAvailableInputV1): Promise<ProvisioningResult<AddressAvailabilityV1>>;
@@ -811,6 +876,7 @@ export const PROVISIONING_METHODS = {
   createInbox: "write",
   getInbox: "read",
   listInboxes: "read",
+  listMailDomains: "read",
   updateInbox: "write",
   isAddressAvailable: "read",
   getSenderPolicy: "read",

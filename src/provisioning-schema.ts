@@ -5,6 +5,7 @@
  * with an extra field is `invalid_input` (ADR 0004).
  */
 import { Option, Schema } from "effect";
+import { isValidMailDomain } from "./address.ts";
 import { ACT_OUTCOMES, ACTOR_ROLES, GRANT_SCOPES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
 import { KEY_ID_PATTERN } from "./token.ts";
 
@@ -49,11 +50,25 @@ const PageLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }
 
 const Timestamp = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
+/**
+ * A domain as addresses show it, in any case: the method lower-cases it. The
+ * stored form of the shared domain, `''`, is internal and refused.
+ */
+const MailDomainFilter = Schema.String.check(
+  Schema.isMaxLength(253),
+  Schema.makeFilter((value) => isValidMailDomain(value.toLowerCase()) || "a domain name"),
+);
+
 export const ListInboxesInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   limit: Schema.optionalKey(PageLimit),
   cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, inboxId: SafeId })),
   includeDeleted: Schema.optionalKey(Schema.Boolean),
+  domain: Schema.optionalKey(MailDomainFilter),
+});
+
+export const ListMailDomainsInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
 });
 
 export const UpdateInboxInputV1 = Schema.Struct({

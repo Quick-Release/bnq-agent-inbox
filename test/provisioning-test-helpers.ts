@@ -34,8 +34,9 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
       requestId?: string,
     ) => binding.createInbox(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, localPart, purpose: TEST_PURPOSE, ...more }),
     getInbox: (inboxId: string) => binding.getInbox(ctx(), { schemaVersion: 1, inboxId }),
-    listInboxes: (more: { readonly limit?: number; readonly cursor?: InboxCursorV1; readonly includeDeleted?: boolean } = {}) =>
+    listInboxes: (more: { readonly limit?: number; readonly cursor?: InboxCursorV1; readonly includeDeleted?: boolean; readonly domain?: string } = {}) =>
       binding.listInboxes(ctx(), { schemaVersion: 1, ...more }),
+    listMailDomains: () => binding.listMailDomains(ctx(), { schemaVersion: 1 }),
     updateInbox: (inboxId: string, purpose: string, more: { readonly retentionDays?: number } = {}) =>
       binding.updateInbox(ctx(), { schemaVersion: 1, inboxId, purpose, ...more }),
     isAddressAvailable: (localPart: string) => binding.isAddressAvailable(ctx(), { schemaVersion: 1, localPart }),

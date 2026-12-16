@@ -33,7 +33,11 @@ The full `<name>@<domain>` destination that routes mail to one **inbox**; compar
 _Avoid_: Alias, email
 
 **Custom mail domain**:
-A domain controlled by one **organization**, approved for receiving mail at its chosen **addresses**. It belongs to that organization alone, even when intake is disabled.
+A domain controlled by one **organization**, approved for receiving mail at its chosen **addresses**. It belongs to that organization alone, even when intake is disabled. The organization can list it and its **approved recipients**, but only an operator registers, approves or disables.
+
+**Approved recipient**:
+A name an operator approved on a **custom mail domain** after the DNS host check; only these names can become **addresses** there. Each one is `available` (never used), `in_use` (an inbox holds it) or `tombstoned`.
+_Avoid_: Alias, allowed address
 
 **Inbox status**:
 Where an **inbox** is in its life: `active` (accepts mail), `paused` (refuses new mail; agents still read and act), or `deleted` (gone for good; its **address** is a **tombstone**).

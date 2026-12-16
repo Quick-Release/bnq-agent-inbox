@@ -16,6 +16,13 @@ including a retry after the organization registers a domain. Lists and the Agent
 API format each inbox's own address. The list contract adds optional `mailDomain`
 for the Dashboard's new-inbox form; old callers remain supported.
 
+Amended 2026-12-15 (#191): the organization may read, never write, its
+registration. `listMailDomains` is a plain read, open to every role as ADR 0004
+opens reads: the domain, `enabled`, `verifiedAt` and each approved recipient's
+state and inbox. It leaves out the shared domain and never shows the zone id.
+`listInboxes` takes an optional `domain` filter; the shared domain matches the
+stored empty domain.
+
 Custom recipients require explicit approval after a DNS records API host check.
 The operator tool checks the live zone/account, deployed Worker capability and
 control database before writing, records the decision, and enables the domain

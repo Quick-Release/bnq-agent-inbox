@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "58448901ca72acd63eacdcc021fb465f9b6b2e0c84a2348f4daf222ca3898496";
+const CONTRACT_SHA256 = "e86a5a728865685268bd874add64c38ae7f3be49239acbe9d335727382d24589";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -25,6 +25,7 @@ const typeChecks: {
   context: Same<typeof Schemas.ProvisioningContextV1.Type, Contract.ProvisioningContextV1>;
   createInbox: Same<typeof Schemas.CreateInboxInputV1.Type, Contract.CreateInboxInputV1>;
   listInboxes: Same<typeof Schemas.ListInboxesInputV1.Type, Contract.ListInboxesInputV1>;
+  listMailDomains: Same<typeof Schemas.ListMailDomainsInputV1.Type, Contract.ListMailDomainsInputV1>;
   updateInbox: Same<typeof Schemas.UpdateInboxInputV1.Type, Contract.UpdateInboxInputV1>;
   isAddressAvailable: Same<typeof Schemas.IsAddressAvailableInputV1.Type, Contract.IsAddressAvailableInputV1>;
   inboxRef: Same<typeof Schemas.InboxRefInputV1.Type, Contract.InboxRefInputV1>;
@@ -50,7 +51,7 @@ const typeChecks: {
   actOutcomes: Same<Contract.ActOutcomeV1, "applied" | "no_op" | "replayed" | ActFailure["failure"] | PlanRefusal["failure"]>;
   agentStates: Same<Contract.AgentStateV1, AgentState>;
 } = {
-  context: true, createInbox: true, listInboxes: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
+  context: true, createInbox: true, listInboxes: true, listMailDomains: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
   findMessages: true, eraseMessages: true,
@@ -77,9 +78,10 @@ const examples: ReadonlyArray<{
   },
   {
     name: "listInboxes", schema: Schemas.ListInboxesInputV1,
-    value: { schemaVersion: 1, limit: 100, cursor: { createdAt: 0, inboxId: "i" }, includeDeleted: true },
-    optional: ["limit", "cursor", "includeDeleted"],
+    value: { schemaVersion: 1, limit: 100, cursor: { createdAt: 0, inboxId: "i" }, includeDeleted: true, domain: "example.com" },
+    optional: ["limit", "cursor", "includeDeleted", "domain"],
   },
+  { name: "listMailDomains", schema: Schemas.ListMailDomainsInputV1, value: { schemaVersion: 1 }, optional: [] },
   {
     name: "updateInbox", schema: Schemas.UpdateInboxInputV1,
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), purpose: "Invoices", retentionDays: 30 }, optional: ["retentionDays"],
@@ -223,6 +225,16 @@ describe("provisioning contract", () => {
     expect(erase({ schemaVersion: 1, inboxId, sender: `${"x".repeat(316)}@x.pt` })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, sender: "" })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, sender: "   " })).toBeUndefined();
+    const byDomain = (domain: string) => decode(Schemas.ListInboxesInputV1)({ schemaVersion: 1, domain });
+    const longDomain = (length: number) => `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(length - 192)}`;
+    expect(longDomain(253)).toHaveLength(253);
+    expect(byDomain(longDomain(253))).toBeDefined();
+    expect(byDomain(longDomain(254))).toBeUndefined();
+    // Upper case is accepted here and lower-cased by the method; the stored primary domain `''` is internal.
+    expect(byDomain("Example.COM")).toEqual({ schemaVersion: 1, domain: "Example.COM" });
+    for (const invalid of ["", "localhost", "example..com", "-example.com", "example.com.", "user@example.com", " example.com"]) {
+      expect(byDomain(invalid), JSON.stringify(invalid)).toBeUndefined();
+    }
   });
 
   it("checks ids against the contract's safe-id pattern and roles against its list", () => {
