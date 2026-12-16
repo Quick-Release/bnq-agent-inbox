@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MONITORS, perMinute } from "../alerts.ts";
+import { HEALTH_AUTH_FAILURE_LIMIT, MONITORS, perMinute } from "../alerts.ts";
 
 describe("perMinute (ADR 0011: Monitors compare per-minute rates)", () => {
   it("turns three events in a 5-minute window into the 0.6 a Monitor reads (spike 0007)", () => {
@@ -48,14 +48,34 @@ const monitor = (key: string) => {
 };
 
 describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
-  it("declares the Monitors of the spec, each once, within the account's limit of five", () => {
-    expect(MONITORS.map((m) => m.key)).toEqual([
-      "email-failures",
-      "ingest-trouble",
-      "heartbeat",
-      "auth-failures",
-      "provisioning-failures",
-    ]);
+  it("declares health beside the four Monitors it replaces, within the account's limit of five (#195)", () => {
+    expect(MONITORS.map((m) => m.key)).toEqual(["health", "email-failures", "ingest-trouble", "heartbeat", "provisioning-failures"]);
+  });
+
+  it("fires health when any condition holds: each in its own window, sorted by plain columns inside one 45-minute window", () => {
+    const last15 = "timestamp > NOW() - INTERVAL '15' MINUTE";
+    const heartbeat = "logType = 'cf-worker' AND invocationType = 'scheduled'";
+    const auth = "logType = 'cf-worker' AND invocationType = 'fetch'";
+    expect(monitor("health")).toEqual({
+      trigger: { type: "threshold", operator: ">", value: 0, window: "45m" },
+      query:
+        "SELECT " +
+        `countIf(NOT (${heartbeat}) AND NOT (${auth}) AND ${last15})` +
+        ` + if(countIf(${auth} AND ${last15}) >= ${HEALTH_AUTH_FAILURE_LIMIT}, 1, 0)` +
+        ` + if(countIf(${heartbeat}) = 0, 1, 0) AS value ` +
+        `FROM logs.workersLogs WHERE ${scope} AND (` +
+        "(logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error')" +
+        " OR attributes['event'] = 'dlq.recorded'" +
+        " OR (attributes['event'] = 'consume.stored' AND attributes['lagMs'] > 1800000)" +
+        " OR (logType = 'cf-worker-event' AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint'" +
+        " AND attributes['$workers.outcome'] != 'ok')" +
+        " OR attributes['event'] = 'agent_auth_failed' OR attributes['event'] = 'scheduled.completed')",
+    });
+  });
+
+  it("keeps health's auth threshold between the live-proof value and the old anomaly minimum", () => {
+    expect(HEALTH_AUTH_FAILURE_LIMIT).toBeGreaterThanOrEqual(1);
+    expect(HEALTH_AUTH_FAILURE_LIMIT).toBeLessThanOrEqual(50);
   });
 
   it("fires on any failed email() invocation in 15 minutes, from their invocation logs", () => {
@@ -81,13 +101,6 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     expect(monitor("heartbeat")).toEqual({
       trigger: { type: "threshold", operator: "<", value: 0.02, window: "45m" },
       query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'scheduled.completed'`,
-    });
-  });
-
-  it("fires on a spike of failed agent authentications, from 50 in 15 minutes against a 2-hour baseline", () => {
-    expect(monitor("auth-failures")).toEqual({
-      trigger: { type: "anomaly", direction: "spike", zScore: 3, window: "15m", baselineWindow: "2h", minimumThreshold: 50 },
-      query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'agent_auth_failed'`,
     });
   });
 
