@@ -109,7 +109,7 @@ Where a message's readable text came from: a `text/plain` part, text derived fro
 ## Delivery states
 
 **Delivered**:
-A message that passed its **inbox**'s **sender policy** and is visible to the inbox's agents.
+A message visible to the **inbox**'s agents: mail that passed the inbox's **sender policy**, or a **feed item** from one of its **feed subscriptions**.
 
 **Quarantined**:
 A stored message that failed the **sender policy**; agents never see it or its metadata. Each one carries a **quarantine reason**.
@@ -139,6 +139,19 @@ _Avoid_: Arrival order, received order
 **Probable duplicate**:
 A message whose content and originator headers match an earlier one in the same **inbox**; flagged, never dropped.
 _Avoid_: Duplicate (it may be a deliberate resend)
+
+## Feeds
+
+**Feed subscription**:
+One feed URL an **inbox** follows, added by its **organization** through Banquinha and never by an agent. It is the feed's only trust: its **feed items** skip the **sender policy**, but their content is still untrusted.
+_Avoid_: Subscription (alone), RSS, follow
+
+**Feed item**:
+One entry of a subscribed feed (an RSS item, an Atom entry or a JSON Feed item), **delivered** to the **inbox** as a message of its own; only entries that appear after the **feed subscription** was added arrive.
+_Avoid_: Post, article, entry
+
+**Feed subscription status**:
+Where a **feed subscription** stands: `active` (fetched on schedule), `failing` (recent fetches failed; still retried), `disabled` (failed too long; no longer fetched), `gone` (the publisher removed the feed) or `moved` (the feed moved permanently to another host; paused until Banquinha adds the new URL as a new subscription).
 
 ## Limits
 

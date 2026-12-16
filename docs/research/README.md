@@ -152,7 +152,7 @@ specs build on it rather than starting over.
 | 8 | Agent actions and decisions | 07 | **done** 2026-12-04 | [Research note](agent-actions-and-decisions.md); spike 0006; ADR 0006 updated |
 | 9 | MCP interface | 10 | **done** 2026-12-04 | [Research note](mcp-interface.md); spike 0006; ADRs 0003, 0006 updated |
 | 10 | Audit log and observability | 13 | **done** 2026-12-08 | [Research note](audit-and-observability.md); [spike 0007](../spikes/0007-observability-on-the-platform.md) |
-| 11 | RSS, Atom and JSON Feed subscriptions as inbox messages | new (03, 06, 11) | **done** 2026-12-16 (reading only; owner questions open) | [Research note](rss-feed-subscriptions.md); spike for parsing in workerd and `fetch()` to private addresses proposed, not run |
+| 11 | RSS, Atom and JSON Feed subscriptions as inbox messages | new (03, 06, 11) | **done** 2026-12-16; grilled the same day (ADRs 0014, 0015) | [Research note](rss-feed-subscriptions.md); spike for parsing in workerd and `fetch()` to private addresses next |
 
 ## Features
 
@@ -190,6 +190,8 @@ specs build on it rather than starting over.
 | [0010](../adr/0010-data-protection-retention-and-erasure.md) | Data protection: roles, retention, erasure, residency | accepted as design basis (Operations unit); lawyer/DPO points open |
 | [0011](../adr/0011-observability-logs-and-alerts.md) | Closed log events, platform datasets, alerts as code | accepted (Operations unit) |
 | [0012](../adr/0012-operator-deploys-and-remote-state.md) | Operator deploys with per-deploy tokens; Alchemy state in our account | accepted (Operations unit) |
+| [0014](../adr/0014-feed-items-as-a-second-message-source.md) | Feed items are a second message source, trusted by subscription | accepted (step 11 grilling) |
+| [0015](../adr/0015-inbox-schema-migrations-on-first-use.md) | Inbox DOs run pending schema migrations on first use (changes ADR 0005) | accepted (step 11 grilling) |
 
 ## Spikes and research notes
 
@@ -212,7 +214,7 @@ specs build on it rather than starting over.
 | [mcp-interface.md](mcp-interface.md) | Step 9: claude.ai custom connectors accept a static bearer (ChatGPT does not), stateless MCP 2026-07-28 plus the 2025 lane, our own auth gate before `createMcpHandler`, host and CORS options, Effect Schema adapters, tool surface and errors | done |
 | [audit-and-observability.md](audit-and-observability.md) | Step 10: what was recorded and who could read it before the Operations unit (nobody read the audits), act audit access through provisioning RPCs, Workers Issues and Monitors for alerts, what logs may carry, metrics and their cost, go-live list | done (spike 0007 answered the open items) |
 | [mail-domain-listing.md](mail-domain-listing.md) | Read-only `listMailDomains` and a `domain` filter on `listInboxes` (#191): storage and enforcement of custom domains, contract compatibility and deploy order, Banquinha's port, fake and dashboard work | done (implemented in #191's PR) |
-| [rss-feed-subscriptions.md](rss-feed-subscriptions.md) | Step 11: feed items as a second message source (not synthesized mail, which the sender policy would quarantine), subscriptions in D1 polled by the cron through a queue, conditional GET and status handling, SSRF validation, `feedsmith`/`fast-xml-parser` with entities off, no backfill, agents cannot subscribe; inbox DO migrations only at creation; external RSS-to-email as the zero-code option | done (owner questions open; not ticketed) |
+| [rss-feed-subscriptions.md](rss-feed-subscriptions.md) | Step 11: feed items as a second message source (not synthesized mail, which the sender policy would quarantine), subscriptions in D1 polled by the cron through a queue, conditional GET and status handling, SSRF validation, `feedsmith`/`fast-xml-parser` with entities off, no backfill, agents cannot subscribe; inbox DO migrations only at creation; external RSS-to-email as the zero-code option | done; grilled 2026-12-16 (not ticketed) |
 | [cloudflare-agentic-inbox.md](cloudflare-agentic-inbox.md) | Cloudflare's `agentic-inbox` project | done (corrections noted at top) |
 | [cloudflare-skills-vs-agentic-inbox.md](cloudflare-skills-vs-agentic-inbox.md) | Cloudflare skills vs `agentic-inbox` patterns | done (corrections noted at top) |
 
@@ -480,6 +482,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-15 | #191 implemented from [mail-domain-listing.md](mail-domain-listing.md): read-only `listMailDomains` (a plain read for every role; the organization's custom domains with `enabled`, `verifiedAt` and each approved recipient as `available`, `in_use` or `tombstoned`, inbox id only once provisioned; no zone id, no shared domain, no cursor) and an optional `domain` filter on `listInboxes` (lower-cased; the shared domain matches the stored `''`; `''` refused). Contract hash moved; needs the `contract-change` label. ADR 0013 amended, glossary gains **Approved recipient**. The owner's open questions were taken as defaults and listed in the PR. No Agent API or MCP change; no deploy | (this PR) |
 | 2026-12-16 | #192 merged (`b614bcb`, `contract-change` label added on the owner's instruction) and deployed from it: `skeleton` at 05:17 UTC (plan: the Worker only) and `production` at 05:20 UTC from the clean, CI-passed `main` checkout (plan: the Worker and an in-place update of the five Monitors, whose queries `alerts-check.mjs validate production` passed first; `alerts.ts` unchanged since the first production deploy). Both agent hostnames answer 401 without a credential. Both deploy tokens revoked. Banquinha's dashboard view (Quick-Release/banquinha#118) syncs the contract next | (this commit) |
 | 2026-12-16 | Step 11 reading: [rss-feed-subscriptions.md](rss-feed-subscriptions.md). Feed items as a `feed_item` message source beside mail (synthesized RFC 5322 rejected: no Cloudflare `Authentication-Results`, so `auth_unavailable`), subscriptions set by Banquinha only, polled from the `*/15` cron through a queue, SSRF checks ours, no backfill; inbox DO migrations reach only new inboxes, an ADR 0005 question. Nine owner questions; no ADR, spec or issue | (this commit) |
+| 2026-12-16 | Step 11 grilled. Built, not deferred. Glossary gains **Feed subscription**, **Feed item**, **Feed subscription status**; **Delivered** widened to feed items. ADR 0014 (feed items as `source: "feed_item"`, trust by Banquinha-only subscription, `trust` literal unchanged, no backfill, URL-only check on add, cross-host 301 pauses as `moved`, items kept on removal, erasure by id only, limits) and ADR 0015 (provisioned inbox DOs apply pending migrations on first use; ADR 0005 amended). Next: spike, then `/to-spec` | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

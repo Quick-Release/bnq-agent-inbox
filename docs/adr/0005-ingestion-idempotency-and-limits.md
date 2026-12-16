@@ -222,7 +222,9 @@ provisioned again, so a new owner never receives a previous owner's mail.
   marker is missing or says the inbox is being deleted. Without it, any stray
   call after `deleteAll()` recreated an empty, working inbox (spike 0005,
   question 10). The marker moves one way: not provisioned, provisioned,
-  deleting.
+  deleting. (Amended 2026-12-16, ADR 0015: a provisioned inbox also applies
+  pending migrations on its first call after a deploy; the marker still
+  gates it.)
 - **Deleting an inbox** (a Workflow in the EU jurisdiction, instance id = the
   inbox id, so a repeated delete cannot start a second run):
   1. `deleteInbox`, in one D1 batch: status `deleted` and `deleted_at`, the
