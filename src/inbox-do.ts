@@ -324,7 +324,7 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     // The normalised item link (`normalisedFeedLink`): a later feed item with the same one is a probable duplicate.
     yield* sql`ALTER TABLE messages ADD COLUMN feed_item_link TEXT`;
     yield* sql`CREATE INDEX messages_feed_item_link ON messages(feed_item_link) WHERE feed_item_link IS NOT NULL`;
-    // Feed items delivered per subscription per UTC day, for the daily cap; only today's row is kept.
+    // Feed items delivered per subscription on its latest UTC day with a delivery, for the daily cap: one row per subscription.
     yield* sql`CREATE TABLE feed_daily_deliveries (
       subscription_id TEXT PRIMARY KEY,
       day TEXT NOT NULL,
@@ -1515,12 +1515,12 @@ export class InboxDO extends DurableObject<Env> {
     }));
     let stored = 0;
     let overCap = 0;
-    const seen = (key: string) => Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
-      return row !== undefined;
-    });
     for (const input of baseline ? [] : batch.items) {
+      const seen = (key: string) => Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
+        return row !== undefined;
+      });
       if (await this.#run(seen(input.key))) continue;
       if (stored >= batch.caps.perFetch || await this.#run(deliveredToday(subscriptionId, Date.now())) >= batch.caps.perDay) {
         overCap++;
@@ -1531,7 +1531,7 @@ export class InboxDO extends DurableObject<Env> {
       const r2Key = feedItemObjectKey(batch.inboxId, id);
       const json = JSON.stringify(input.item);
       await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
-      const inserted = await this.#run(Effect.gen(function* () {
+      const outcome = await this.#run(Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(Effect.gen(function* () {
           if (yield* seen(input.key)) return "seen" as const;
@@ -1573,9 +1573,9 @@ export class InboxDO extends DurableObject<Env> {
           return "stored" as const;
         }));
       }));
-      if (inserted === "stored") stored++;
+      if (outcome === "stored") stored++;
       else {
-        if (inserted === "over_cap") overCap++;
+        if (outcome === "over_cap") overCap++;
         await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
       }
     }

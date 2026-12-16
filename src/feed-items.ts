@@ -23,7 +23,7 @@ export interface FeedEnclosure {
   readonly size: number | null;
 }
 
-/** At most this many enclosures are kept per item: a podcast entry has one. */
+/** At most this many enclosures are kept per feed item: a podcast episode has one. */
 export const MAX_ENCLOSURES_PER_ITEM = 20;
 
 /** One feed entry, normalised. Stored as is, as JSON, under the feed item's R2 prefix. */

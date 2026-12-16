@@ -169,7 +169,10 @@ export interface LogEvents {
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
   // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
-  /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
+  /**
+   * A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch),
+   * `itemsOverCap` the new items held back by the per-fetch or per-day item cap.
+   */
   "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number; readonly itemsOverCap: number }>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
