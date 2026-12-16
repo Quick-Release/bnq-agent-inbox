@@ -60,7 +60,7 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
       trigger: { type: "threshold", operator: ">", value: 0, window: "45m" },
       query:
         "SELECT " +
-        `countIf(NOT (${heartbeat}) AND NOT (${auth}) AND ${last15})` +
+        `SUM(if(NOT (${heartbeat}) AND NOT (${auth}) AND ${last15}, 1, 0))` +
         ` + if(countIf(${auth} AND ${last15}) >= ${HEALTH_AUTH_FAILURE_LIMIT}, 1, 0)` +
         ` + if(countIf(${heartbeat}) = 0, 1, 0) AS value ` +
         `FROM logs.workersLogs WHERE ${scope} AND (` +
