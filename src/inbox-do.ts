@@ -60,13 +60,15 @@ const QUARANTINE_CLEANUP_BATCH_SIZE = 50;
 const QUARANTINE_CLEANUP_NEXT_BATCH_MS = 1_000;
 
 /**
- * No inbox Durable Object has been deployed yet, so the schema lives in one
- * initial migration, edited in place until the first deploy; after that,
- * never edit `1_init`: add numbered migrations.
+ * The inbox schema, as numbered migrations. `1_init` is deployed: never edit
+ * a migration once deployed; add the next number.
  *
- * Migrations run only in `initialise()`, never in the constructor (ADR 0005).
+ * Migrations run in `initialise()` and, on a provisioned inbox, before the
+ * first call after a deploy (ADR 0015); never in the constructor, so a stray
+ * call to an unprovisioned id creates no schema (ADR 0005). Mutable only for
+ * the tests' older-schema seam (`test/inbox-schema-helpers.ts`).
  */
-const migrations = SqliteMigrator.fromRecord({
+export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>> = {
   "1_init": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     // The provisioned marker (ADR 0005): one row, written by `initialise()`
@@ -282,7 +284,11 @@ const migrations = SqliteMigrator.fromRecord({
     // Queries must include `state = 'delivered'` and `version > 0` literally.
     yield* sql`CREATE INDEX messages_delivered_changed ON messages(version) WHERE state = 'delivered' AND version > 0`;
   }),
-});
+};
+
+/** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
+const latestMigration = (): number =>
+  Math.max(0, ...Object.keys(inboxMigrations).map((key) => Number(/^(\d+)_/.exec(key)?.[1] ?? 0)));
 
 interface MessageHeaders {
   readonly from_header: string | null;
@@ -326,9 +332,9 @@ export interface MaintenanceResult {
 }
 
 /**
- * Key-value storage, not a table: migrations run only in `initialise()`
- * (ADR 0005), so a new numbered migration would never reach an inbox that
- * already exists, while key-value storage needs none.
+ * Key-value storage, not a table: chosen when migrations ran only in
+ * `initialise()` (ADR 0005), before ADR 0015 made them reach existing
+ * inboxes; key-value storage needs none.
  */
 const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
 /** The readers of the unrecorded ids: their access records went with the messages. */
@@ -1029,10 +1035,14 @@ export const isInboxRefusal = (error: unknown, codes: ReadonlyArray<InboxRefusal
 export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
 
 export class InboxDO extends DurableObject<Env> {
-  // Only the SQL client: migrations run in `initialise()`, so a stray call to
-  // an id that was never provisioned (or was purged) creates no schema.
-  // Rebuilt by `purge()`, the only state this object keeps in memory.
+  // Only the SQL client: migrations run in `initialise()` and on a provisioned
+  // inbox's first call (ADR 0015), so a stray call to an id that was never
+  // provisioned (or was purged) creates no schema. Rebuilt by `purge()`.
   private runtime;
+  /** The newest migration this instance knows the schema has; 0 until it checks. Reset by `purge()`. */
+  #migratedThrough = 0;
+  /** The migration run in progress, which concurrent calls wait for. */
+  #migrating: Promise<void> | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -1074,9 +1084,28 @@ export class InboxDO extends DurableObject<Env> {
     if (state === "deleting") throw refusal("inbox_deleting", "inbox is being deleted");
   }
 
-  #run<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
+  /**
+   * Gates every call but the lifecycle ones: refuses unless provisioned, then
+   * applies any pending migrations before the call is served (ADR 0015).
+   */
+  async #ready(): Promise<void> {
     this.#assertProvisioned();
-    return this.runtime.runPromise(effect);
+    if (this.#migratedThrough >= latestMigration()) return;
+    // One run at a time; calls that arrive meanwhile are held by
+    // blockConcurrencyWhile, and calls already in flight wait on the promise.
+    this.#migrating ??= this.ctx.blockConcurrencyWhile(async () => {
+      const latest = latestMigration();
+      await this.runtime.runPromise(SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(inboxMigrations) }));
+      this.#migratedThrough = latest;
+    }).finally(() => {
+      this.#migrating = undefined;
+    });
+    await this.#migrating;
+  }
+
+  async #run<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
+    await this.#ready();
+    return await this.runtime.runPromise(effect);
   }
 
   /**
@@ -1088,16 +1117,22 @@ export class InboxDO extends DurableObject<Env> {
    */
   async initialise(policyMode?: PolicyMode): Promise<void> {
     this.#assertEu();
+    // A deleting inbox stays as it is: not migrated, not provisioned again.
+    if (this.#state() === "deleting") return;
     // The migrations yield between statements; hold other calls until the marker is written.
-    await this.ctx.blockConcurrencyWhile(() => this.runtime.runPromise(Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* SqliteMigrator.run({ loader: migrations });
-      yield* sql.withTransaction(Effect.gen(function* () {
-        const marked = yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at)
-          VALUES (1, 'provisioned', ${Date.now()}) RETURNING id`;
-        if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const latest = latestMigration();
+      await this.runtime.runPromise(Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* SqliteMigrator.run({ loader: SqliteMigrator.fromRecord(inboxMigrations) });
+        yield* sql.withTransaction(Effect.gen(function* () {
+          const marked = yield* sql`INSERT OR IGNORE INTO provisioning_marker (id, state, provisioned_at)
+            VALUES (1, 'provisioned', ${Date.now()}) RETURNING id`;
+          if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
+        }));
       }));
-    })));
+      this.#migratedThrough = latest;
+    });
   }
 
   /** First step of a deletion (ADR 0005): from here on the inbox refuses ingestion and policy writes. */
@@ -1129,6 +1164,7 @@ export class InboxDO extends DurableObject<Env> {
       // The SQL client outlives the storage; start it afresh.
       const stale = this.runtime;
       this.runtime = InboxDO.#sqlRuntime(this.ctx);
+      this.#migratedThrough = 0;
       await stale.dispose();
     });
   }
@@ -1728,8 +1764,8 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /** The erasure ledger now holds these ids and allowlist-history entries. */
-  erasuresRecorded(ids: ReadonlyArray<string>, policyEntries: ReadonlyArray<PolicyEntryRef> = []): void {
-    this.#assertProvisioned();
+  async erasuresRecorded(ids: ReadonlyArray<string>, policyEntries: ReadonlyArray<PolicyEntryRef> = []): Promise<void> {
+    await this.#ready();
     const kv = this.ctx.storage.kv;
     /** Keeps only the values under `key` that `keep` accepts; no key once none is left. */
     const keepUnrecorded = <T>(key: string, keep: (value: T) => boolean) => {
