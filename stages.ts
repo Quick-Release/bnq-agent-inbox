@@ -127,6 +127,9 @@ const DEPLOY_TOKENS = {
   },
 } as const satisfies Record<StageName, DeployTokenPermissions>;
 
+/** Every stage's mail domain and agent hostname: hosts a feed URL may never name (ADR 0014). */
+export const STAGE_HOSTNAMES: ReadonlyArray<string> = Object.values(STAGES).flatMap((row) => [row.mailDomain, row.agentHostname]);
+
 export const deployTokenPermissions = (stage: StageName): DeployTokenPermissions => DEPLOY_TOKENS[stage];
 
 const isStageName = (stage: string): stage is StageName => (STAGE_NAMES as ReadonlyArray<string>).includes(stage);

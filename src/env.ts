@@ -75,6 +75,14 @@ export interface IdentityLimits {
   readonly lastUsedWriteIntervalSeconds: number;
 }
 
+/** Feed subscriptions (ADR 0014). */
+export interface FeedLimits {
+  /** Subscriptions per inbox. */
+  readonly subscriptionsPerInbox: number;
+  /** A feed URL's length, as given and once normalised. */
+  readonly urlMaxLength: number;
+}
+
 /** Agent acts (spec #36): one service-wide default for every inbox. */
 export interface AgentActionLimits {
   /** Exact budget of applied acts per principal per inbox per UTC day; replays, no-ops and failures spend none. */
@@ -110,6 +118,7 @@ export interface Env {
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
   readonly RETENTION_LIMITS: RetentionLimits;
+  readonly FEED_LIMITS: FeedLimits;
   /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
   readonly MAIL_ZONE_ID: string;
   /**

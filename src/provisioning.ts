@@ -71,6 +71,11 @@ import {
   type FoundMessagesPageV1,
   type EraseMessagesInputV1,
   type ErasedMessagesV1,
+  type AddFeedSubscriptionInputV1,
+  type FeedSubscriptionListV1,
+  type FeedSubscriptionRefInputV1,
+  type FeedSubscriptionResultV1,
+  type FeedSubscriptionV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
   type ProvisioningContextV1,
@@ -88,6 +93,10 @@ import {
 } from "./control.ts";
 import type { Env, RetentionLimits } from "./env.ts";
 import { recordErasures } from "./erasure-ledger.ts";
+import {
+  addSubscription, customMailDomains, inboxSubscriptions, removeSubscription, subscriptionByRequest, subscriptionOf, type FeedSubscriptionRow,
+} from "./feed-subscriptions.ts";
+import { checkFeedUrl, urlWithoutQuery, type FeedUrlRefusal } from "./feed-url.ts";
 import type { PolicyEntryRef } from "./inbox-erasure.ts";
 import { hostLookup, HostLookupFailed } from "./host-lookup.ts";
 import { purgeInboxObject, startInboxDeletion } from "./inbox-deletion.ts";
@@ -122,6 +131,8 @@ import {
   ListQuarantineInputV1 as ListQuarantineInput,
   FindMessagesInputV1 as FindMessagesInput,
   EraseMessagesInputV1 as EraseMessagesInput,
+  AddFeedSubscriptionInputV1 as AddFeedSubscriptionInput,
+  FeedSubscriptionRefInputV1 as FeedSubscriptionRefInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
@@ -132,6 +143,7 @@ import { SWEEP_LOOKBACK_MS } from "./reconcile.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 import { newToken, tokenHash } from "./token.ts";
 import { DAY_MS } from "./time.ts";
+import { STAGE_HOSTNAMES } from "../stages.ts";
 
 const DEFAULT_QUARANTINE_PAGE = 50;
 /** The default page of every listing: inboxes, principals, credentials and grants. */
@@ -173,6 +185,20 @@ const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum nu
 
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
+
+const FEED_URL_MESSAGES: Record<FeedUrlRefusal, string> = {
+  malformed: "feed URL is not a valid URL",
+  length: "feed URL is too long",
+  scheme: "feed URL must use https",
+  userinfo: "feed URL may not hold a user name or password",
+  port: "feed URL must use the default port",
+  ip_address: "feed URL must name a host, not an IP address",
+  host: "feed URL host must be a DNS name with at least one dot",
+  local_host: "feed URL host is a local name",
+  own_domain: "feed URL host is one of this service's own domains",
+};
+const FEED_ALREADY_FOLLOWED = fail("invalid_input", "the inbox already follows this feed URL");
+const INBOX_NOT_ACTIVE = fail("invalid_state", "inbox is not active");
 
 /** What a method tells the audit about its call; set as the call learns it. */
 interface AuditNote {
@@ -1078,7 +1104,116 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       };
     });
   }
+
+  /**
+   * Checks the URL and stores the subscription, due for its first fetch at
+   * once; nothing is fetched here (ADR 0014). Idempotent per (organization,
+   * `requestId`): the lookup comes first, so a retry gets the first call's
+   * subscription whatever its input. The audit holds the URL without its
+   * query, which may carry a token.
+   */
+  addFeedSubscription(ctx: ProvisioningContextV1, input: AddFeedSubscriptionInputV1): Promise<ProvisioningResult<FeedSubscriptionResultV1>> {
+    return this.#call("addFeedSubscription", ctx, input, decodeStrict(AddFeedSubscriptionInput), async ({ ctx, input, note, auditRow }) => {
+      const given = urlWithoutQuery(input.url);
+      note.target = { type: "inbox", id: input.inboxId };
+      note.details = { inboxId: input.inboxId, ...given ?? { urlLength: input.url.length } };
+
+      const earlier = await this.#control(subscriptionByRequest(ctx.organizationId, ctx.requestId));
+      if (earlier) return addedFeed(earlier, note, true);
+
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      if (!row) return NOT_FOUND;
+      if (row.status !== "active") return row.status === "deleted" ? INBOX_DELETED : INBOX_NOT_ACTIVE;
+      const checked = checkFeedUrl(input.url, await this.#ownHosts(), this.env.FEED_LIMITS.urlMaxLength);
+      if (!checked.ok) {
+        note.details = { ...note.details, refused: checked.refused };
+        return fail("invalid_input", FEED_URL_MESSAGES[checked.refused]);
+      }
+
+      const id = crypto.randomUUID();
+      const now = Date.now();
+      note.target = feedTarget(row.id, id);
+      note.details = { inboxId: row.id, ...urlWithoutQuery(checked.url) };
+      const limit = this.env.FEED_LIMITS.subscriptionsPerInbox;
+      const { created, subscription, refusal } = await this.#control(addSubscription({
+        id, organizationId: ctx.organizationId, inboxId: row.id, url: checked.url, createdBy: ctx.actorUserId, requestId: ctx.requestId, now, limit,
+      }, auditRow("ok", now)));
+      if (subscription) {
+        if (created) note.recorded = true;
+        // Lost a race with a concurrent retry of the same request: same answer as a retry.
+        return addedFeed(subscription, note, !created);
+      }
+      note.target = { type: "inbox", id: row.id };
+      switch (refusal) {
+        case "inbox_not_active": return INBOX_NOT_ACTIVE;
+        case "duplicate": return FEED_ALREADY_FOLLOWED;
+        case "limit": return fail("limit_reached", `inbox has the maximum of ${limit} feed subscriptions`);
+        default: return fail("unavailable", "temporarily unavailable; retry");
+      }
+    });
+  }
+
+  /** Lower-case hosts no feed URL may name: every stage's, this stage's and every custom mail domain. */
+  async #ownHosts(): Promise<ReadonlySet<string>> {
+    const hosts = [...STAGE_HOSTNAMES, this.env.MAIL_DOMAIN, this.env.AGENT_HOSTNAME, ...await this.#control(customMailDomains)];
+    return new Set(hosts.map((host) => host.toLowerCase().replace(/\.$/, "")));
+  }
+
+  /** Open to every role: URLs and statuses, no feed content. */
+  listFeedSubscriptions(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<FeedSubscriptionListV1>> {
+    return this.#call("listFeedSubscriptions", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note }) => {
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      if (!row) return NOT_FOUND;
+      if (row.status === "deleted") return INBOX_DELETED;
+      const rows = await this.#control(inboxSubscriptions(row.id));
+      note.details = { subscriptions: rows.length };
+      return { ok: true, subscriptions: rows.map(feedSubscriptionView) };
+    });
+  }
+
+  /**
+   * Repeatable, as `removeGrant`: a subscription that is not on the inbox
+   * (removed already, or never there) is `ok` and changes nothing. Items
+   * already delivered stay in the inbox until their retention period ends.
+   */
+  removeFeedSubscription(ctx: ProvisioningContextV1, input: FeedSubscriptionRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("removeFeedSubscription", ctx, input, decodeStrict(FeedSubscriptionRefInput), async ({ ctx, input, note, auditRow }) => {
+      const row = await this.#ownedInboxRow(ctx, input.inboxId, note);
+      if (!row) return NOT_FOUND;
+      note.details = { inboxId: row.id, removed: false };
+      const subscription = await this.#control(subscriptionOf(row.id, input.subscriptionId));
+      if (!subscription) return { ok: true };
+      note.target = feedTarget(row.id, subscription.id);
+      const shown = urlWithoutQuery(subscription.url);
+      note.details = { inboxId: row.id, ...shown, removed: true };
+      if (await this.#control(removeSubscription(row.id, subscription.id, auditRow("ok", Date.now())))) note.recorded = true;
+      else note.details = { inboxId: row.id, ...shown, removed: false };
+      return { ok: true };
+    });
+  }
 }
+
+/** `inboxId/subscriptionId`: `/` is not allowed in ids, so the pair reads back unambiguously. */
+const feedTarget = (inboxId: string, subscriptionId: string) => ({ type: "feed_subscription", id: `${inboxId}/${subscriptionId}` });
+
+/** The answer to an add that stored the subscription or found an earlier call's, with the audit note to match. */
+const addedFeed = (row: FeedSubscriptionRow, note: AuditNote, retry: boolean): ProvisioningResult<FeedSubscriptionResultV1> => {
+  note.target = feedTarget(row.inbox_id, row.id);
+  note.details = { inboxId: row.inbox_id, ...urlWithoutQuery(row.url), ...retry ? { retry: true } : {} };
+  return { ok: true, subscription: feedSubscriptionView(row) };
+};
+
+const feedSubscriptionView = (row: FeedSubscriptionRow): FeedSubscriptionV1 => ({
+  subscriptionId: row.id,
+  inboxId: row.inbox_id,
+  url: row.url,
+  status: row.status,
+  lastFetchedAt: row.last_fetched_at,
+  lastSuccessAt: row.last_success_at,
+  lastError: row.last_error,
+  ...row.status === "moved" && row.moved_to !== null ? { movedTo: row.moved_to } : {},
+  createdAt: row.created_at,
+});
 
 /** `/` is not allowed in ids, so the pair reads back unambiguously. */
 const grantTarget = (principalId: string, inboxId: string) => ({ type: "grant", id: `${principalId}/${inboxId}` });
