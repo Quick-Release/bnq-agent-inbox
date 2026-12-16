@@ -119,16 +119,17 @@ export const MONITORS: ReadonlyArray<Monitor> = [
   },
   {
     key: "ingest-trouble",
-    description: "Accepted mail went to the dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
-    // Two signals in one Monitor: the account allows 5 Monitors (first
+    description:
+      "Accepted mail or a feed fetch went to a dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
+    // Three signals in one Monitor: the account allows 5 Monitors (first
     // deploy, 2026-12-09). Our own events, because the queue dataset never
-    // drove a Monitor: the dead-letter consumer's `dlq.recorded`, and the lag
-    // `consume.stored` carries. A consumer that reads nothing logs neither;
+    // drove a Monitor: the dead-letter consumers' `dlq.recorded` and
+    // `feed.dlq-recorded` (ADR 0014), and the lag `consume.stored` carries. A consumer that reads nothing logs neither;
     // see feature 13, "Known limit".
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>
       `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND (` +
-      "attributes['event'] = 'dlq.recorded' OR " +
+      "attributes['event'] = 'dlq.recorded' OR attributes['event'] = 'feed.dlq-recorded' OR " +
       `(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > ${INGEST_LAG_LIMIT_MS}))`,
   },
   {

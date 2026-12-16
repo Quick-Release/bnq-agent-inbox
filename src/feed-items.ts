@@ -235,12 +235,21 @@ export const parseFeedItems = async (body: string, feedUrl: string): Promise<Par
 };
 
 /**
- * An item link as compared for probable duplicates: the absolute link
- * without its fragment. Null when the item has no link.
+ * An item link as compared for probable duplicates: the absolute link with
+ * `http:` read as `https:`, without its `utm_*` parameters (any case) and
+ * without its fragment. The query is always re-serialised, so two links that
+ * differ only in how they encode the same parameters compare equal. Null when
+ * the item has no link.
  */
 export const normalisedFeedLink = (link: string | null): string | null => {
   if (link === null || !URL.canParse(link)) return null;
   const url = new URL(link);
+  if (url.protocol === "http:") url.protocol = "https:";
+  const params = new URLSearchParams(url.search);
+  for (const name of [...params.keys()]) {
+    if (name.toLowerCase().startsWith("utm_")) params.delete(name);
+  }
+  url.search = params.toString();
   url.hash = "";
   return url.href;
 };

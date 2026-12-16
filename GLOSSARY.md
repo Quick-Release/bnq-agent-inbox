@@ -137,7 +137,7 @@ The order in which mail became **delivered** in one **inbox**, counting **releas
 _Avoid_: Arrival order, received order
 
 **Probable duplicate**:
-A message whose content and originator headers match an earlier one in the same **inbox**, or a **feed item** whose link (without its fragment) matches an earlier feed item's; flagged, never dropped.
+A message whose content and originator headers match an earlier one in the same **inbox**, or a **feed item** whose link matches an earlier feed item's, read with `http` as `https` and without `utm_*` parameters or fragment; flagged, never dropped.
 _Avoid_: Duplicate (it may be a deliberate resend)
 
 ## Feeds

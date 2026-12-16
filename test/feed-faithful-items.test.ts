@@ -112,6 +112,24 @@ describe("probable duplicates", () => {
     expect(republished?.feed?.item_url?.value).toBe(new URL("/2026/12/walrus#top", setup.url).href);
   });
 
+  it("reads an http link as https and ignores utm_ parameters, keeping the other query parameters", async () => {
+    const setup = await subscribedInbox();
+    const post = { guid: "p", title: "Walrus", link: "https://news.example.net/walrus?id=7", html: "<p>Walrus</p>" };
+    await baselineThen(setup, RSS, rssFeed("Blog", []), rssFeed("Blog", [post]));
+    const tracked = { ...post, guid: "p-tracked", link: "http://news.example.net/walrus?utm_source=rss&id=7&UTM_Medium=feed" };
+    const otherId = { ...post, guid: "p-other", link: "https://news.example.net/walrus?id=8&utm_source=rss" };
+    await fetchFeedNow(setup, RSS, rssFeed("Blog", [otherId, tracked, post]));
+
+    const all = await readAll(setup.reader.token, setup.inbox.id);
+    const byLink = (link: string) => all.find((m) => m.feed?.item_url?.value === link);
+    const [original, republished, other] = [byLink(post.link), byLink(tracked.link), byLink(otherId.link)];
+    expect(all).toHaveLength(3);
+    expect(republished?.duplicate_of).toBe(original?.id);
+    // The link as the feed gave it: only the comparison ignores scheme and utm_.
+    expect(republished?.feed?.item_url?.value).toBe(tracked.link);
+    expect(other?.duplicate_of).toBeNull();
+  });
+
   it("flags a post that another subscription of the inbox already delivered", async () => {
     const first = await subscribedInbox();
     const url = `${first.url}?second`;

@@ -35,8 +35,8 @@ Declared in `alchemy.run.ts`, all e-mailed to the stage's `ALERT_EMAIL`
 automation after 1 occurrence on the stage's Worker; on a stage whose
 `monitors` flag is on (`stages.ts`), the five Monitors of `alerts.ts`
 (`stageMonitors`), whose thresholds come from `perMinute`. The account
-allows 5 Monitors, so dead letters and ingest lag share one
-(`ingest-trouble`); the e-mail does not say which of the two fired. The
+allows 5 Monitors, so dead letters (mail and feed fetches) and ingest lag
+share one (`ingest-trouble`); the e-mail does not say which fired. The
 deploy token needs **Notifications Write** for the policies and Monitors and
 **Workers Observability Write** for the automation (`stages.ts`).
 
@@ -102,7 +102,7 @@ Logs too:
   `email-failures` counts `email()` invocations with `level = 'error'`. The SQL API lets a query compare attributes in
   `WHERE` or group by them, but not aggregate them (`countIf(attributes[…])`
   is refused).
-- **`ingest-trouble`** counts our `dlq.recorded` events, and `consume.stored`
+- **`ingest-trouble`** counts our `dlq.recorded` and `feed.dlq-recorded` events, and `consume.stored`
   events whose `lagMs` exceeds 30 minutes. `lagMs` is a number in the
   attributes.
 

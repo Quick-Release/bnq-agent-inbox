@@ -81,6 +81,13 @@ tickets #196–#202 and #204.)
   agent hosts and custom mail domains, not their subdomains. Besides
   `localhost`, names under `.localhost`, `.local`, `.internal` and `.arpa` are
   refused as local names.
+- **Probable duplicates compare a normalised link**: `http:` read as
+  `https:`, `utm_*` parameters (any case) and the fragment dropped, the rest of
+  the query kept. The item keeps its link as the feed gave it.
+- **Feed dead letters alert through `ingest-trouble`.** The account is at its
+  5-Monitor limit, so the existing Monitor also counts `feed.dlq-recorded`
+  and e-mails the stage's alert addresses; the event is at error level, so
+  Workers Issues e-mails it too.
 
 ## Considered options
 

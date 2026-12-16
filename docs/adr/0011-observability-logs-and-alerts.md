@@ -84,7 +84,8 @@ datasets for invocations, queues and Durable Objects.
     2. dead-letter writes `> 0` in 15 m and
     3. queue lag over 30 m. Amended (first deploy, 2026-12-09): the account
        allows 5 Monitors, so these two are one Monitor (`ingest-trouble`),
-       counting either;
+       counting either. Amended (ADR 0014): it also counts the feed-fetch
+       dead-letter queue's `feed.dlq-recorded`;
     4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
     5. anomaly on `agent_auth_failed`, with a minimum of 50 failures in the
        15 m window (amended in #72: the minimum compares the window's count,
