@@ -110,7 +110,7 @@ describe("an inbox over its storage quota", () => {
     await consumeFeed({ subscriptionId, inboxId: inbox.id }, small);
     expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
     expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
-      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 0, itemsPostponed: 2 }]);
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 0, itemsPostponed: 2, itemsOverCap: 0 }]);
 
     // Space frees: the next run clears the quota state and the subscription is due, so both items arrive.
     await eraseIds(org, inbox.id, mail.slice(1));
@@ -133,11 +133,61 @@ describe("an inbox that fills up during a fetch", () => {
     await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, small);
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post", "Newest post"]);
     expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
-      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 2, itemsPostponed: 1 }]);
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 2, itemsPostponed: 1, itemsOverCap: 0 }]);
 
     await eraseIds(org, inbox.id, [mail]);
     await cronAndFetch(subscriptionId, at + 2 * HOUR_MS + 2 * 60_000, small);
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newer post", "Newest post"]);
+  });
+});
+
+describe("validators when new items are held back", () => {
+  const VALIDATED = { ...RSS_HEADERS, etag: '"v2"', "last-modified": "Wed, 16 Dec 2026 10:00:00 GMT" };
+  /** The conditional headers each fetch of the feed sent, in order. */
+  const conditionals = async (url: string) =>
+    (await feedRequests(url)).map(({ headers }) => [headers["if-none-match"] ?? null, headers["if-modified-since"] ?? null]);
+
+  it("are not kept after an over-quota postpone, so the next fetch is a full 200 that delivers the items", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const small = withQuota(env, { bytes: 1024 ** 3, messages: 1 });
+    await scriptFeed(url, { status: 200, headers: { ...RSS_HEADERS, etag: '"v1"' }, body: rssFeed("Blog", [OLD]) });
+    const at = Date.now();
+    await cronAndFetch(subscriptionId, at, small);
+    const mail = await deliverRaw(inbox.address, plainMail(inbox.address, "One", "body"));
+    await deliverRaw(inbox.address, plainMail(inbox.address, "Two", "body"));
+    await scriptFeed(url, { status: 200, headers: VALIDATED, body: rssFeed("Blog", [NEW, OLD]) });
+
+    await consumeFeed({ subscriptionId, inboxId: inbox.id }, small);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
+    // Still not a success: no success time beyond the first fetch's.
+    const [listed] = ok(await org.listFeedSubscriptions(inbox.id)).subscriptions;
+    expect(listed!.lastSuccessAt).toBeLessThan(listed!.lastFetchedAt!);
+
+    await eraseIds(org, inbox.id, [mail]);
+    await cronAndFetch(subscriptionId, at + 2 * HOUR_MS, small);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post"]);
+    expect(await conditionals(url)).toEqual([
+      [null, null],
+      ['"v1"', null],
+      // After the postpone: none, so a feed host that would answer 304 cannot hide the item.
+      [null, null],
+    ]);
+  });
+
+  it("are not kept after a fetch whose items went over the per-fetch cap, so the next fetch delivers the rest", async () => {
+    const { inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const capped: Env = { ...env, FEED_LIMITS: { ...env.FEED_LIMITS, itemsPerFetch: 1 } };
+    const at = await baselined(url, subscriptionId, capped);
+    await scriptFeed(url, { status: 200, headers: VALIDATED, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, capped);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post"]);
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, capped);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newer post"]);
+    // The capped fetch kept no validators; the complete one did, for the fetch after it.
+    expect((await conditionals(url)).slice(1)).toEqual([[null, null], [null, null]]);
+    await cronAndFetch(subscriptionId, at + 5 * HOUR_MS, capped);
+    expect((await conditionals(url)).at(-1)).toEqual(['"v2"', "Wed, 16 Dec 2026 10:00:00 GMT"]);
   });
 });
 

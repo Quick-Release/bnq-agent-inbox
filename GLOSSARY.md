@@ -137,7 +137,7 @@ The order in which mail became **delivered** in one **inbox**, counting **releas
 _Avoid_: Arrival order, received order
 
 **Probable duplicate**:
-A message whose content and originator headers match an earlier one in the same **inbox**; flagged, never dropped.
+A message whose content and originator headers match an earlier one in the same **inbox**, or a **feed item** whose link (without its fragment) matches an earlier feed item's; flagged, never dropped.
 _Avoid_: Duplicate (it may be a deliberate resend)
 
 ## Feeds
@@ -166,6 +166,9 @@ A separate, smaller allowance for **quarantined** mail in one **inbox**, so unwa
 
 **Eviction**:
 Turning an older non-**releasable** **quarantined** message into a **quarantine stub** to make room in the **quarantine budget** for a new one; done only when it actually makes room. Every eviction is also a stub.
+
+**Feed item cap**:
+The most new **feed items** one **feed subscription** delivers: 20 per fetch and 100 per UTC day. Items past it are counted, not dropped for good: they are not marked as seen, so a later fetch can still deliver them.
 
 ## Agents
 

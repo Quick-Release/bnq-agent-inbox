@@ -16,7 +16,7 @@ import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts"
 import type { Env, IngestionLimits, ServicePeriodsDays } from "./env.ts";
 import { log, loggedError, type InboxPruningCounts, type RetentionCounts } from "./log.ts";
 import { v7 as uuidv7 } from "uuid";
-import type { FeedItem } from "./feed-items.ts";
+import { type FeedEnclosure, type FeedItem, normalisedFeedLink } from "./feed-items.ts";
 import { feedItemObjectKey, messagePrefix, prefixFromObjectKey } from "./mail-keys.ts";
 import { deletePrefix } from "./mail-storage.ts";
 import type { TextSource } from "./parse.ts";
@@ -316,6 +316,21 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
       baselined_at INTEGER NOT NULL
     ) WITHOUT ROWID`;
   }),
+  // Faithful feed items (ticket #200): enclosures, probable duplicates by link, and the daily item cap.
+  "3_feed_item_details": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    // The item's enclosures as JSON (`FeedEnclosure[]` in feed-items.ts); null on mail.
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_enclosures TEXT`;
+    // The normalised item link (`normalisedFeedLink`): a later feed item with the same one is a probable duplicate.
+    yield* sql`ALTER TABLE messages ADD COLUMN feed_item_link TEXT`;
+    yield* sql`CREATE INDEX messages_feed_item_link ON messages(feed_item_link) WHERE feed_item_link IS NOT NULL`;
+    // Feed items delivered per subscription on its latest UTC day with a delivery, for the daily cap: one row per subscription.
+    yield* sql`CREATE TABLE feed_daily_deliveries (
+      subscription_id TEXT PRIMARY KEY,
+      day TEXT NOT NULL,
+      delivered INTEGER NOT NULL
+    ) WITHOUT ROWID`;
+  }),
 };
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
@@ -457,6 +472,8 @@ export interface FeedItemBatch {
   readonly subscriptionId: string;
   readonly feedUrl: string;
   readonly items: ReadonlyArray<FeedItemInput>;
+  /** New items past either cap are not delivered nor recorded as seen, so a later fetch can deliver them. */
+  readonly caps: { readonly perFetch: number; readonly perDay: number };
 }
 
 export interface FeedIngestResult {
@@ -469,6 +486,8 @@ export interface FeedIngestResult {
    * (spec #195, story 32): a later fetch delivers them once there is room.
    */
   readonly postponed: number;
+  /** New items held back by the per-fetch or per-day cap. */
+  readonly overCap: number;
   readonly quota: QuotaState;
 }
 
@@ -598,6 +617,8 @@ export interface DeliveredMessage extends MessageHeaders {
   readonly feed: FeedProvenance | null;
   /** A feed item's author name (or feed title); null on mail. */
   readonly feed_author: string | null;
+  /** A feed item's enclosures, as declared; empty on mail. */
+  readonly feed_enclosures: ReadonlyArray<FeedEnclosure>;
 }
 
 /** One delivered message for agent lists: no body, recipients or attachment details (`message-view.ts`). */
@@ -644,6 +665,8 @@ export interface ListQuery {
   readonly hasAttachments?: boolean | undefined;
   /** Only messages carrying this agent label. */
   readonly label?: string | undefined;
+  /** Only mail, or only feed items. */
+  readonly source?: MessageSource | undefined;
   /**
    * Only messages an agent changed after this version, in version order
    * (oldest change first) instead of newest delivery first. `beforeSequence`
@@ -657,6 +680,8 @@ export interface FeedQuery {
   readonly limit: number;
   /** Only deliveries with a higher sequence: the agent's position. */
   readonly afterSequence: number;
+  /** Only mail, or only feed items. */
+  readonly source?: MessageSource | undefined;
 }
 
 export interface FeedPage {
@@ -771,6 +796,31 @@ const findDuplicate = Effect.fnUntraced(function* (
   const [duplicate] = yield* sql<{ id: string }>`
     SELECT id FROM messages WHERE dup_key = ${dupKey} AND (${deliveredOnly ? 0 : 1} OR state = 'delivered') ${earlier}
     ORDER BY received_at, id LIMIT 1`;
+  return duplicate?.id ?? null;
+});
+
+/** Feed items delivered for `subscriptionId` on the UTC day of `now`. */
+const deliveredToday = Effect.fnUntraced(function* (subscriptionId: string, now: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ delivered: number }>`
+    SELECT delivered FROM feed_daily_deliveries WHERE subscription_id = ${subscriptionId} AND day = ${utcDay(now)}`;
+  return row?.delivered ?? 0;
+});
+
+/** Counts one more delivery for the day of `now`; a new day replaces the previous day's row. */
+const countDeliveredToday = Effect.fnUntraced(function* (subscriptionId: string, now: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const day = utcDay(now);
+  yield* sql`INSERT INTO feed_daily_deliveries (subscription_id, day, delivered) VALUES (${subscriptionId}, ${day}, 1)
+    ON CONFLICT (subscription_id) DO UPDATE SET
+      delivered = CASE WHEN day = excluded.day THEN delivered + 1 ELSE 1 END, day = excluded.day`;
+});
+
+/** The earliest delivered feed item with the same normalised link, in any subscription of the inbox: a probable duplicate. */
+const findFeedDuplicate = Effect.fnUntraced(function* (link: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const [duplicate] = yield* sql<{ id: string }>`
+    SELECT id FROM messages WHERE feed_item_link = ${link} AND state = 'delivered' ORDER BY delivery_sequence LIMIT 1`;
   return duplicate?.id ?? null;
 });
 
@@ -1083,7 +1133,7 @@ const deliveredAttachment = Effect.fnUntraced(function* (messageId: string, inde
   return (yield* readAttachments(messageId)).find((attachment) => attachment.attachment_index === index) ?? null;
 });
 
-/** The UTC day of a timestamp, `YYYY-MM-DD`: the read counters' period. */
+/** The UTC day of a timestamp, `YYYY-MM-DD`: the period of the read counters and of the daily feed item cap. */
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 /** Counts one successful agent read; inside the read's transaction. */
@@ -1492,6 +1542,7 @@ export class InboxDO extends DurableObject<Env> {
     }));
     let stored = 0;
     let postponed = 0;
+    let overCap = 0;
     const seen = (key: string) => Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
@@ -1499,11 +1550,19 @@ export class InboxDO extends DurableObject<Env> {
     });
     for (const input of baseline ? [] : batch.items) {
       if (await this.#run(seen(input.key))) continue;
+      // Held back, both left unseen: past the item caps, or once the inbox is over its quota.
+      const capped = postponed === 0
+        && (stored >= batch.caps.perFetch || await this.#run(deliveredToday(subscriptionId, Date.now())) >= batch.caps.perDay);
+      if (capped) {
+        overCap++;
+        continue;
+      }
       if (postponed > 0 || await this.#run(usageOverQuota(quota))) {
         postponed++;
         continue;
       }
       const id = uuidv7();
+      const link = normalisedFeedLink(input.item.link);
       const r2Key = feedItemObjectKey(batch.inboxId, id);
       const json = JSON.stringify(input.item);
       await this.env.MAIL.put(r2Key, json, { httpMetadata: { contentType: "application/json" } });
@@ -1513,6 +1572,8 @@ export class InboxDO extends DurableObject<Env> {
           if (yield* seen(input.key)) return "seen" as const;
           if (yield* usageOverQuota(quota)) return "over_quota" as const;
           const now = Date.now();
+          // Checked again here: a concurrent fetch may have used the day's allowance meanwhile.
+          if ((yield* deliveredToday(subscriptionId, now)) >= batch.caps.perDay) return "over_cap" as const;
           yield* sql`INSERT INTO messages ${sql.insert({
             id,
             r2_key: r2Key,
@@ -1538,23 +1599,30 @@ export class InboxDO extends DurableObject<Env> {
             feed_url: batch.feedUrl,
             feed_item_url: input.item.link,
             feed_author: input.item.author,
+            feed_enclosures: input.item.enclosures.length === 0 ? null : JSON.stringify(input.item.enclosures),
+            feed_item_link: link,
+            duplicate_of: link === null ? null : yield* findFeedDuplicate(link),
           })}`;
           yield* indexMessage(id, { author: input.item.author });
           yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${input.key}, ${now})`;
+          yield* countDeliveredToday(subscriptionId, now);
           return "stored" as const;
         }));
       }));
       if (outcome === "stored") stored++;
-      else await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
-      if (outcome === "over_quota") postponed++;
+      else {
+        if (outcome === "over_cap") overCap++;
+        if (outcome === "over_quota") postponed++;
+        await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
+      }
     }
-    return { baseline, stored, postponed, quota: await this.refreshQuota(quota) };
+    return { baseline, stored, postponed, overCap, quota: await this.refreshQuota(quota) };
   }
 
   /**
    * Forgets removed subscriptions (ADR 0010): their seen keys, at most
-   * `limit` rows per call, then the first-fetch record of each subscription
-   * with none left. Called once the control plane drops their tombstones, a
+   * `limit` rows per call, then the first-fetch record and daily delivery
+   * count of each subscription with none left. Called once the control plane drops their tombstones, a
    * day after removal; no fetch can come by then, as the consumer reads the
    * subscription in D1 first. Feed items they delivered stay until retention
    * or erasure. Idempotent; returns the subscriptions fully forgotten, so the
@@ -1572,7 +1640,9 @@ export class InboxDO extends DurableObject<Env> {
           WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
         const kept = new Set(left.map(({ id }) => id));
         const done = subscriptionIds.filter((id) => !kept.has(id));
-        yield* sql`DELETE FROM feed_baselines WHERE subscription_id IN (SELECT value FROM json_each(${JSON.stringify(done)}))`;
+        const forgotten = JSON.stringify(done);
+        yield* sql`DELETE FROM feed_baselines WHERE subscription_id IN (SELECT value FROM json_each(${forgotten}))`;
+        yield* sql`DELETE FROM feed_daily_deliveries WHERE subscription_id IN (SELECT value FROM json_each(${forgotten}))`;
         return done;
       }));
     }));
@@ -1696,7 +1766,8 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments" | "labels" | "feed"> & FeedColumns & {
+        const [row] = yield* sql<Omit<DeliveredMessage, "auth_record" | "text_truncated" | "headers_truncated" | "attachments" | "labels" | "feed" | "feed_enclosures"> & FeedColumns & {
+          feed_enclosures: string | null;
           auth_record: string;
           text_truncated: 0 | 1;
           headers_truncated: string;
@@ -1706,7 +1777,7 @@ export class InboxDO extends DurableObject<Env> {
                  references_header, auto_submitted, list_id, content_type,
                  raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
                  auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version,
-                 source, feed_subscription_id, feed_url, feed_item_url, feed_author
+                 source, feed_subscription_id, feed_url, feed_item_url, feed_author, feed_enclosures
           FROM messages WHERE id = ${id} AND state = 'delivered'`;
         if (!row) return null;
         const { feed_subscription_id, feed_url, feed_item_url, ...fields } = row;
@@ -1718,6 +1789,7 @@ export class InboxDO extends DurableObject<Env> {
         return {
           ...fields,
           feed: feedProvenance({ feed_subscription_id, feed_url, feed_item_url }),
+          feed_enclosures: row.feed_enclosures === null ? [] : JSON.parse(row.feed_enclosures) as FeedEnclosure[],
           auth_record: JSON.parse(row.auth_record) as AuthRecord,
           text_truncated: row.text_truncated === 1,
           headers_truncated: JSON.parse(row.headers_truncated) as string[],
@@ -1752,6 +1824,7 @@ export class InboxDO extends DurableObject<Env> {
         if (query.label !== undefined) {
           conditions.push(sql`m.id IN (SELECT l.message_id FROM message_labels l WHERE l.label = ${query.label})`);
         }
+        if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
         const changes = query.changedSince !== undefined;
         if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
         const rows = query.matchesNothing === true
@@ -1772,8 +1845,9 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * One page of the delivery feed: retained deliveries after the agent's
-   * position, oldest first, with their current agent state, the inbox's
-   * head and retention floor, and its read accounting, in one transaction.
+   * position (of one `source`, when the query names one), oldest first,
+   * with their current agent state, the inbox's head and retention floor,
+   * and its read accounting, in one transaction.
    * A sequence is taken in the transaction that makes mail visible, so no
    * delivery with a lower one can commit after this read.
    */
@@ -1781,8 +1855,9 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const rows = yield* selectSummaries(
-          [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`], "ASC", query.limit + 1);
+        const conditions = [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`];
+        if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
+        const rows = yield* selectSummaries(conditions, "ASC", query.limit + 1);
         const counter = yield* readDeliveryCounter;
         yield* countRead(reader, Date.now());
         return {

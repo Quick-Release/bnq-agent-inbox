@@ -85,10 +85,30 @@ export interface FeedLimits {
   readonly urlMaxLength: number;
   /** At most this many due subscriptions sent to the `feed-fetch` queue per scheduled run. */
   readonly subscriptionsPerRun: number;
-  /** A subscription is due again this long after it was sent for fetching. */
+  /** A subscription is due again this long after it was sent for fetching, and after a fetch unless its feed's `ttl` asks for longer. */
   readonly defaultIntervalMinutes: number;
-  /** One feed request, headers and body, at most this long. */
+  /** Never fetched more often than this. */
+  readonly minIntervalMinutes: number;
+  /** A feed's `ttl` counts up to this long. */
+  readonly maxTtlHours: number;
+  /** Exponential backoff after failures, and a `Retry-After`, wait at most this long. */
+  readonly maxBackoffHours: number;
+  /** `failing` from this many failed fetches in a row. */
+  readonly failingAfterFailures: number;
+  /** `disabled` (no longer fetched) once its failures in a row span this long. */
+  readonly disabledAfterHours: number;
+  /** One fetch, every redirect hop and the body included, at most this long. */
   readonly fetchTimeoutMs: number;
+  /** At most this many new feed items delivered per fetch; the rest wait for a later fetch. */
+  readonly itemsPerFetch: number;
+  /** At most this many feed items delivered per subscription per UTC day. */
+  readonly itemsPerSubscriptionPerDay: number;
+  /** A feed body is read as a stream and abandoned past this many bytes. */
+  readonly maxBodyBytes: number;
+  /** A feed with more entries than this is refused before parsing (spike 0009). */
+  readonly maxEntries: number;
+  /** Redirects followed per fetch; one more is refused. */
+  readonly maxRedirects: number;
 }
 
 /** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0014). */

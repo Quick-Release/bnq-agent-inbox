@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { FeedErrorReasonV1, FeedSubscriptionStatusV1 } from "./contract/provisioning.ts";
 import { auditInsert, type AuditRow } from "./control.ts";
+import type { FailureHistory, FailureOutcome } from "./feed-schedule.ts";
 
 export interface FeedSubscriptionRow {
   readonly id: string;
@@ -171,37 +172,143 @@ export const dueSubscriptions = (now: number, limit: number) =>
       ORDER BY s.next_fetch_at, s.id LIMIT ${limit}`;
   });
 
-/** Sets when the subscriptions are next due: once sent for fetching, a subscription waits its interval. */
-export const scheduleNextFetch = (ids: ReadonlyArray<string>, nextFetchAt: number) =>
+/**
+ * Sets when the subscriptions are next due: once sent for fetching, a
+ * subscription waits its interval. Only those still due at `now`: a fetch
+ * that already ended set its own next time (backoff, `Retry-After`, `ttl`).
+ */
+export const scheduleNextFetch = (ids: ReadonlyArray<string>, nextFetchAt: number, now: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     if (ids.length === 0) return;
     yield* sql`UPDATE feed_subscriptions SET next_fetch_at = ${nextFetchAt}
-      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) AND next_fetch_at <= ${now}`;
   });
+
+/** What the fetcher reads: the URL, the last validators and `ttl`, and the failures so far. */
+export interface FetchableSubscription {
+  readonly id: string;
+  readonly url: string;
+  readonly quota_revision: number;
+  readonly status: FeedSubscriptionStatusV1;
+  readonly etag: string | null;
+  readonly last_modified: string | null;
+  readonly ttl_minutes: number | null;
+  readonly consecutive_failures: number;
+  readonly first_failure_at: number | null;
+}
+
+/** The failures so far, as `feed-schedule.ts` reads them. */
+export const failureHistory = (row: FetchableSubscription): FailureHistory => ({
+  status: row.status, consecutiveFailures: row.consecutive_failures, firstFailureAt: row.first_failure_at, ttlMinutes: row.ttl_minutes,
+});
 
 /** The subscription a feed-fetch message names, if it may still be fetched: live, `active` or `failing`, of an active inbox. */
 export const fetchableSubscription = (subscriptionId: string, inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ id: string; url: string; quota_revision: number }>`SELECT s.id, s.url, i.quota_revision
+    const rows = yield* sql<FetchableSubscription>`SELECT s.id, s.url, i.quota_revision, s.status, s.etag, s.last_modified,
+        s.ttl_minutes, s.consecutive_failures, s.first_failure_at
       FROM feed_subscriptions s JOIN inboxes i ON i.id = s.inbox_id
       WHERE s.id = ${subscriptionId} AND s.inbox_id = ${inboxId} AND s.removed_at IS NULL AND s.status IN ('active', 'failing')
         AND i.status = 'active' AND i.provisioned_at IS NOT NULL`;
     return rows[0];
   });
 
-/** Records a fetch whose feed was read and stored. */
-export const recordFetchSuccess = (subscriptionId: string, now: number) =>
+/**
+ * Adopts the URL a permanent redirect within the feed's host led to. Kept
+ * as it was when the inbox already follows that URL through another live
+ * subscription. Returns whether it changed.
+ */
+export const updateSubscriptionUrl = (subscriptionId: string, url: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_success_at = ${now}, last_error = NULL
-      WHERE id = ${subscriptionId}`;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET url = ${url}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM feed_subscriptions other WHERE other.inbox_id = feed_subscriptions.inbox_id
+          AND other.url = ${url} AND other.removed_at IS NULL)
+      RETURNING id`;
+    return rows.length === 1;
   });
 
-/** Records a fetch whose new entries the inbox postponed for lack of room: fetched, but not a success. */
-export const recordFetchPostponed = (subscriptionId: string, now: number) =>
+/**
+ * Sets the subscription `moved` to `movedTo` (checked by `checkFeedUrl`):
+ * no longer fetched until Banquinha adds the new URL as a subscription.
+ * False when it was no longer fetched, and nothing changed.
+ */
+export const markSubscriptionMoved = (subscriptionId: string, now: number, movedTo: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now} WHERE id = ${subscriptionId}`;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET status = 'moved', moved_to = ${movedTo}, last_fetched_at = ${now}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing') RETURNING id`;
+    return rows.length === 1;
+  });
+
+export interface FetchSuccess {
+  readonly now: number;
+  readonly nextFetchAt: number;
+  /** The validators to send next time, and the feed's `ttl`. */
+  readonly etag: string | null;
+  readonly lastModified: string | null;
+  readonly ttlMinutes: number | null;
+}
+
+/**
+ * Records a fetch whose feed was read and stored, or a `304`: clears the
+ * failures, and a `failing` feed subscription is `active` again. Nothing
+ * changes once it is no longer fetched (removed meanwhile).
+ */
+export const recordFetchSuccess = (subscriptionId: string, success: FetchSuccess) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { now } = success;
+    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_success_at = ${now}, last_error = NULL,
+        next_fetch_at = ${success.nextFetchAt}, etag = ${success.etag}, last_modified = ${success.lastModified},
+        ttl_minutes = ${success.ttlMinutes}, consecutive_failures = 0, first_failure_at = NULL,
+        status = CASE WHEN status = 'failing' THEN 'active' ELSE status END
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing')`;
+  });
+
+export type FetchFailure = FailureOutcome & { readonly now: number };
+
+/**
+ * Records a failed fetch (`feed-schedule.ts` decided the rest) while the
+ * subscription is still fetched; false when it no longer was (removed, or its
+ * status changed meanwhile), and nothing changed.
+ */
+export const recordFetchFailure = (subscriptionId: string, failure: FetchFailure) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET last_fetched_at = ${failure.now},
+        last_error = ${failure.reason}, status = ${failure.status}, consecutive_failures = ${failure.consecutiveFailures},
+        first_failure_at = ${failure.firstFailureAt}, next_fetch_at = ${failure.nextFetchAt}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing') RETURNING id`;
+    return rows.length === 1;
+  });
+
+/**
+ * The feed answered `410 Gone`: status `gone`, never fetched again. False
+ * when it was no longer fetched, and nothing changed.
+ */
+export const recordGone = (subscriptionId: string, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_error = 'http_status',
+        status = 'gone'
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing') RETURNING id`;
+    return rows.length === 1;
+  });
+
+/**
+ * Records a fetch whose new entries the inbox postponed for lack of room:
+ * fetched, but not a success, so failures and status stay as they were. Its
+ * validators are cleared, so the next fetch is a full `200` that lists the
+ * postponed entries again, and it is due after the regular interval.
+ */
+export const recordFetchPostponed = (subscriptionId: string, at: { readonly now: number; readonly nextFetchAt: number }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${at.now}, next_fetch_at = ${at.nextFetchAt},
+        etag = NULL, last_modified = NULL
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing')`;
   });
