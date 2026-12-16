@@ -50,6 +50,14 @@ auth threshold at 1 (`HEALTH_AUTH_FAILURE_LIMIT`) so one request with a
 made-up credential proves it end to end; then a second PR removes the four
 and sets the threshold to 50.
 
+- **A value type Monitors accept.** The summed failure term is
+  `SUM(if(…, 1, 0))`, not `countIf`: `countIf(…) + if(…)` is a
+  `Decimal128`, which Cloudflare refuses when it creates the Monitor
+  (`unsupported projection type for validate endpoint`), though the SQL API
+  runs the query and `alerts-check.mjs validate` passes it. That refusal
+  failed the first production deploy of `health` (2026-12-16, #207). Only
+  creating a policy proves a new query's type: a disabled throwaway policy,
+  deleted at once, is enough.
 - **Why plain columns.** The SQL API refuses `attributes[...]` inside
   `countIf`, `sumIf` and `SUM`, and refuses `UNION` and scalar subqueries
   (2026-12-16). So the conditions are joined with `OR` in `WHERE`, and

@@ -147,7 +147,11 @@ const health: Monitor = {
   trigger: { type: "threshold", operator: ">", value: perMinute(0, 45), window: "45m" },
   query: (targets) =>
     "SELECT " +
-    `countIf(NOT (${HEARTBEAT_ROWS}) AND NOT (${AUTH_FAILURE_ROWS}) AND ${LAST_15_MINUTES})` +
+    // `SUM(if(…, 1, 0))`, not `countIf`: `countIf` plus `if` sums to a
+    // Decimal128, which Cloudflare refuses when it creates the Monitor
+    // ("unsupported projection type for validate endpoint"), though the SQL
+    // API runs the query (production deploy, 2026-12-16, #207).
+    `SUM(if(NOT (${HEARTBEAT_ROWS}) AND NOT (${AUTH_FAILURE_ROWS}) AND ${LAST_15_MINUTES}, 1, 0))` +
     ` + if(countIf(${AUTH_FAILURE_ROWS} AND ${LAST_15_MINUTES}) >= ${HEALTH_AUTH_FAILURE_LIMIT}, 1, 0)` +
     ` + if(countIf(${HEARTBEAT_ROWS}) = 0, 1, 0) AS value ` +
     `FROM logs.workersLogs WHERE ${worker(targets)} AND (` +
