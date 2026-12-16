@@ -7,6 +7,13 @@ and the schema adapters locally; Claude Code (2026-07-28 lane) and Codex
 (2025 lane, so keep it) against a deployed probe. claude.ai and the Messages
 API connector were not exercised.
 
+## ChatGPT pilot (2026-12-16)
+
+[Add custom MCP server](../clients/chatgpt.md) uses the separate OAuth
+resource `/dot/mcp` with four read tools for one inbox. [ADR 0014](../adr/0014-private-dot-oauth.md)
+defines the grant and [ADR 0015](../adr/0015-chatgpt-custom-mcp.md) covers
+onboarding. The original research below describes the bearer API at `/mcp`.
+
 ## What it must do
 
 Expose the read and action APIs as MCP tools, so agents can use an inbox
@@ -25,9 +32,8 @@ as the HTTP API (ADR 0006). Do not use Effect's MCP HTTP transport on Workers
   authentication cannot be edited after it is added, so rotating its token
   means removing and re-adding it (an Owner on Team and Enterprise). Sources
   in the note §1.
-- **OAuth can come later on the same endpoint**, routed on the `bnqai_`
-  prefix. Until then a `401` must not carry `resource_metadata`, or clients
-  try an OAuth flow that does not exist.
+- **OAuth discovery** is confined to the Dot resource. A `401` from
+  `/mcp` must omit `resource_metadata`.
 - **Transport:** MCP 2026-07-28 is stateless (no sessions, no `initialize`,
   no GET stream, no batching). `@modelcontextprotocol/server` 2.4.0 serves it
   plus a stateless lane for 2025-era clients; both worked in a local check.
@@ -48,7 +54,7 @@ as the HTTP API (ADR 0006). Do not use Effect's MCP HTTP transport on Workers
   `openWorldHint` to true). Not-found and no-grant give the same tool error.
   No resources or prompts in v1; `/mcp` on the agent API's hostname.
 
-## Decisions for the grilling
+## Original decisions for the grilling
 
 Credential lifetime for claude.ai connectors (365 days recommended);
 ChatGPT unsupported in v1 or OAuth now; attachment bytes over MCP (metadata

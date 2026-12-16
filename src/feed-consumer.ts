@@ -1,5 +1,5 @@
 /**
- * Feeds (ADR 0014): the scheduled run sends each due subscription to the
+ * Feeds (ADR 0016): the scheduled run sends each due subscription to the
  * `feed-fetch` queue, and this consumer fetches it (`feed-fetch.ts`), parses
  * and normalises it (`feed-items.ts`) and hands the entries to the inbox
  * (`InboxDO.ingestFeedItems`), which delivers the new ones as feed items.

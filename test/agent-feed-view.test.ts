@@ -1,5 +1,5 @@
 /**
- * The agent's view of feeds (ADR 0014, ticket #201), over HTTP and MCP:
+ * The agent's view of feeds (ADR 0016, ticket #201), over HTTP and MCP:
  * the `source` filter on list and the delivery feed, `list_feed_subscriptions`,
  * acts on feed items, and that no agent operation changes a subscription.
  * Feed items arrive through the real feed-fetch consumer and the fake feed

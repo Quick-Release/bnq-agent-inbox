@@ -1,5 +1,5 @@
 /**
- * Polite polling (ADR 0014, ticket #198): when a subscription is fetched
+ * Polite polling (ADR 0016, ticket #198): when a subscription is fetched
  * next, and what a failed fetch does to its status. Pure; the consumer
  * (`feed-consumer.ts`) reads the row, asks here, and writes the answer.
  */

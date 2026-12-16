@@ -3,7 +3,7 @@
 **Status:** done (2026-12-16); everything created on Cloudflare was removed
 (see Teardown). Research order step 11. Answers the "Open for a spike" list of
 [rss-feed-subscriptions.md](../research/rss-feed-subscriptions.md) for
-[ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md).
+[ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md).
 
 Code: [`spikes/feeds/`](../../spikes/feeds). Part 1 is local only; Part 2 ran
 on the `skeleton` account and its test zone `quickcloud.dev` for about four
@@ -167,7 +167,7 @@ feedsmith refuses both with typed errors.
 items costs about 6 MiB and 3 ms; two MiB of 14,000 small items costs about
 90 MiB at peak and 100 ms. **Inferred:** that is most of a Worker's 128 MB
 isolate (and RSS here includes garbage not yet collected), so the 2 MiB byte
-cap of ADR 0014 does not bound memory on its own.
+cap of ADR 0016 does not bound memory on its own.
 
 ### Entity inputs
 
@@ -278,7 +278,7 @@ names, ports other than 80 and 443, DNS rebinding (a name that changes
 answer between checks), a Worker on a custom domain or route rather than
 `workers.dev`, and `global_fetch_strictly_public`.
 
-## What this means for ADR 0014 and the spec
+## What this means for ADR 0016 and the spec
 
 1. **Parser: feedsmith 3.1.0.** It runs in workerd as is, refuses malformed
    input, external entities and deep nesting with typed errors, and never
@@ -300,7 +300,7 @@ answer between checks), a Worker on a custom domain or route rather than
    cap, **and** cap the number of entries before parsing, because 2 MiB of
    small items costs about 90 MiB. Counting `<item` and `<entry` (or JSON
    `items.length` after `JSON.parse`) and refusing above **1,000** costs
-   little; real feeds here had 2 to 48 entries, and ADR 0014 takes only 20
+   little; real feeds here had 2 to 48 entries, and ADR 0016 takes only 20
    new ones per fetch. A refusal counts as a fetch failure. Measured CPU for
    a feed within these caps is a few milliseconds.
 5. **HTML to text:** reuse the HTML-only path of `src/parse.ts` (export
@@ -309,7 +309,7 @@ answer between checks), a Worker on a custom domain or route rather than
 6. **SSRF: Cloudflare blocks these private targets today, but we still
    validate.** Every private, loopback, link-local, CGNAT and ULA target we
    tried was refused by the platform, by name, by literal and at a followed
-   hop. This is undocumented behaviour, so ADR 0014's own checks (HTTPS,
+   hop. This is undocumented behaviour, so ADR 0016's own checks (HTTPS,
    public host name, no literals, none of our domains, per-hop re-validation
    under `redirect: "manual"`) stay as written: they are the guarantee, and
    the platform is defence in depth. *(proven for the targets above;
@@ -333,7 +333,7 @@ answer between checks), a Worker on a custom domain or route rather than
 - §3 SSRF said refusals of private addresses by deployed Workers were
   "reported by third parties". **Now our own measurement**, with the error
   codes above; still undocumented.
-- §7 and ADR 0014 treat the 2 MiB byte cap as the guard against feed bombs.
+- §7 and ADR 0016 treat the 2 MiB byte cap as the guard against feed bombs.
   **Not enough on its own:** entry count drives memory (90 MiB for 14,000
   entries); add the entry cap above.
 - §1 "Relative URLs" proposes resolving against `xml:base`: **confirmed

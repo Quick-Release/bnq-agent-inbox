@@ -5,7 +5,7 @@
  * usually finds nothing: the audit and dead-letter steps read only the oldest
  * `rowsPerRun` rows by autoincrement id (which rises with time), and the
  * identity, orphan and removed-feed steps read partial indexes holding only
- * rows still waiting for them (migrations 0009 and 0013).
+ * rows still waiting for them (migrations 0009 and 0014).
  */
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -137,6 +137,7 @@ const deleteRemovedFeedSubscriptions = async (env: Env, removed: ReadonlyArray<S
 /** Runs the control-plane retention job; returns what each step removed or anonymised. */
 export const enforceControlPlaneRetention = async (now: number, env: Env): Promise<ControlPlaneRetentionCounts> => {
   const { servicePeriodsDays: periods, rowsPerRun, orphansPerRun } = env.RETENTION_LIMITS;
+  await env.CONTROL.prepare("DELETE FROM dot_oauth WHERE slot = 1 AND expires_at <= ?").bind(now).run();
   const before = (days: number) => now - days * DAY_MS;
   const { orphans, removedFeeds, ...counts } = await runControl(env, Effect.gen(function* () {
     const controlAudit = yield* pruneControlAudit(before(periods.controlAudit), rowsPerRun);

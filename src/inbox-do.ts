@@ -72,7 +72,7 @@ const FEED_OBJECT_PENDING_MS = 10 * 60_000;
  * a migration once deployed; add the next number.
  *
  * Migrations run in `initialise()` and, on a provisioned inbox, before the
- * first call after a deploy (ADR 0015); never in the constructor, so a stray
+ * first call after a deploy (ADR 0017); never in the constructor, so a stray
  * call to an unprovisioned id creates no schema (ADR 0005). Mutable only for
  * the tests' older-schema seam (`test/inbox-schema-helpers.ts`).
  */
@@ -292,7 +292,7 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     // Queries must include `state = 'delivered'` and `version > 0` literally.
     yield* sql`CREATE INDEX messages_delivered_changed ON messages(version) WHERE state = 'delivered' AND version > 0`;
   }),
-  // Feed items (ADR 0014): a second message source in the same table, so
+  // Feed items (ADR 0016): a second message source in the same table, so
   // list, feed, search, state, labels, decisions, retention and erasure by id
   // work on them unchanged. A feed item's mail-only columns hold neutral
   // values: empty envelope, no headers but `subject` (the title) and
@@ -402,7 +402,7 @@ export interface MaintenanceResult {
 
 /**
  * Key-value storage, not a table: chosen when migrations ran only in
- * `initialise()` (ADR 0005), before ADR 0015 made them reach existing
+ * `initialise()` (ADR 0005), before ADR 0017 made them reach existing
  * inboxes; key-value storage needs none.
  */
 const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
@@ -467,7 +467,7 @@ interface QuarantineUsage {
   readonly stubs: number;
 }
 
-/** Where a message came from (ADR 0014). */
+/** Where a message came from (ADR 0016). */
 export type MessageSource = "inbound_email" | "feed_item";
 
 /** A feed item's subscription, feed URL and item link; null on mail. */
@@ -1353,7 +1353,7 @@ export type ProvisioningState = "not_provisioned" | "provisioned" | "deleting";
 
 export class InboxDO extends DurableObject<Env> {
   // Only the SQL client: migrations run in `initialise()` and on a provisioned
-  // inbox's first call (ADR 0015), so a stray call to an id that was never
+  // inbox's first call (ADR 0017), so a stray call to an id that was never
   // provisioned (or was purged) creates no schema. Rebuilt by `purge()`.
   private runtime;
   /** The newest migration this instance knows the schema has; 0 until it checks. Reset by `purge()`. */
@@ -1403,7 +1403,7 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * Gates every call but the lifecycle ones: refuses unless provisioned, then
-   * applies any pending migrations before the call is served (ADR 0015).
+   * applies any pending migrations before the call is served (ADR 0017).
    */
   async #provisionedAndMigrated(): Promise<void> {
     this.#assertProvisioned();
@@ -1667,7 +1667,7 @@ export class InboxDO extends DurableObject<Env> {
   }
 
   /**
-   * Stores one fetch of a subscription's entries (ADR 0014). On the
+   * Stores one fetch of a subscription's entries (ADR 0016). On the
    * subscription's first fetch every key is recorded as seen and nothing is
    * delivered. Afterwards the subscription's held items are delivered first,
    * oldest first, then each new entry, while there is room: a new entry

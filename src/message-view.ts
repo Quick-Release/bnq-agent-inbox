@@ -176,11 +176,11 @@ const Auth = Schema.Struct({
   spf: Schema.Array(Schema.Struct({ result: Schema.String, domain: Schema.NullOr(Schema.String) })),
 });
 
-/** Where a message came from (ADR 0014): mail, or an entry of a feed the inbox follows. */
+/** Where a message came from (ADR 0016): mail, or an entry of a feed the inbox follows. */
 export const Source = Schema.Literals(["inbound_email", "feed_item"]);
 
 /**
- * A feed item's provenance, in place of mail's `auth` block (ADR 0014): the
+ * A feed item's provenance, in place of mail's `auth` block (ADR 0016): the
  * subscription Banquinha added, the feed URL it was fetched from, and the
  * item's link, which is publisher text.
  */

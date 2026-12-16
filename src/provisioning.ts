@@ -1109,7 +1109,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
 
   /**
    * Checks the URL and stores the subscription, due for its first fetch at
-   * once; nothing is fetched here (ADR 0014). Idempotent per (organization,
+   * once; nothing is fetched here (ADR 0016). Idempotent per (organization,
    * `requestId`): the lookup comes first, so a retry gets the first call's
    * subscription whatever its input, or `invalid_state` once it was removed. The audit holds the URL without its
    * query, which may carry a token.

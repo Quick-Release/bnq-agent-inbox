@@ -351,7 +351,7 @@ export type EraseMessagesInputV1 =
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly sender: string };
 
 /**
- * A feed URL (ADR 0014): at most 2048 characters, `https:` on the default
+ * A feed URL (ADR 0016): at most 2048 characters, `https:` on the default
  * port, no user name or password, and a host that is a DNS name with at
  * least one dot: not an IP address in any notation, not `localhost`, and
  * none of the service's own domains or any custom mail domain. The URL is
@@ -806,7 +806,7 @@ export const FEED_ERROR_REASONS = [
  */
 export type FeedErrorReasonV1 = (typeof FEED_ERROR_REASONS)[number];
 
-/** One feed an inbox follows (ADR 0014). Times are `null` until the first fetch. */
+/** One feed an inbox follows (ADR 0016). Times are `null` until the first fetch. */
 export interface FeedSubscriptionV1 {
   readonly subscriptionId: string;
   readonly inboxId: string;
@@ -948,7 +948,7 @@ export interface ProvisioningMethodsV1 {
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
   /**
-   * The inbox follows a feed (ADR 0014): the first successful fetch records
+   * The inbox follows a feed (ADR 0016): the first successful fetch records
    * every entry it lists as seen and delivers none; only entries that appear
    * after it arrive, as messages. An entry published between this call and
    * that fetch is therefore not delivered. Checks the URL only; nothing is fetched during

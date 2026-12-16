@@ -1,5 +1,5 @@
 /**
- * Feed subscriptions through Banquinha (ADR 0014, #196): add, list and remove
+ * Feed subscriptions through Banquinha (ADR 0016, #196): add, list and remove
  * over the real provisioning binding. Nothing is fetched yet, so a new
  * subscription is `active` with no fetch history.
  */

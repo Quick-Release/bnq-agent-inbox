@@ -1,5 +1,5 @@
 /**
- * Seam B of spec #195 (ADR 0015): an inbox Durable Object on an older schema.
+ * Seam B of spec #195 (ADR 0017): an inbox Durable Object on an older schema.
  *
  * The inbox's numbered migrations are one record, `inboxMigrations`, read each
  * time the object migrates. These helpers narrow or extend it for the length
@@ -13,7 +13,7 @@ import { inboxMigrations } from "../src/inbox-do.ts";
 
 type Migration = (typeof inboxMigrations)[string];
 
-/** The migrations before feed items (ADR 0014): every inbox created before the feeds migration has only these. */
+/** The migrations before feed items (ADR 0016): every inbox created before the feeds migration has only these. */
 export const PRE_FEEDS_MIGRATIONS: ReadonlyArray<string> = ["1_init"];
 
 /** Runs `fn` while `inboxMigrations` holds only `keep`; puts the others back afterwards. */

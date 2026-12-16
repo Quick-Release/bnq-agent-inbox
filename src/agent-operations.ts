@@ -235,7 +235,7 @@ const cursorPosition = <P>(cursor: string | undefined, read: (cursor: string) =>
 // ---------------------------------------------------------------------------
 // Message descriptions, shared by the tools that return messages
 
-/** The two message sources (ADR 0014), for every tool that returns messages. */
+/** The two message sources (ADR 0016), for every tool that returns messages. */
 const SOURCE_NOTE = "A message's `source` is `inbound_email` (mail) or `feed_item` (a new entry of a feed the inbox " +
   "follows, see `list_feed_subscriptions`): a feed item has no mail authentication (`auth` is null) and a `feed` block " +
   "naming its subscription and the entry's link. ";
@@ -625,7 +625,7 @@ export const getAttachmentInfo: AgentOperation<typeof GetAttachmentInfoInput, ty
 };
 
 // ---------------------------------------------------------------------------
-// Feed subscriptions (ADR 0014): agents see them, only Banquinha changes them
+// Feed subscriptions (ADR 0016): agents see them, only Banquinha changes them
 
 export const AgentFeedSubscription = Schema.Struct({
   /** As a feed item's `feed.subscription_id` shows it. */

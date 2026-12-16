@@ -5,9 +5,9 @@
 #196–#204), not deployed. Research step 11:
 [rss-feed-subscriptions.md](../research/rss-feed-subscriptions.md) and
 [spike 0009](../spikes/0009-feed-parsing-and-private-fetch.md). Decisions:
-[ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md) (feed items
+[ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md) (feed items
 as a second message source, trusted by subscription) and
-[ADR 0015](../adr/0015-inbox-schema-migrations-on-first-use.md) (inbox schema
+[ADR 0017](../adr/0017-inbox-schema-migrations-on-first-use.md) (inbox schema
 migrations on first use). Vocabulary: `GLOSSARY.md`, section **Feeds**.
 
 An inbox can follow RSS, Atom and JSON feeds. Each entry that appears after

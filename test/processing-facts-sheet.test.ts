@@ -38,7 +38,7 @@ const NOT_RETENTION: ReadonlySet<string> = new Set([
   "identityLimits.rotationOverlapSeconds.default",
   "identityLimits.rotationOverlapSeconds.max",
   "identityLimits.lastUsedWriteIntervalSeconds",
-  // How often a feed is fetched and when a failing one stops (ADR 0014): no data is kept by them.
+  // How often a feed is fetched and when a failing one stops (ADR 0016): no data is kept by them.
   "feedLimits.maxTtlHours",
   "feedLimits.maxBackoffHours",
   "feedLimits.disabledAfterHours",

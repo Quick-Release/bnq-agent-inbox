@@ -1,5 +1,5 @@
 /**
- * Inbox schema migrations on first use (ADR 0015, ticket #204): an inbox
+ * Inbox schema migrations on first use (ADR 0017, ticket #204): an inbox
  * created on the pre-feeds schema gains a later migration on its next call, and an
  * inbox that is not provisioned or is being deleted is never migrated.
  */

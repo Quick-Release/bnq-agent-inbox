@@ -1,5 +1,5 @@
 /**
- * Feed items across the inbox's life (ADR 0005, ADR 0010, ADR 0014; ticket
+ * Feed items across the inbox's life (ADR 0005, ADR 0010, ADR 0016; ticket
  * #202): pause, storage quota, retention, erasure, purge and the sender
  * policy. Subscriptions go through the provisioning binding, fetches through
  * the Worker's `scheduled()` and `queue()` handlers against the fake feed

@@ -1,5 +1,5 @@
 /**
- * Feed parsing and normalising (ADR 0014, spike 0009): `feedsmith` parses
+ * Feed parsing and normalising (ADR 0016, spike 0009): `feedsmith` parses
  * RSS, Atom, RDF and JSON Feed, and this module maps its four output shapes
  * to one `FeedItem` per entry. feedsmith never expands entities or fetches
  * external ones (spike 0009), and leaves links, dates and Atom text

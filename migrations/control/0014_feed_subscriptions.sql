@@ -1,4 +1,4 @@
--- Feed subscriptions (ADR 0014, #196): the feeds an inbox follows, added and
+-- Feed subscriptions (ADR 0016, #196): the feeds an inbox follows, added and
 -- removed only by Banquinha. `url` is normalised (`src/feed-url.ts`) and
 -- unique among an inbox's live subscriptions; `created_request_id` makes the
 -- add idempotent per (organization, request id). A removal only sets

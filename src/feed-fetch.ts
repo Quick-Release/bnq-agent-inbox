@@ -1,5 +1,5 @@
 /**
- * The feed fetcher (ADR 0014, spike 0009): the HTTP requests for one fetch of
+ * The feed fetcher (ADR 0016, spike 0009): the HTTP requests for one fetch of
  * a subscription's feed, with a generic `User-Agent` and nothing that names a
  * customer: no cookies, no credentials, no organization or inbox id.
  *

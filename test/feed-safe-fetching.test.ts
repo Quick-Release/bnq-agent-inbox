@@ -1,5 +1,5 @@
 /**
- * Safe feed fetching (ADR 0014, spike 0009, ticket #199): redirects checked
+ * Safe feed fetching (ADR 0016, spike 0009, ticket #199): redirects checked
  * hop by hop, Cloudflare's own refusals told apart from the host's answers,
  * the body and entry caps, the deadline. Driven through the Worker's
  * `queue()` handler against the fake feed host (seam A).

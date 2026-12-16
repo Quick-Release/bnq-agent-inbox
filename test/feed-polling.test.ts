@@ -1,5 +1,5 @@
 /**
- * Polite feed polling and feed subscription status (ADR 0014, ticket #198),
+ * Polite feed polling and feed subscription status (ADR 0016, ticket #198),
  * through the Worker's `scheduled()` and `queue()` handlers against the fake
  * feed host (seam A), read back through `listFeedSubscriptions` (seam 1).
  * The fetch clock is the system clock, set with `vi.setSystemTime`.

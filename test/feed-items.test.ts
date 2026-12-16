@@ -1,5 +1,5 @@
 /**
- * The feeds tracer bullet (ADR 0014, ticket #197), end to end across the
+ * The feeds tracer bullet (ADR 0016, ticket #197), end to end across the
  * seams: subscribe through the provisioning binding, run the Worker's
  * `scheduled()` and `queue()` handlers against the fake feed host (seam A),
  * then read as an agent over HTTP and MCP.

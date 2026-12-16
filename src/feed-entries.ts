@@ -1,5 +1,5 @@
 /**
- * The entry cap of ADR 0014, checked before a feed is parsed: parsing costs
+ * The entry cap of ADR 0016, checked before a feed is parsed: parsing costs
  * memory by the number of nodes, not bytes, and 2 MiB of 14,000 tiny items
  * peaked near 90 MiB (spike 0009). Counting is a scan of the text, so a feed
  * refused here never reaches the parser.

@@ -28,8 +28,8 @@ feature's file (or a linked note), with every claim cited.
   [ADR 0008](../adr/0008-runtime-secrets-in-secrets-store.md).
 - **Feed items are a second message source** (`source: "feed_item"`),
   trusted by a subscription only Banquinha adds; agents can only list
-  subscriptions. [ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md);
-  inbox schema migrations on first use, [ADR 0015](../adr/0015-inbox-schema-migrations-on-first-use.md).
+  subscriptions. [ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md);
+  inbox schema migrations on first use, [ADR 0017](../adr/0017-inbox-schema-migrations-on-first-use.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.
 - Use Cloudflare services wherever they make the inbox more robust, secure or

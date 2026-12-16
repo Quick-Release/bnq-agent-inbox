@@ -26,7 +26,7 @@ export const messageIdFromPrefix = (inboxId: string, prefix: string): string | u
 /** `<inboxId>/<messageId>/raw.eml`: the raw MIME as accepted by `email()`. */
 export const rawKey = (inboxId: string, messageId: string): string => `${messagePrefix(inboxId, messageId)}raw.eml`;
 
-/** `<inboxId>/<messageId>/item.json`: a feed item as parsed (ADR 0014). */
+/** `<inboxId>/<messageId>/item.json`: a feed item as parsed (ADR 0016). */
 export const feedItemObjectKey = (inboxId: string, messageId: string): string => `${messagePrefix(inboxId, messageId)}item.json`;
 
 /** The message prefix from a message's stored object key: its raw mail (`raw.eml`) or its feed item (`item.json`). */

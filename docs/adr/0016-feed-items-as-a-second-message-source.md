@@ -1,4 +1,4 @@
-# 0014 — Feed items are a second message source, trusted by subscription
+# 0016 — Feed items are a second message source, trusted by subscription
 
 **Status:** accepted (2026-12-16), from the grilling of
 [rss-feed-subscriptions.md](../research/rss-feed-subscriptions.md).

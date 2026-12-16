@@ -77,7 +77,7 @@ export interface IdentityLimits {
   readonly lastUsedWriteIntervalSeconds: number;
 }
 
-/** Feed subscriptions (ADR 0014). */
+/** Feed subscriptions (ADR 0016). */
 export interface FeedLimits {
   /** Subscriptions per inbox. */
   readonly subscriptionsPerInbox: number;
@@ -113,7 +113,7 @@ export interface FeedLimits {
   readonly maxRedirects: number;
 }
 
-/** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0014). */
+/** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0016). */
 export interface FeedFetchMessage {
   readonly subscriptionId: string;
   readonly inboxId: string;
@@ -131,7 +131,7 @@ export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
   readonly INGEST: Queue<IngestMessage>;
-  /** One message per due feed subscription (ADR 0014). */
+  /** One message per due feed subscription (ADR 0016). */
   readonly FEED_FETCH: Queue<FeedFetchMessage>;
   readonly INBOX_RATE_LIMIT: RateLimit;
   /** Agent API reads, keyed by principal id (ADR 0006). */
@@ -148,6 +148,9 @@ export interface Env {
    * MCP handler refuses any other `Host`. Production: `agent-inbox.bnq.pt`.
    */
   readonly AGENT_HOSTNAME: string;
+  /** Private OpenAI connection, enabled per stage (ADR 0014). */
+  readonly DOT_OAUTH?: SecretsStoreSecret;
+  readonly DOT_INBOX_DIGEST?: string;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */

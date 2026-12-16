@@ -185,7 +185,7 @@ export interface LogEvents {
   "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
-  // Feeds (ADR 0014): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
+  // Feeds (ADR 0016): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
   /**
    * A feed answered; `itemsNew` counts items stored as feed items, held ones released included (none on the
    * subscription's first fetch), `itemsOverCap` the new items held back by the per-fetch or per-day item cap, and

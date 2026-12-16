@@ -1,5 +1,5 @@
 /**
- * Feed subscriptions (ADR 0014, #203) add processing to both Art. 30
+ * Feed subscriptions (ADR 0016, #203) add processing to both Art. 30
  * records: feed items and feed URLs are the organization's data, processed
  * on its instruction as its processor, kept like mail, with no new
  * sub-processor. The controller record keeps them out of its own processing.

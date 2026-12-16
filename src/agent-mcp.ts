@@ -81,7 +81,7 @@ export const toolError = (failure: AgentFailure): CallToolResult => {
   };
 };
 
-const registerOperation = (server: McpServer, operation: AnyAgentOperation, principal: AgentPrincipal, env: Env) =>
+const registerOperation = (server: McpServer, operation: AnyAgentOperation, principal: AgentPrincipal, env: Env, oauth: boolean) =>
   server.registerTool(
     operation.name,
     {
@@ -89,6 +89,7 @@ const registerOperation = (server: McpServer, operation: AnyAgentOperation, prin
       inputSchema: advertisedInput(operation.input),
       outputSchema: toMcpSchema(operation.output),
       annotations: { ...operation.annotations },
+      ...(oauth ? { _meta: { securitySchemes: [{ type: "oauth2", scopes: [DOT_SCOPE] }] } } : {}),
     },
     async (args: unknown) => {
       const decoded = decodeInput(operation)(args);
@@ -154,19 +155,24 @@ const principalOf = (authInfo: AuthInfo | undefined): AgentPrincipal => {
   return principal;
 };
 
-const makeHandler = (env: Env) =>
+export const DOT_PATH = "/dot/mcp";
+export const DOT_SCOPE = "inboxes:read";
+const dotTools = new Set(["list_inboxes", "get_inbox", "messages_since", "get_message"]);
+
+const makeHandler = (env: Env, oauth: boolean) =>
   createMcpHandler(
     ({ authInfo }) => {
       const principal = principalOf(authInfo);
       const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
       const canAct = principal.grants.some((grant) => grant.scopes.includes("act"));
-      for (const operation of AGENT_OPERATIONS) registerOperation(server, operation, principal, env);
-      const listed = AGENT_OPERATIONS.filter((operation) => operation.scope !== "act" || canAct);
-      wrapToolHandlers(server, new Set(AGENT_OPERATIONS.map(({ name }) => name)), new Set(listed.map(({ name }) => name)));
+      const operations = oauth ? AGENT_OPERATIONS.filter(op => op.scope === "read" && dotTools.has(op.name)) : AGENT_OPERATIONS;
+      for (const operation of operations) registerOperation(server, operation, principal, env, oauth);
+      const listed = operations.filter((operation) => operation.scope !== "act" || canAct);
+      wrapToolHandlers(server, new Set(operations.map(({ name }) => name)), new Set(listed.map(({ name }) => name)));
       return server;
     },
     {
-      route: MCP_PATH,
+      route: oauth ? DOT_PATH : MCP_PATH,
       legacy: "stateless",
       allowedHostnames: [env.AGENT_HOSTNAME],
       allowedOriginHostnames: [],
@@ -179,11 +185,14 @@ const makeHandler = (env: Env) =>
 /** One handler per isolate and environment. */
 const handlers = new WeakMap<Env, StatelessMcpHandler>();
 
-const handlerFor = (env: Env) => {
-  let handler = handlers.get(env);
+const dotHandlers = new WeakMap<Env, StatelessMcpHandler>();
+
+const handlerFor = (env: Env, oauth: boolean) => {
+  const cache = oauth ? dotHandlers : handlers;
+  let handler = cache.get(env);
   if (handler === undefined) {
-    handler = makeHandler(env);
-    handlers.set(env, handler);
+    handler = makeHandler(env, oauth);
+    cache.set(env, handler);
   }
   return handler;
 };
@@ -192,7 +201,7 @@ const jsonRpcError = (status: number, code: number, message: string) =>
   Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status });
 
 /** The body as text, or `undefined` when it is over `limit` bytes. Reads no further than the limit. */
-const readBounded = async (request: Request, limit: number): Promise<string | undefined> => {
+export const readBounded = async (request: Request, limit: number): Promise<string | undefined> => {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > limit) return undefined;
   if (request.body === null) return "";
@@ -231,7 +240,11 @@ export const handleMcpFetch = async (request: Request, env: Env, ctx: ExecutionC
   const authorization = request.headers.get("authorization");
   const gate = await authenticateRequest({ authorization, clientIp: request.headers.get("cf-connecting-ip") }, env, ctx);
   if (!gate.ok) return gateFailureResponse(gate.failure);
-  const { principal } = gate;
+  return serveMcp(request, env, gate.principal, false);
+};
+
+export const serveMcp = async (request: Request, env: Env, principal: AgentPrincipal, oauth: boolean) => {
+  const authorization = request.headers.get("authorization");
   const refused = hostHeaderValidationResponse(request, [env.AGENT_HOSTNAME]) ?? originValidationResponse(request, []);
   if (refused !== undefined) return refused;
 
@@ -247,8 +260,8 @@ export const handleMcpFetch = async (request: Request, env: Env, ctx: ExecutionC
   const authInfo: AuthInfo = {
     token: bearerCredential(authorization),
     clientId: principal.principalId,
-    scopes: [],
+    scopes: oauth ? [DOT_SCOPE] : [],
     extra: { principal },
   };
-  return handlerFor(env).fetch(forwarded, { authInfo });
+  return handlerFor(env, oauth).fetch(forwarded, { authInfo });
 };

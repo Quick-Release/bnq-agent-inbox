@@ -247,7 +247,7 @@ export const EraseMessagesInputV1 = Schema.Union([
 ]);
 
 /**
- * A raw feed URL; the rules (ADR 0014) are checked by `addFeedSubscription`.
+ * A raw feed URL; the rules (ADR 0016) are checked by `addFeedSubscription`.
  * This bound is above the URL cap (a config value) and only keeps the check
  * and the audit cheap.
  */

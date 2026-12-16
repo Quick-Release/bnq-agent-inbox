@@ -55,7 +55,7 @@ audit readers `listInboxActivity`, `getInboxUsage` and `listControlAudit`.
 ### Feed subscriptions (can follow after go-live)
 
 An inbox can follow RSS, Atom and JSON feeds
-([ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md)). The
+([ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md)). The
 subscription's first successful fetch records what the feed lists and
 delivers none of it; every entry that appears after that fetch arrives in the
 inbox as a **feed item**, a delivered message of its own. An entry published

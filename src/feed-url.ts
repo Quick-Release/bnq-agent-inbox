@@ -1,5 +1,5 @@
 /**
- * The feed URL check (ADR 0014): one rule for the URL Banquinha adds and,
+ * The feed URL check (ADR 0016): one rule for the URL Banquinha adds and,
  * later, for every redirect hop the fetcher follows. Cloudflare documents no
  * block on `fetch()` to private addresses (spike 0009), so the host must be a
  * public DNS name we do not own.

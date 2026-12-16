@@ -1,5 +1,5 @@
 /**
- * Feed subscriptions in the control plane (ADR 0014). Each write runs in one
+ * Feed subscriptions in the control plane (ADR 0016). Each write runs in one
  * D1 batch with its audit row; the add checks the inbox's state and the
  * per-inbox limit inside its own insert, so a concurrent delete, pause or add
  * cannot slip past them.

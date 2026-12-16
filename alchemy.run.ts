@@ -6,6 +6,7 @@
  * and off outside this stack: destroying Alchemy's `Email.Routing` resource
  * disables routing for the whole zone.
  */
+import { createHash } from "node:crypto";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Stack, Stage } from "alchemy";
 import * as Output from "alchemy/Output";
@@ -109,7 +110,7 @@ export default Stack(
       jurisdiction: "eu",
     });
 
-    // Feeds (ADR 0014): one message per due subscription, with its own dead-letter queue.
+    // Feeds (ADR 0016): one message per due subscription, with its own dead-letter queue.
     const feedFetch = yield* Cloudflare.Queues.Queue("FeedFetch", { name: `${PREFIX}-feed-fetch`, jurisdiction: "eu" });
     const feedDeadLetter = yield* Cloudflare.Queues.Queue("FeedFetchDeadLetter", {
       name: `${PREFIX}-feed-fetch-dlq`,
@@ -117,6 +118,12 @@ export default Stack(
     });
 
     const secretsStore = Cloudflare.SecretsStore.Store.lookup({ name: SECRETS_STORE });
+
+    // Pin the owner-approved inbox independently of the OAuth credentials.
+    // Only its digest enters the stack. The live address stays in Banquinha.
+    const dotInbox = stage === "production" ? process.env.DOT_INBOX_ID : process.env.DOT_TEST_INBOX_ID;
+    const dotEnabled = process.env.DOT_OAUTH_STAGE === stage;
+    if (dotEnabled && !dotInbox) return yield* Effect.die("Missing approved Dot inbox ID for this stage");
 
     const workerEnv = {
       CONTROL: control,
@@ -147,6 +154,12 @@ export default Stack(
       MAIL_ZONE_ID: ZONE_ID,
       // By reference: Alchemy holds only the secret's id and name, never its value (ADR 0008).
       DNS_READ_TOKEN: Cloudflare.SecretsStore.Secret.lookup({ storeId: secretsStore.storeId, name: dnsReadTokenSecret(stage) }),
+      ...(dotEnabled && dotInbox ? {
+        DOT_INBOX_DIGEST: createHash("sha256").update(dotInbox).digest("base64url"),
+        DOT_OAUTH: Cloudflare.SecretsStore.Secret.lookup({
+          storeId: secretsStore.storeId, name: `BNQ_AGENT_INBOX_${stage.toUpperCase()}_DOT_OAUTH`,
+        }),
+      } : {}),
       AGENT_HOSTNAME,
       DEAD_LETTER_QUEUE: `${PREFIX}-ingest-dlq`,
       FEED_FETCH_QUEUE: `${PREFIX}-feed-fetch`,
