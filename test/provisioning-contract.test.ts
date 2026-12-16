@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "e86a5a728865685268bd874add64c38ae7f3be49239acbe9d335727382d24589";
+const CONTRACT_SHA256 = "694de2344b47ba2049795a8dedee5aa0563377d3ee6500681308f26f62685f42";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -47,6 +47,8 @@ const typeChecks: {
   listControlAudit: Same<typeof Schemas.ListControlAuditInputV1.Type, Contract.ListControlAuditInputV1>;
   findMessages: Same<typeof Schemas.FindMessagesInputV1.Type, Contract.FindMessagesInputV1>;
   eraseMessages: Same<typeof Schemas.EraseMessagesInputV1.Type, Contract.EraseMessagesInputV1>;
+  addFeedSubscription: Same<typeof Schemas.AddFeedSubscriptionInputV1.Type, Contract.AddFeedSubscriptionInputV1>;
+  feedSubscriptionRef: Same<typeof Schemas.FeedSubscriptionRefInputV1.Type, Contract.FeedSubscriptionRefInputV1>;
   // The contract repeats these lists (it imports nothing); they must match the act pipeline's own.
   actOutcomes: Same<Contract.ActOutcomeV1, "applied" | "no_op" | "replayed" | ActFailure["failure"] | PlanRefusal["failure"]>;
   agentStates: Same<Contract.AgentStateV1, AgentState>;
@@ -54,7 +56,7 @@ const typeChecks: {
   context: true, createInbox: true, listInboxes: true, listMailDomains: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
-  findMessages: true, eraseMessages: true,
+  findMessages: true, eraseMessages: true, addFeedSubscription: true, feedSubscriptionRef: true,
   actOutcomes: true, agentStates: true,
 };
 
@@ -175,6 +177,14 @@ const examples: ReadonlyArray<{
     name: "eraseMessages by sender", schema: Schemas.EraseMessagesInputV1,
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), sender: "person@outside.test" }, optional: [],
   },
+  {
+    name: "addFeedSubscription", schema: Schemas.AddFeedSubscriptionInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), url: "https://blog.example.com/feed.xml" }, optional: [],
+  },
+  {
+    name: "feedSubscriptionRef", schema: Schemas.FeedSubscriptionRefInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), subscriptionId: crypto.randomUUID() }, optional: [],
+  },
 ];
 
 describe("provisioning contract", () => {
@@ -225,6 +235,9 @@ describe("provisioning contract", () => {
     expect(erase({ schemaVersion: 1, inboxId, sender: `${"x".repeat(316)}@x.pt` })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, sender: "" })).toBeUndefined();
     expect(erase({ schemaVersion: 1, inboxId, sender: "   " })).toBeUndefined();
+    const feed = decode(Schemas.AddFeedSubscriptionInputV1);
+    expect(feed({ schemaVersion: 1, inboxId, url: "x".repeat(8_192) })).toBeDefined();
+    expect(feed({ schemaVersion: 1, inboxId, url: "x".repeat(8_193) })).toBeUndefined();
     const byDomain = (domain: string) => decode(Schemas.ListInboxesInputV1)({ schemaVersion: 1, domain });
     const longDomain = (length: number) => `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(length - 192)}`;
     expect(longDomain(253)).toHaveLength(253);

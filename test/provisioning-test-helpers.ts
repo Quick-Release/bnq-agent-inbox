@@ -71,6 +71,11 @@ export const organization = (organizationId: string, overrides: Partial<Provisio
       by: { readonly principalId: string } | { readonly inboxId: string },
       page: { readonly limit?: number; readonly cursor?: GrantCursorV1 } = {},
     ) => binding.listGrants(ctx(), { schemaVersion: 1, ...by, ...page }),
+    addFeedSubscription: (inboxId: string, url: string, requestId?: string) =>
+      binding.addFeedSubscription(requestId === undefined ? ctx() : { ...ctx(), requestId }, { schemaVersion: 1, inboxId, url }),
+    listFeedSubscriptions: (inboxId: string) => binding.listFeedSubscriptions(ctx(), { schemaVersion: 1, inboxId }),
+    removeFeedSubscription: (inboxId: string, subscriptionId: string) =>
+      binding.removeFeedSubscription(ctx(), { schemaVersion: 1, inboxId, subscriptionId }),
   };
 };
 

@@ -55,6 +55,8 @@ export interface ServicePeriodsDays {
   readonly endedPrincipalsAndCredentials: number;
   /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
   readonly orphanedRawMail: number;
+  /** A removed feed subscription's row, kept only to answer a late retry of its add, from the removal. */
+  readonly removedFeedSubscriptions: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
@@ -73,6 +75,14 @@ export interface IdentityLimits {
   readonly rotationOverlapSeconds: { readonly default: number; readonly max: number };
   /** `credentials.last_used_at` is written at most this often per credential (ADR 0006). */
   readonly lastUsedWriteIntervalSeconds: number;
+}
+
+/** Feed subscriptions (ADR 0014). */
+export interface FeedLimits {
+  /** Subscriptions per inbox. */
+  readonly subscriptionsPerInbox: number;
+  /** A feed URL's length, as given and once normalised. */
+  readonly urlMaxLength: number;
 }
 
 /** Agent acts (spec #36): one service-wide default for every inbox. */
@@ -110,6 +120,7 @@ export interface Env {
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
   readonly RETENTION_LIMITS: RetentionLimits;
+  readonly FEED_LIMITS: FeedLimits;
   /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
   readonly MAIL_ZONE_ID: string;
   /**

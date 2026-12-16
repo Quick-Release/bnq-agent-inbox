@@ -13,6 +13,7 @@ import { localState } from "alchemy/State/LocalState";
 import { Config, Effect, Redacted } from "effect";
 import { stageMonitors } from "./alerts.ts";
 import { stageCatchAll } from "./catch-all.ts";
+import { feedLimits } from "./feed-limits.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { workerObservability } from "./observability.ts";
@@ -144,6 +145,7 @@ export default Stack(
       IDENTITY_LIMITS: identityLimits,
       AGENT_ACTION_LIMITS: agentActionLimits,
       RETENTION_LIMITS: retentionLimits,
+      FEED_LIMITS: feedLimits,
     };
     yield* assertNoSecretValues(workerEnv);
 

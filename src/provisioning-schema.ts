@@ -246,6 +246,25 @@ export const EraseMessagesInputV1 = Schema.Union([
   Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, sender: Sender }),
 ]);
 
+/**
+ * A raw feed URL; the rules (ADR 0014) are checked by `addFeedSubscription`.
+ * This bound is above the URL cap (a config value) and only keeps the check
+ * and the audit cheap.
+ */
+const RawFeedUrl = Schema.String.check(Schema.isMaxLength(8_192));
+
+export const AddFeedSubscriptionInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  url: RawFeedUrl,
+});
+
+export const FeedSubscriptionRefInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  subscriptionId: SafeId,
+});
+
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */
 export const decodeStrict = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) => {
   const decode = Schema.decodeUnknownOption(schema as never, { onExcessProperty: "error" }) as (u: unknown) => Option.Option<S["Type"]>;

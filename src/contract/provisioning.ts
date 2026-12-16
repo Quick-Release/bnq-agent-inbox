@@ -313,7 +313,11 @@ export interface ListControlAuditInputV1 {
   readonly cursor?: AuditCursorV1;
   /** Only rows of this method, such as `createInbox` or a scheduled run's `purgeInbox`. */
   readonly method?: string;
-  /** Only rows about this target: an inbox, principal or credential id, or `principalId/inboxId` for a grant. */
+  /**
+   * Only rows about this target: an inbox, principal or credential id,
+   * `principalId/inboxId` for a grant, or `inboxId/subscriptionId` for a
+   * feed subscription.
+   */
   readonly targetId?: string;
 }
 
@@ -345,6 +349,27 @@ export interface FindMessagesInputV1 {
 export type EraseMessagesInputV1 =
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly messageIds: ReadonlyArray<string> }
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly sender: string };
+
+/**
+ * A feed URL (ADR 0014): at most 2048 characters, `https:` on the default
+ * port, no user name or password, and a host that is a DNS name with at
+ * least one dot: not an IP address in any notation, not `localhost`, and
+ * none of the service's own domains or any custom mail domain. The URL is
+ * normalised before it is stored and compared (host lower-cased, a trailing
+ * dot, a default `:443` and the fragment dropped); a URL the inbox already
+ * follows after that is `invalid_input` too.
+ */
+export interface AddFeedSubscriptionInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly url: string;
+}
+
+export interface FeedSubscriptionRefInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly subscriptionId: string;
+}
 
 // Outputs
 
@@ -748,6 +773,62 @@ export interface ErasedMessagesV1 {
   readonly allowlistEntriesErased?: number;
 }
 
+export const FEED_SUBSCRIPTION_STATUSES = ["active", "failing", "disabled", "gone", "moved"] as const;
+/**
+ * `active`: fetched on schedule. `failing`: recent fetches failed; still
+ * retried. `disabled`: failed too long; no longer fetched. `gone`: the
+ * publisher removed the feed (`410`). `moved`: the feed moved permanently to
+ * another host; not fetched until the new URL is added as a new subscription.
+ */
+export type FeedSubscriptionStatusV1 = (typeof FEED_SUBSCRIPTION_STATUSES)[number];
+
+export const FEED_ERROR_REASONS = [
+  "timeout",
+  "network_error",
+  "http_status",
+  "too_large",
+  "too_many_entries",
+  "invalid_feed",
+  "redirect_refused",
+  "too_many_redirects",
+  "platform_refused",
+  "rate_limited",
+] as const;
+/**
+ * Why the last fetch failed: `http_status` an unexpected status code,
+ * `too_large` a body over the size cap, `too_many_entries` too many entries
+ * to parse, `redirect_refused` a redirect to a URL the rules refuse,
+ * `platform_refused` Cloudflare refused the target, `rate_limited` the host
+ * answered `429` or `503`.
+ */
+export type FeedErrorReasonV1 = (typeof FEED_ERROR_REASONS)[number];
+
+/** One feed an inbox follows (ADR 0014). Times are `null` until the first fetch. */
+export interface FeedSubscriptionV1 {
+  readonly subscriptionId: string;
+  readonly inboxId: string;
+  /** The normalised feed URL. */
+  readonly url: string;
+  readonly status: FeedSubscriptionStatusV1;
+  /** When the last fetch ended, whatever its outcome. */
+  readonly lastFetchedAt: number | null;
+  readonly lastSuccessAt: number | null;
+  /** Why the last fetch failed; `null` after a success or before any fetch. */
+  readonly lastError: FeedErrorReasonV1 | null;
+  /** Only while `moved`: where the feed moved permanently. */
+  readonly movedTo?: string;
+  readonly createdAt: number;
+}
+
+export interface FeedSubscriptionResultV1 {
+  readonly subscription: FeedSubscriptionV1;
+}
+
+/** Oldest first; an inbox has few subscriptions, so the list is not paged. */
+export interface FeedSubscriptionListV1 {
+  readonly subscriptions: ReadonlyArray<FeedSubscriptionV1>;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -863,6 +944,26 @@ export interface ProvisioningMethodsV1 {
    * organization's separate choice (`removeAllowlistEntries`).
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
+  /**
+   * The inbox follows a feed (ADR 0014): only entries that appear after this
+   * call arrive, as messages. Checks the URL only; nothing is fetched during
+   * the call, and the first fetch is due at once, so read the status with
+   * `listFeedSubscriptions`. Idempotent per `requestId`: a retry gets the
+   * subscription the first call created, whatever its input; once that
+   * subscription was removed, a retry is `invalid_state` and adds nothing.
+   * `invalid_input` for a URL the rules refuse or the inbox already follows;
+   * `limit_reached` past 10 subscriptions on the inbox (a config value); `invalid_state`
+   * unless the inbox is active.
+   */
+  addFeedSubscription(ctx: ProvisioningContextV1, input: AddFeedSubscriptionInputV1): Promise<ProvisioningResult<FeedSubscriptionResultV1>>;
+  /** The inbox's subscriptions, oldest first. `invalid_state` for a deleted inbox. */
+  listFeedSubscriptions(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<FeedSubscriptionListV1>>;
+  /**
+   * Stops fetching the feed; items already delivered stay until their
+   * retention period ends. Removing a subscription that is not there changes
+   * nothing and is `ok`. Deleting the inbox removes its subscriptions.
+   */
+  removeFeedSubscription(ctx: ProvisioningContextV1, input: FeedSubscriptionRefInputV1): Promise<ProvisioningResult<{}>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -903,4 +1004,7 @@ export const PROVISIONING_METHODS = {
   listControlAudit: "read",
   findMessages: "restricted_read",
   eraseMessages: "write",
+  addFeedSubscription: "write",
+  listFeedSubscriptions: "read",
+  removeFeedSubscription: "write",
 } as const satisfies Record<ProvisioningMethodName, "read" | "restricted_read" | "write">;
