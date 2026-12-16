@@ -184,6 +184,14 @@ describe("Cloudflare's own refusals", () => {
     ]);
   });
 
+  it("times out a refusal whose body stalls", async () => {
+    const { url, message, view } = await subscribedInbox();
+    await scriptFeed(url, { status: 530, drip: { fill: "x", chunks: 1, intervalMs: 2_000 } });
+
+    await consumeFeed(message, { fetchTimeoutMs: 200 });
+    expect(await view()).toMatchObject({ lastError: "timeout" });
+  });
+
   it("treats a 403 or 530 with any other body as the host's own answer", async () => {
     const info = vi.spyOn(console, "info");
     const { url, message, view, subscriptionId } = await subscribedInbox();
@@ -240,11 +248,16 @@ describe("caps", () => {
   });
 
   it("times out a hung host", async () => {
-    const { url, message, view } = await subscribedInbox();
+    const warn = vi.spyOn(console, "warn");
+    const { url, message, view, subscriptionId } = await subscribedInbox("/feed.xml?k=v");
     await scriptFeed(url, { ...FEED, delayMs: 3_000 });
 
     await consumeFeed(message, { fetchTimeoutMs: 200 });
     expect(await view()).toMatchObject({ lastError: "timeout", lastSuccessAt: null });
+    expect(await failures(subscriptionId)).toBe(1);
+    expect(eventsOf(warn, "feed.unreachable", subscriptionId)).toEqual([
+      expect.objectContaining({ reason: "timeout", url: url.replace("?k=v", "") }),
+    ]);
   });
 
   it("times out a body that stalls", async () => {

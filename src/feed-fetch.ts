@@ -120,15 +120,13 @@ const readAll = async (reader: ReadableStreamDefaultReader<Uint8Array>, limit: n
 };
 
 /** The code of a Cloudflare refusal, or `undefined` when the response is the host's own. */
-const platformRefusal = async (response: Response): Promise<PlatformRefusalCode | undefined> => {
+const platformRefusal = async (response: Response, signal: AbortSignal): Promise<PlatformRefusalCode | undefined> => {
   const codes: ReadonlyArray<number> | undefined = PLATFORM_REFUSALS[response.status as keyof typeof PLATFORM_REFUSALS];
   if (codes === undefined || response.body === null) return undefined;
-  // The first bytes only; a longer body is the host's own page.
-  const reader = response.body.getReader();
-  const head = await reader.read();
-  await reader.cancel().catch(() => undefined);
-  if (head.done || head.value.byteLength > REFUSAL_BODY_BYTES) return undefined;
-  const match = /^error code: (\d{4})\s*$/.exec(new TextDecoder().decode(head.value));
+  // A longer body is the host's own page.
+  const head = await readCapped(response.body, REFUSAL_BODY_BYTES, signal);
+  if (head === undefined) return undefined;
+  const match = /^error code: (\d{4})\s*$/.exec(new TextDecoder().decode(head));
   const code = match === null ? undefined : Number(match[1]);
   return code !== undefined && codes.includes(code) ? code as PlatformRefusalCode : undefined;
 };
@@ -176,7 +174,7 @@ export const fetchFeed = async (url: string, options: FetchOptions): Promise<Fet
         continue;
       }
       if (response.status !== 200) {
-        const code = await platformRefusal(response);
+        const code = await platformRefusal(response, signal);
         await response.body?.cancel().catch(() => undefined);
         if (code !== undefined) return failed("platform_refused", current, { platformCode: code });
         return withUrl({ kind: "status" as const, status: response.status });

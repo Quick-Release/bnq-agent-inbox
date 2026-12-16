@@ -182,7 +182,7 @@ export const recordFetchFailure = (subscriptionId: string, now: number, reason: 
     const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_error = ${reason},
         consecutive_failures = consecutive_failures + 1, first_failure_at = coalesce(first_failure_at, ${now})
-      WHERE id = ${subscriptionId} AND status IN ('active', 'failing')`;
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing')`;
   });
 
 /**

@@ -190,17 +190,19 @@ export interface LogEvents {
   /** A permanent redirect to another host: the subscription is now `moved` and no longer fetched. */
   "feed.moved": Info<FeedField & { readonly url: LoggableUrl; readonly movedTo: LoggableUrl }>;
   /**
-   * A fetch that failed or was refused: a timeout, a network error, a refused
-   * redirect hop (`urlRefusal`), Cloudflare refusing the target
+   * A fetch we or Cloudflare refused: a redirect hop the URL rules refuse
+   * (`urlRefusal`) or one too many, Cloudflare refusing the target
    * (`platformCode`), or a body or entry count over its cap. `url` is the
    * request or redirect target concerned.
    */
   "feed.refused": Warn<FeedField & {
-    readonly reason: FeedErrorReasonV1;
+    readonly reason: Exclude<FeedErrorReasonV1, "timeout" | "network_error">;
     readonly url?: LoggableUrl;
     readonly platformCode?: PlatformRefusalCode;
     readonly urlRefusal?: FeedUrlRefusal;
   }>;
+  /** The feed host did not answer within the deadline, or could not be reached. */
+  "feed.unreachable": Warn<FeedField & { readonly reason: "timeout" | "network_error"; readonly url?: LoggableUrl }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;

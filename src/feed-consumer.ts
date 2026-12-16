@@ -64,9 +64,10 @@ const failFetch = async (ids: FeedFetchMessage, control: ReturnType<typeof Contr
   const { reason, platformCode, urlRefusal } = failure;
   await Effect.runPromise(recordFetchFailure(ids.subscriptionId, Date.now(), reason).pipe(Effect.provide(control)));
   const url = loggableUrl(failure.url);
+  const where = { inboxId: ids.inboxId, subscriptionId: ids.subscriptionId, ...url === undefined ? {} : { url } };
+  if (reason === "timeout" || reason === "network_error") return log("warn", "feed.unreachable", { ...where, reason });
   log("warn", "feed.refused", {
-    inboxId: ids.inboxId, subscriptionId: ids.subscriptionId, reason,
-    ...url === undefined ? {} : { url },
+    ...where, reason,
     ...platformCode === undefined ? {} : { platformCode },
     ...urlRefusal === undefined ? {} : { urlRefusal },
   });
