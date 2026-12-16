@@ -79,6 +79,20 @@ tickets #196–#202 and #204.)
   forgotten. Cloudflare Queues was considered and rejected: a message holds
   at most 128 KB, a delay at most 12 hours (the daily cap can need 24), and
   each redelivery counts as a retry towards the dead-letter queue.
+- **Review fixes (PR #206).** The stored URL is checked against the URL
+  rules again before each fetch, with our current hosts (a custom mail domain
+  can be added after the subscription), and refused as `url_refused`. The
+  consumer reads the subscription again after the fetch and delivers nothing
+  if it was removed, paused or deleted meanwhile. A new item's R2 prefix is
+  recorded for cleanup before its object is written, and storing or holding
+  it cancels the record; dropped held items get a cleanup record in the
+  transaction that drops them; so no object outlives a failed call.
+  Reconciliation does not take a held item's object for missing mail. A held
+  item keeps the feed URL it was fetched from. The boundary for new entries
+  is the first successful fetch, not the add: an entry published in between
+  is not delivered (the contract says so). Not changed: a duplicated queue
+  message can fetch a subscription twice and the later result's schedule
+  wins; seen keys and the daily cap still bound what is delivered.
 - **Validators stay when items are held back by a cap**, since held items no
   longer depend on the feed listing them again. An over-quota postpone still
   clears them (`recordFetchPostponed`).

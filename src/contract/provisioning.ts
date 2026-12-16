@@ -789,6 +789,7 @@ export const FEED_ERROR_REASONS = [
   "too_large",
   "too_many_entries",
   "invalid_feed",
+  "url_refused",
   "redirect_refused",
   "too_many_redirects",
   "platform_refused",
@@ -797,7 +798,9 @@ export const FEED_ERROR_REASONS = [
 /**
  * Why the last fetch failed: `http_status` an unexpected status code,
  * `too_large` a body over the size cap, `too_many_entries` too many entries
- * to parse, `redirect_refused` a redirect to a URL the rules refuse,
+ * to parse, `url_refused` the subscription's own URL is now refused by the
+ * rules (it names one of the service's domains added since), `redirect_refused`
+ * a redirect to a URL the rules refuse,
  * `platform_refused` Cloudflare refused the target, `rate_limited` the host
  * answered `429` or `503`.
  */
@@ -945,8 +948,10 @@ export interface ProvisioningMethodsV1 {
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
   /**
-   * The inbox follows a feed (ADR 0014): only entries that appear after this
-   * call arrive, as messages. Checks the URL only; nothing is fetched during
+   * The inbox follows a feed (ADR 0014): the first successful fetch records
+   * every entry it lists as seen and delivers none; only entries that appear
+   * after it arrive, as messages. An entry published between this call and
+   * that fetch is therefore not delivered. Checks the URL only; nothing is fetched during
    * the call, and the first fetch is due at once, so read the status with
    * `listFeedSubscriptions`. Idempotent per `requestId`: a retry gets the
    * subscription the first call created, whatever its input; once that

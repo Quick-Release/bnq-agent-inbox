@@ -120,6 +120,13 @@ const recordRefusal = async (
   });
 };
 
+/**
+ * Whether the subscription can still deliver: read again after the fetch, so
+ * one removed, paused or deleted while its host answered delivers nothing.
+ */
+const stillFetchable = async (env: Env, subscriptionId: string, inboxId: string): Promise<boolean> =>
+  await Effect.runPromise(fetchableSubscription(subscriptionId, inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL)))) !== undefined;
+
 /** Fetches one subscription's feed and stores its new entries. */
 const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   const { subscriptionId, inboxId } = body;
@@ -167,6 +174,7 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   }
   const items: FeedItemInput[] = [];
   for (const item of parsed.items) items.push(await toInput(subscriptionId, item));
+  if (!await stillFetchable(env, subscriptionId, inboxId)) return;
   const result = await inboxStub(env, inboxId).ingestFeedItems(
     { inboxId, subscriptionId, feedUrl, items, caps: feedCaps(env) },
     env.INGESTION_LIMITS.storageQuota,
@@ -203,6 +211,7 @@ const recordAnswer = async (
   const control = ControlLayer(env.CONTROL);
   const now = Date.now();
   if (outcome.status === 304) {
+    if (!await stillFetchable(env, subscriptionId, inboxId)) return;
     // Nothing new, but items held back by an earlier fetch may now have room.
     const result = await inboxStub(env, inboxId).releaseHeldFeedItems(
       { inboxId, subscriptionId, feedUrl: subscription.url, caps: feedCaps(env) }, env.INGESTION_LIMITS.storageQuota,

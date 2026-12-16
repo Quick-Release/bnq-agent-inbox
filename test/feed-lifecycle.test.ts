@@ -240,6 +240,38 @@ describe("held-back items (owner decision 5 on PR #206)", () => {
     expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post", "Newest post"]);
   });
 
+  it("keep the feed URL they were fetched from, after a permanent redirect within the host", async () => {
+    const { inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const one = capped({ itemsPerFetch: 1 });
+    const at = await baselined(url, subscriptionId, one);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, one);
+    const moved = `${url}?moved`;
+    await scriptFeed(url, { status: 301, headers: { location: moved } });
+    await scriptFeed(moved, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS, one);
+    const sources = (await listMessages(reader.token, inbox.id)).map((message) =>
+      [(message["untrusted"] as { subject: { value: string } }).subject.value, (message["feed"] as { feed_url: string }).feed_url]);
+    expect(sources).toEqual([["New post", url], ["Newer post", url]]);
+  });
+
+  it("are not taken for missing mail by reconciliation, and leave no cleanup records behind", async () => {
+    const { inbox, url, subscriptionId } = await subscribedInbox();
+    const one = capped({ itemsPerFetch: 1 });
+    const at = await baselined(url, subscriptionId, one);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000, one);
+
+    const { held, cleanup } = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) => ({
+      held: state.storage.sql.exec<{ id: string }>("SELECT message_id AS id FROM feed_held_items").toArray().map(({ id }) => id),
+      cleanup: state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM quarantine_cleanup").one().n,
+    }));
+    expect(held).toHaveLength(1);
+    expect(cleanup).toBe(0);
+    expect(await inboxStub(env, inbox.id).missingMessages(held)).toEqual([]);
+  });
+
   it("are deleted with their R2 objects when a removed subscription is forgotten", async () => {
     const { org, inbox, url, subscriptionId } = await subscribedInbox();
     const one = capped({ itemsPerFetch: 1 });
@@ -258,6 +290,21 @@ describe("held-back items (owner decision 5 on PR #206)", () => {
     const held = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
       state.storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM feed_held_items").one().n);
     expect(held).toBe(0);
+  });
+});
+
+describe("a subscription removed while its host answers", () => {
+  it("delivers nothing from that fetch", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEW, OLD]), delayMs: 500 });
+
+    const fetching = consumeFeed({ subscriptionId, inboxId: inbox.id });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    ok(await org.removeFeedSubscription(inbox.id, subscriptionId));
+    await fetching;
+    expect(await feedRequests(url)).toHaveLength(2);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
   });
 });
 

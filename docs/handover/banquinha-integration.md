@@ -55,10 +55,12 @@ audit readers `listInboxActivity`, `getInboxUsage` and `listControlAudit`.
 ### Feed subscriptions (can follow after go-live)
 
 An inbox can follow RSS, Atom and JSON feeds
-([ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md)). Every
-entry that appears in a feed after the subscription was added arrives in the
-inbox as a **feed item**, a delivered message of its own; nothing already in
-the feed is delivered. Three methods, each with `schemaVersion: 1`:
+([ADR 0014](../adr/0014-feed-items-as-a-second-message-source.md)). The
+subscription's first successful fetch records what the feed lists and
+delivers none of it; every entry that appears after that fetch arrives in the
+inbox as a **feed item**, a delivered message of its own. An entry published
+between the add and that fetch (usually within 15 minutes, longer if the
+first fetches fail) is not delivered. Three methods, each with `schemaVersion: 1`:
 
 | Method | Access | What the UI must do |
 | --- | --- | --- |
@@ -76,7 +78,9 @@ the feed is delivered. Three methods, each with `schemaVersion: 1`:
   Re-adding a `disabled` feed means removing it and adding it again.
 - **Error reasons** (`lastError`, a closed list in the contract): `timeout`,
   `network_error`, `http_status`, `too_large` (over 2 MiB), `too_many_entries`
-  (over 1,000), `invalid_feed`, `redirect_refused`, `too_many_redirects`,
+  (over 1,000), `invalid_feed`, `url_refused` (the feed's own URL now names
+  one of the service's domains, such as a custom mail domain added since;
+  remove the subscription), `redirect_refused`, `too_many_redirects`,
   `platform_refused` (Cloudflare refused the target) and `rate_limited`
   (`429` or `503`). Show them as hints; none needs action until the status
   changes.

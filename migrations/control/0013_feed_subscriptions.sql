@@ -26,7 +26,7 @@ CREATE TABLE feed_subscriptions (
   last_success_at INTEGER,
   last_error TEXT CHECK (last_error IS NULL OR last_error IN (
     'timeout', 'network_error', 'http_status', 'too_large', 'too_many_entries', 'invalid_feed',
-    'redirect_refused', 'too_many_redirects', 'platform_refused', 'rate_limited'
+    'url_refused', 'redirect_refused', 'too_many_redirects', 'platform_refused', 'rate_limited'
   )),
   consecutive_failures INTEGER NOT NULL DEFAULT 0,
   first_failure_at INTEGER,

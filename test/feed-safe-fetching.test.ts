@@ -134,6 +134,22 @@ describe("redirects", () => {
     ]);
   });
 
+  it("refuses the stored URL once it names a custom mail domain registered since, without fetching it", async () => {
+    const warn = vi.spyOn(console, "warn");
+    const { url, host, message, view, subscriptionId } = await subscribedInbox();
+    await scriptFeed(url, FEED);
+    await env.CONTROL.prepare("INSERT INTO mail_domains (domain, organization_id, zone_id, verified_at, enabled) VALUES (?, ?, 'test-zone', ?, 1)")
+      .bind(host, crypto.randomUUID(), Date.now()).run();
+
+    await consumeFeed(message);
+    expect(await view()).toMatchObject({ url, status: "active", lastError: "url_refused" });
+    expect(await failures(subscriptionId)).toBe(1);
+    expect(await feedRequests(url)).toEqual([]);
+    expect(eventsOf(warn, "feed.refused", subscriptionId)).toEqual([
+      expect.objectContaining({ reason: "url_refused", urlRefusal: "own_domain", url }),
+    ]);
+  });
+
   it("follows five hops and refuses a sixth", async () => {
     const { url, host, message, view, subscriptionId } = await subscribedInbox();
     const hop = (n: number) => `https://${host}/hop/${n}`;

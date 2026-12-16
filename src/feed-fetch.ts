@@ -172,6 +172,9 @@ export const fetchFeed = async (url: string, options: FetchOptions): Promise<Fet
   const failed = (reason: FeedErrorReasonV1, at: string, detail: Partial<FetchFailure> = {}): FetchOutcome =>
     withUrl({ kind: "failed" as const, reason, url: at, ...detail });
 
+  // The stored URL passed the rules when it was added; checked again, as our own hosts can grow (a new custom mail domain).
+  const start = options.checkUrl(url);
+  if (!start.ok) return failed("url_refused", url, { urlRefusal: start.refused });
   try {
     for (;;) {
       const response = await request(current, options, signal);
