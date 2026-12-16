@@ -639,6 +639,8 @@ export interface ListQuery {
   readonly hasAttachments?: boolean | undefined;
   /** Only messages carrying this agent label. */
   readonly label?: string | undefined;
+  /** Only mail, or only feed items. */
+  readonly source?: MessageSource | undefined;
   /**
    * Only messages an agent changed after this version, in version order
    * (oldest change first) instead of newest delivery first. `beforeSequence`
@@ -652,6 +654,8 @@ export interface FeedQuery {
   readonly limit: number;
   /** Only deliveries with a higher sequence: the agent's position. */
   readonly afterSequence: number;
+  /** Only mail, or only feed items. */
+  readonly source?: MessageSource | undefined;
 }
 
 export interface FeedPage {
@@ -1695,6 +1699,7 @@ export class InboxDO extends DurableObject<Env> {
         if (query.label !== undefined) {
           conditions.push(sql`m.id IN (SELECT l.message_id FROM message_labels l WHERE l.label = ${query.label})`);
         }
+        if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
         const changes = query.changedSince !== undefined;
         if (changes) conditions.push(sql`m.version > 0`, sql`m.version > ${query.changedSince}`);
         const rows = query.matchesNothing === true
@@ -1715,8 +1720,9 @@ export class InboxDO extends DurableObject<Env> {
 
   /**
    * One page of the delivery feed: retained deliveries after the agent's
-   * position, oldest first, with their current agent state, the inbox's
-   * head and retention floor, and its read accounting, in one transaction.
+   * position (of one `source`, when the query names one), oldest first,
+   * with their current agent state, the inbox's head and retention floor,
+   * and its read accounting, in one transaction.
    * A sequence is taken in the transaction that makes mail visible, so no
    * delivery with a lower one can commit after this read.
    */
@@ -1724,8 +1730,9 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const rows = yield* selectSummaries(
-          [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`], "ASC", query.limit + 1);
+        const conditions = [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`];
+        if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
+        const rows = yield* selectSummaries(conditions, "ASC", query.limit + 1);
         const counter = yield* readDeliveryCounter;
         yield* countRead(reader, Date.now());
         return {

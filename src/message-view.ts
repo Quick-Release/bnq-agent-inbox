@@ -173,7 +173,7 @@ const Auth = Schema.Struct({
 });
 
 /** Where a message came from (ADR 0014): mail, or an entry of a feed the inbox follows. */
-const Source = Schema.Literals(["inbound_email", "feed_item"]);
+export const Source = Schema.Literals(["inbound_email", "feed_item"]);
 
 /**
  * A feed item's provenance, in place of mail's `auth` block (ADR 0014): the
