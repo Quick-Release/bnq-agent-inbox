@@ -39,6 +39,12 @@ Consequences, settled in the same grilling:
   interval (floor 15, at least the feed's `ttl`, capped at 24 h), 2 MiB body,
   20 new items per fetch and 100 per subscription per day, 5 redirect hops,
   `failing` after 5 failures, `disabled` after 3 days, `gone` on 410.
+  (Amended by [spike 0009](../spikes/0009-feed-parsing-and-private-fetch.md):
+  the byte cap alone does not bound memory, since 2 MiB of 14,000 tiny items
+  peaked near 90 MiB; a feed with more than about 1,000 entries is refused
+  before parsing. Cloudflare's own refusals of private targets (`530`/1016,
+  `403`/1002, `403`/1003) count as fetch failures, never as the feed host's
+  answer; our URL checks stay, as that blocking is undocumented.)
 
 ## Considered options
 
