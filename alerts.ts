@@ -73,16 +73,23 @@ const worker = (targets: MonitorTargets) => `accountTag = ${literal(targets, "ac
 const logEvent = (targets: MonitorTargets, event: LogEvent) =>
   `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND attributes['event'] = '${event}'`;
 
-/**
- * The platform's invocation logs, one per invocation (`logType`
- * `cf-worker-event`). A failed invocation's log has level `error` (an `email()`
- * killed for CPU, a Workflow step that threw). Its outcome and entrypoint are
- * in `attributes`, which the SQL API lets a query compare but not aggregate.
- */
-const invocationLogs = (targets: MonitorTargets) =>
-  `FROM logs.workersLogs WHERE ${worker(targets)} AND logType = 'cf-worker-event'`;
-
 const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
+
+// The conditions, as `WHERE` fragments. Two read the platform's invocation
+// logs, one per invocation (`logType` `cf-worker-event`): a failed
+// invocation's log has level `error` (an `email()` killed for CPU, a Workflow
+// step that threw), and its outcome and entrypoint are in `attributes`, which
+// the SQL API lets a query compare in `WHERE` but not use inside `countIf`.
+
+/** A failed `email()` invocation (a rate-limit deferral is one too, #93). */
+const EMAIL_FAILURE = "logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error'";
+/** The dead-letter consumer recorded a message. */
+const DEAD_LETTER = "attributes['event'] = 'dlq.recorded'";
+/** A message stored more than 30 minutes after it was accepted. */
+const LATE_STORE = `(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > ${INGEST_LAG_LIMIT_MS})`;
+/** A call to the provisioning entrypoint that did not end ok, a caller's cancel included (#57). */
+const PROVISIONING_FAILURE =
+  "logType = 'cf-worker-event' AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'";
 
 /**
  * Custom analytics alert policies (Monitors) the account allows: 5, found by
@@ -98,12 +105,66 @@ export const ACCOUNT_MONITOR_LIMIT = 5;
 const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
 
 /**
- * The Monitors of ADR 0011: five, the account's limit, with dead letters
- * and ingest lag sharing one. Thresholds are per-minute rates from
- * `perMinute`; an ungrouped `COUNT` over an empty window reads `0`
- * (spike 0007), so `> 0` and `<` triggers both work.
+ * Failed agent authentications in 15 minutes that make `health` fire. The
+ * target is 50, the minimum the `auth-failures` anomaly Monitor had. It is
+ * 1 while `health` runs beside the old Monitors (#205): one request with a
+ * made-up credential then proves the Monitor end to end. The follow-up PR
+ * that removes the old Monitors sets it to 50.
+ */
+export const HEALTH_AUTH_FAILURE_LIMIT = 1;
+
+/**
+ * The rows `health` sorts, told apart by plain columns, because the SQL API
+ * refuses `attributes[...]` inside `countIf` (2026-12-16). Each condition's
+ * events come from one kind of invocation: `scheduled.completed` from the
+ * cron, `agent_auth_failed` from `fetch`, and every failure from an `email`,
+ * `queue` or `jsrpc` invocation.
+ */
+const HEARTBEAT_ROWS = "logType = 'cf-worker' AND invocationType = 'scheduled'";
+const AUTH_FAILURE_ROWS = "logType = 'cf-worker' AND invocationType = 'fetch'";
+/** `health`'s window is 45 minutes, for the heartbeat; every other condition keeps its own 15. */
+const LAST_15_MINUTES = "timestamp > NOW() - INTERVAL '15' MINUTE";
+
+/**
+ * One Monitor for every condition of ADR 0011, so the project uses one of the
+ * account's five (#205). Its query is a sum, `> 0` when anything is wrong:
+ * - each failure in the last 15 minutes: a failed `email()`, a dead letter,
+ *   a message stored more than 30 minutes after it was accepted, a
+ *   provisioning call that did not end ok;
+ * - 1 when failed agent authentications in the last 15 minutes reach
+ *   `HEALTH_AUTH_FAILURE_LIMIT`, a fixed threshold in place of the anomaly
+ *   trigger: it fires on everything the anomaly did (its minimum was 50), and
+ *   also on a high rate that lasts;
+ * - 1 when no scheduled run completed in the 45-minute window.
+ * Replayed on production's logs every 10 minutes from 2026-12-11 to
+ * 2026-12-16, it fired exactly when the old Monitors did.
+ */
+const health: Monitor = {
+  key: "health",
+  description:
+    "Something is wrong: a failed email(), a dead letter, a message stored over 30 minutes late or a failed provisioning call " +
+    "in 15 minutes, a burst of failed agent authentications, or no scheduled run in 45 minutes",
+  trigger: { type: "threshold", operator: ">", value: perMinute(0, 45), window: "45m" },
+  query: (targets) =>
+    "SELECT " +
+    `countIf(NOT (${HEARTBEAT_ROWS}) AND NOT (${AUTH_FAILURE_ROWS}) AND ${LAST_15_MINUTES})` +
+    ` + if(countIf(${AUTH_FAILURE_ROWS} AND ${LAST_15_MINUTES}) >= ${HEALTH_AUTH_FAILURE_LIMIT}, 1, 0)` +
+    ` + if(countIf(${HEARTBEAT_ROWS}) = 0, 1, 0) AS value ` +
+    `FROM logs.workersLogs WHERE ${worker(targets)} AND (` +
+    `(${EMAIL_FAILURE}) OR ${DEAD_LETTER} OR ${LATE_STORE} OR (${PROVISIONING_FAILURE}) OR ` +
+    "attributes['event'] = 'agent_auth_failed' OR attributes['event'] = 'scheduled.completed')",
+};
+
+/**
+ * The Monitors of ADR 0011. `health` (#205) covers what the other four do;
+ * they stay until it is proven live, and the follow-up PR removes them.
+ * `auth-failures` is already gone, to free the account's fifth slot for
+ * `health`. Thresholds are per-minute rates from `perMinute`; an ungrouped
+ * `COUNT` over an empty window reads `0` (spike 0007), so `> 0` and `<`
+ * triggers both work.
  */
 export const MONITORS: ReadonlyArray<Monitor> = [
+  health,
   {
     key: "email-failures",
     description:
@@ -115,7 +176,7 @@ export const MONITORS: ReadonlyArray<Monitor> = [
     // rate-limit deferral is one too, so a burst over the inbox limit fires
     // this, read as "an inbox is flooded or something failed" (#93).
     trigger: ANY_IN_15_MINUTES,
-    query: (targets) => `SELECT COUNT(*) AS value ${invocationLogs(targets)} AND invocationType = 'email' AND level = 'error'`,
+    query: (targets) => `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND ${EMAIL_FAILURE}`,
   },
   {
     key: "ingest-trouble",
@@ -127,9 +188,7 @@ export const MONITORS: ReadonlyArray<Monitor> = [
     // see feature 13, "Known limit".
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>
-      `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND (` +
-      "attributes['event'] = 'dlq.recorded' OR " +
-      `(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > ${INGEST_LAG_LIMIT_MS}))`,
+      `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND (${DEAD_LETTER} OR ${LATE_STORE})`,
   },
   {
     key: "heartbeat",
@@ -138,31 +197,13 @@ export const MONITORS: ReadonlyArray<Monitor> = [
     query: (targets) => logEvent(targets, "scheduled.completed"),
   },
   {
-    key: "auth-failures",
-    description: "A spike of failed agent authentications (credential stuffing or a broken client)",
-    trigger: {
-      type: "anomaly",
-      direction: "spike",
-      zScore: 3,
-      window: "15m",
-      baselineWindow: "2h",
-      // 50 failures in 15 minutes, as a count: the minimum compares the
-      // window's count, not a per-minute rate. On `skeleton` (2026-12-09) a
-      // minimum of 3 fired on 5 failures, which read per minute would be 0.33.
-      minimumThreshold: 50,
-    },
-    query: (targets) => logEvent(targets, "agent_auth_failed"),
-  },
-  {
     key: "provisioning-failures",
     description: "A provisioning call failed, even one that never reached our code (#57)",
     // The invocation logs name the entrypoint, so Durable Object calls (whose
     // client aborts are routine) are not counted. Any outcome but `ok`
     // counts, a caller's cancel included.
     trigger: ANY_IN_15_MINUTES,
-    query: (targets) =>
-      `SELECT COUNT(*) AS value ${invocationLogs(targets)} ` +
-      "AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'",
+    query: (targets) => `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND ${PROVISIONING_FAILURE}`,
   },
 ];
 

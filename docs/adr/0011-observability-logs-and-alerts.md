@@ -86,6 +86,19 @@ datasets for invocations, queues and Durable Objects.
     store).
   - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
     error-level events, with no Monitor of their own.
+  - **One Monitor, `health`** (amended 2026-12-16, #205). Other projects in
+    the account need Monitors too, and the owner set one per project. One
+    threshold Monitor (`> 0`, 45 m window) sums every condition above, each
+    over its own window: failures (1–3, 6) counted over the last 15 m, the
+    heartbeat over the whole 45 m. The anomaly trigger (5) becomes a fixed
+    threshold of 50 failed authentications in 15 m, its old minimum, so it
+    fires on everything the anomaly did, and also on a high rate that lasts.
+    Replayed on production's logs from 2026-12-11 to 2026-12-16, it fired
+    exactly when the five did. What is lost: while one condition fires, a
+    second sends no new e-mail, and the e-mail does not say which one fired
+    (feature 13 has the triage query). It replaces the five in two deploys:
+    `auth-failures` is deleted first to free a slot, `health` runs beside
+    the other four until it is proven live, then a second PR removes them.
 - **Every Monitor reads Workers Logs (`logs.workersLogs`).** Amended (#72,
   2026-12-09). The first design preferred platform datasets to our own
   events, so that failures outside our code would be seen too: the `email()` and
