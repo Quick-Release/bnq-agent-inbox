@@ -7,18 +7,21 @@
  * another or the mail path.
  */
 import { Effect } from "effect";
+import { STAGE_HOSTNAMES } from "../stages.ts";
 import { ControlLayer, publishInboxQuota, recordDeadLetter } from "./control.ts";
 import type { Env, FeedFetchMessage } from "./env.ts";
-import { type FetchOutcome, fetchFeed } from "./feed-fetch.ts";
+import { tooManyEntries } from "./feed-entries.ts";
+import { type FetchFailure as FetchRefusal, type FetchOutcome, fetchFeed } from "./feed-fetch.ts";
 import { type FeedItem, feedItemKey, parseFeedItems } from "./feed-items.ts";
 import type { FeedErrorReasonV1 } from "./contract/provisioning.ts";
 import { afterFailure, regularIntervalMs, retryAfterAt } from "./feed-schedule.ts";
 import {
-  dueSubscriptions, type FetchableSubscription, fetchableSubscription, failureHistory, type FetchSuccess, recordFetchFailure,
-  recordFetchSuccess, recordGone, scheduleNextFetch,
+  customMailDomains, dueSubscriptions, type FetchableSubscription, fetchableSubscription, failureHistory, type FetchSuccess,
+  markSubscriptionMoved, recordFetchFailure, recordFetchSuccess, recordGone, scheduleNextFetch, updateSubscriptionUrl,
 } from "./feed-subscriptions.ts";
+import { checkFeedUrl } from "./feed-url.ts";
 import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
-import { log, loggedError } from "./log.ts";
+import { log, loggableUrl, loggedError } from "./log.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 
 /**
@@ -50,9 +53,12 @@ const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItem
   return { key, item, bodyText, textTruncated: bodyText !== item.text };
 };
 
-/** A fetch that got no answer: the timeout's own error, or any other network failure. */
-const unanswered = (error: unknown): FeedErrorReasonV1 =>
-  error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
+/** Hosts no redirect may lead to, as for the URL Banquinha adds: every stage's, this stage's and every custom mail domain. */
+const ownHosts = async (env: Env): Promise<ReadonlySet<string>> => {
+  const domains = await Effect.runPromise(customMailDomains.pipe(Effect.provide(ControlLayer(env.CONTROL))));
+  const hosts = [...STAGE_HOSTNAMES, env.MAIL_DOMAIN, env.AGENT_HOSTNAME, ...domains];
+  return new Set(hosts.map((host) => host.toLowerCase().replace(/\.$/, "")));
+};
 
 /** Records a `200` that was stored, or a `304`: due again after the regular interval for the feed's `ttl`. */
 const recordSuccess = async (env: Env, subscriptionId: string, validators: Omit<FetchSuccess, "now" | "nextFetchAt">) => {
@@ -85,6 +91,27 @@ const recordFailure = async (
   }
 };
 
+/**
+ * A fetch that ended without a usable answer (timeout, network error, a
+ * redirect without a `Location`) or that we or Cloudflare refused: a failure
+ * like any other, through `recordFailure`. A refusal also logs
+ * `feed.refused`, which adds what was refused to `feed.fetch-error`.
+ */
+const recordRefusal = async (
+  env: Env, inboxId: string, subscription: FetchableSubscription, failure: Omit<FetchRefusal, "kind">,
+): Promise<void> => {
+  const { reason, platformCode, urlRefusal } = failure;
+  await recordFailure(env, inboxId, subscription, { reason, status: failure.status ?? null, retryAfter: null });
+  if (reason === "timeout" || reason === "network_error" || reason === "http_status") return;
+  const url = loggableUrl(failure.url);
+  log("warn", "feed.refused", {
+    inboxId, subscriptionId: subscription.id, reason,
+    ...url === undefined ? {} : { url },
+    ...platformCode === undefined ? {} : { platformCode },
+    ...urlRefusal === undefined ? {} : { urlRefusal },
+  });
+};
+
 /** Fetches one subscription's feed and stores its new entries. */
 const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   const { subscriptionId, inboxId } = body;
@@ -92,17 +119,37 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   // Removed, paused or deleted since the scheduled run sent it: nothing to fetch.
   const subscription = await Effect.runPromise(fetchableSubscription(subscriptionId, inboxId).pipe(Effect.provide(control)));
   if (subscription === undefined) return;
-  let outcome: FetchOutcome;
-  try {
-    outcome = await fetchFeed(subscription.url, {
-      timeoutMs: env.FEED_LIMITS.fetchTimeoutMs, etag: subscription.etag, lastModified: subscription.last_modified,
-    });
-  } catch (error) {
-    await recordFailure(env, inboxId, subscription, { reason: unanswered(error), status: null, retryAfter: null });
+  const limits = env.FEED_LIMITS;
+  const own = await ownHosts(env);
+  const outcome = await fetchFeed(subscription.url, {
+    timeoutMs: limits.fetchTimeoutMs,
+    maxBodyBytes: limits.maxBodyBytes,
+    maxRedirects: limits.maxRedirects,
+    checkUrl: (raw) => checkFeedUrl(raw, own, limits.urlMaxLength),
+    etag: subscription.etag,
+    lastModified: subscription.last_modified,
+  });
+  let feedUrl = subscription.url;
+  if (outcome.permanentUrl !== undefined
+    && await Effect.runPromise(updateSubscriptionUrl(subscriptionId, outcome.permanentUrl).pipe(Effect.provide(control)))) {
+    feedUrl = outcome.permanentUrl;
+  }
+  if (outcome.kind === "moved") {
+    if (await Effect.runPromise(markSubscriptionMoved(subscriptionId, Date.now(), outcome.to).pipe(Effect.provide(control)))) {
+      log("info", "feed.moved", { inboxId, subscriptionId, url: loggableUrl(feedUrl)!, movedTo: loggableUrl(outcome.to)! });
+    }
+    return;
+  }
+  if (outcome.kind === "failed") {
+    await recordRefusal(env, inboxId, subscription, outcome);
     return;
   }
   if (outcome.kind !== "ok") {
     await recordAnswer(env, inboxId, subscription, outcome);
+    return;
+  }
+  if (tooManyEntries(outcome.body, limits.maxEntries)) {
+    await recordRefusal(env, inboxId, subscription, { reason: "too_many_entries", url: outcome.url, status: 200 });
     return;
   }
   const parsed = await parseFeedItems(outcome.body, outcome.url);
@@ -114,7 +161,7 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
   for (const item of parsed.items) items.push(await toInput(subscriptionId, item));
   const result = await inboxStub(env, inboxId).ingestFeedItems(
     {
-      inboxId, subscriptionId, feedUrl: subscription.url, items,
+      inboxId, subscriptionId, feedUrl, items,
       caps: { perFetch: env.FEED_LIMITS.itemsPerFetch, perDay: env.FEED_LIMITS.itemsPerSubscriptionPerDay },
     },
     env.INGESTION_LIMITS.storageQuota,

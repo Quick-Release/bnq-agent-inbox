@@ -197,6 +197,35 @@ export const fetchableSubscription = (subscriptionId: string, inboxId: string) =
     return rows[0];
   });
 
+/**
+ * Adopts the URL a permanent redirect within the feed's host led to. Kept
+ * as it was when the inbox already follows that URL through another live
+ * subscription. Returns whether it changed.
+ */
+export const updateSubscriptionUrl = (subscriptionId: string, url: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET url = ${url}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM feed_subscriptions other WHERE other.inbox_id = feed_subscriptions.inbox_id
+          AND other.url = ${url} AND other.removed_at IS NULL)
+      RETURNING id`;
+    return rows.length === 1;
+  });
+
+/**
+ * Sets the subscription `moved` to `movedTo` (checked by `checkFeedUrl`):
+ * no longer fetched until Banquinha adds the new URL as a subscription.
+ * False when it was no longer fetched, and nothing changed.
+ */
+export const markSubscriptionMoved = (subscriptionId: string, now: number, movedTo: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ id: string }>`UPDATE feed_subscriptions SET status = 'moved', moved_to = ${movedTo}, last_fetched_at = ${now}
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing') RETURNING id`;
+    return rows.length === 1;
+  });
+
 export interface FetchSuccess {
   readonly now: number;
   readonly nextFetchAt: number;

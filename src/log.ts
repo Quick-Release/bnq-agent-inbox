@@ -12,6 +12,8 @@ import type { AuthFailureDetail } from "./authenticate.ts";
 import { Cause } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { FeedErrorReasonV1, ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { PlatformRefusalCode } from "./feed-fetch.ts";
+import type { FeedUrlRefusal } from "./feed-url.ts";
 
 export type LogLevel = "error" | "warn" | "info";
 
@@ -43,6 +45,19 @@ interface InboxField {
 interface FeedField extends InboxField {
   readonly subscriptionId: string;
 }
+/**
+ * A URL with no query, fragment or userinfo, which can hold a token: the
+ * only kind of URL a log line takes, made by `loggableUrl`.
+ */
+export type LoggableUrl = string & { readonly __loggableUrl: true };
+
+/** `raw` as a log line may show it; `undefined` for a value that is not a URL. */
+export const loggableUrl = (raw: string): LoggableUrl | undefined => {
+  if (!URL.canParse(raw)) return undefined;
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}${url.pathname}` as LoggableUrl;
+};
+
 interface RawField extends InboxField {
   readonly r2Key: string;
 }
@@ -168,7 +183,7 @@ export interface LogEvents {
   "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
-  // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
+  // Feeds (ADR 0014): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
   /**
    * A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch),
    * `itemsOverCap` the new items held back by the per-fetch or per-day item cap.
@@ -191,6 +206,21 @@ export interface LogEvents {
   /** The feed answered `410 Gone`: status `gone`, no longer fetched. */
   "feed.gone": Info<FeedField>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
+  /** A permanent redirect to another host: the subscription is now `moved` and no longer fetched. */
+  "feed.moved": Info<FeedField & { readonly url: LoggableUrl; readonly movedTo: LoggableUrl }>;
+  /**
+   * A fetch we or Cloudflare refused: a redirect hop the URL rules refuse
+   * (`urlRefusal`) or one too many, Cloudflare refusing the target
+   * (`platformCode`), or a body or entry count over its cap. `url` is the
+   * request or redirect target concerned. Follows the fetch's
+   * `feed.fetch-error`, adding what was refused.
+   */
+  "feed.refused": Warn<FeedField & {
+    readonly reason: Exclude<FeedErrorReasonV1, "timeout" | "network_error" | "http_status">;
+    readonly url?: LoggableUrl;
+    readonly platformCode?: PlatformRefusalCode;
+    readonly urlRefusal?: FeedUrlRefusal;
+  }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;

@@ -14,4 +14,7 @@ export const feedLimits = {
   fetchTimeoutMs: 15_000,
   itemsPerFetch: 20,
   itemsPerSubscriptionPerDay: 100,
+  maxBodyBytes: 2 * 1024 * 1024,
+  maxEntries: 1_000,
+  maxRedirects: 5,
 } satisfies FeedLimits;
