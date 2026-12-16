@@ -127,13 +127,25 @@ export const removeSubscription = (inboxId: string, subscriptionId: string, now:
     return removed.length === 1;
   });
 
-/** Deletes subscriptions removed before `before`, at most `limit`; returns how many. */
-export const pruneRemovedSubscriptions = (before: number, limit: number) =>
+/**
+ * Subscriptions removed before `before`, oldest removal first, at most
+ * `limit`: their tombstones are past their period. The conditions repeat
+ * `feed_subscriptions_removed`'s, so the read stays on that index.
+ */
+export const removedSubscriptionsBefore = (before: number, limit: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const rows = yield* sql<{ id: string }>`DELETE FROM feed_subscriptions WHERE id IN (
-        SELECT id FROM feed_subscriptions WHERE removed_at IS NOT NULL AND removed_at < ${before} ORDER BY removed_at LIMIT ${limit})
-      RETURNING id`;
+    return yield* sql<{ id: string; inbox_id: string }>`SELECT id, inbox_id FROM feed_subscriptions
+      WHERE removed_at IS NOT NULL AND removed_at < ${before} ORDER BY removed_at LIMIT ${limit}`;
+  });
+
+/** Deletes the given removed subscriptions; a live one is never deleted here. Returns how many went. */
+export const deleteRemovedSubscriptions = (ids: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    if (ids.length === 0) return 0;
+    const rows = yield* sql<{ id: string }>`DELETE FROM feed_subscriptions
+      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) AND removed_at IS NOT NULL RETURNING id`;
     return rows.length;
   });
 
@@ -179,4 +191,11 @@ export const recordFetchSuccess = (subscriptionId: string, now: number) =>
     const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now}, last_success_at = ${now}, last_error = NULL
       WHERE id = ${subscriptionId}`;
+  });
+
+/** Records a fetch whose new entries the inbox postponed for lack of room: fetched, but not a success. */
+export const recordFetchPostponed = (subscriptionId: string, now: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE feed_subscriptions SET last_fetched_at = ${now} WHERE id = ${subscriptionId}`;
   });

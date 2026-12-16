@@ -11,7 +11,9 @@ import { ControlLayer, publishInboxQuota, recordDeadLetter } from "./control.ts"
 import type { Env, FeedFetchMessage } from "./env.ts";
 import { fetchFeed } from "./feed-fetch.ts";
 import { type FeedItem, feedItemKey, parseFeedItems } from "./feed-items.ts";
-import { dueSubscriptions, fetchableSubscription, recordFetchSuccess, scheduleNextFetch } from "./feed-subscriptions.ts";
+import {
+  dueSubscriptions, fetchableSubscription, recordFetchPostponed, recordFetchSuccess, scheduleNextFetch,
+} from "./feed-subscriptions.ts";
 import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
@@ -73,6 +75,14 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
     env.INGESTION_LIMITS.storageQuota,
   );
   await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
+  if (result.postponed > 0) {
+    // Not a success: what the feed answered is not all stored, so nothing
+    // here may make a later fetch skip it (a conditional request's validators,
+    // for one). The cron skips the inbox while it is over quota.
+    await Effect.runPromise(recordFetchPostponed(subscriptionId, Date.now()).pipe(Effect.provide(control)));
+    log("info", "feed.postponed", { inboxId, subscriptionId, itemsNew: result.stored, itemsPostponed: result.postponed });
+    return;
+  }
   await Effect.runPromise(recordFetchSuccess(subscriptionId, Date.now()).pipe(Effect.provide(control)));
   log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: result.stored });
 };

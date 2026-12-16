@@ -464,6 +464,11 @@ export interface FeedIngestResult {
   readonly baseline: boolean;
   /** Feed items delivered by this call. */
   readonly stored: number;
+  /**
+   * New entries left unseen because the inbox is over its storage quota
+   * (spec #195, story 32): a later fetch delivers them once there is room.
+   */
+  readonly postponed: number;
   readonly quota: QuotaState;
 }
 
@@ -774,6 +779,13 @@ const nextDeliverySequence = Effect.gen(function* () {
   const [counter] = yield* sql<{ last_value: number }>`
     UPDATE delivery_counter SET last_value = last_value + 1 WHERE id = 1 RETURNING last_value`;
   return counter!.last_value;
+});
+
+/** Whether delivered usage is over the quota now, read without changing the stored quota state. */
+const usageOverQuota = Effect.fnUntraced(function* (quota: IngestionLimits["storageQuota"]) {
+  const sql = yield* SqlClient.SqlClient;
+  const [usage] = yield* sql<{ bytes: number; messages: number }>`SELECT bytes, messages FROM delivered_usage WHERE id = 1`;
+  return usage!.bytes > quota.bytes || usage!.messages > quota.messages;
 });
 
 /** Use inside any transaction that changes delivered usage. Replays return the current revision. */
@@ -1452,6 +1464,11 @@ export class InboxDO extends DurableObject<Env> {
    * sequence and state `new`, indexed for search, and its key recorded. A
    * retried fetch therefore stores nothing twice; an entry that lost a race
    * with a concurrent call has its R2 object deleted again.
+   *
+   * Like mail, an entry is stored only while the inbox is not over its
+   * storage quota (ADR 0005). Once it is, the remaining new entries stay
+   * unseen and are counted as `postponed`, so a later fetch delivers them
+   * once there is room; nothing is dropped.
    */
   async ingestFeedItems(batch: FeedItemBatch, quota: IngestionLimits["storageQuota"]): Promise<FeedIngestResult> {
     const { subscriptionId } = batch;
@@ -1468,13 +1485,18 @@ export class InboxDO extends DurableObject<Env> {
       }));
     }));
     let stored = 0;
+    let postponed = 0;
+    const seen = (key: string) => Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
+      return row !== undefined;
+    });
     for (const input of baseline ? [] : batch.items) {
-      const seen = (key: string) => Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const [row] = yield* sql`SELECT 1 FROM feed_seen_items WHERE subscription_id = ${subscriptionId} AND item_key = ${key}`;
-        return row !== undefined;
-      });
       if (await this.#run(seen(input.key))) continue;
+      if (postponed > 0 || await this.#run(usageOverQuota(quota))) {
+        postponed++;
+        continue;
+      }
       const id = uuidv7();
       const r2Key = feedItemObjectKey(batch.inboxId, id);
       const json = JSON.stringify(input.item);
@@ -1482,7 +1504,8 @@ export class InboxDO extends DurableObject<Env> {
       const inserted = await this.#run(Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql.withTransaction(Effect.gen(function* () {
-          if (yield* seen(input.key)) return false;
+          if (yield* seen(input.key)) return "seen" as const;
+          if (yield* usageOverQuota(quota)) return "over_quota" as const;
           const now = Date.now();
           yield* sql`INSERT INTO messages ${sql.insert({
             id,
@@ -1512,13 +1535,31 @@ export class InboxDO extends DurableObject<Env> {
           })}`;
           yield* indexMessage(id, { author: input.item.author });
           yield* sql`INSERT INTO feed_seen_items (subscription_id, item_key, seen_at) VALUES (${subscriptionId}, ${input.key}, ${now})`;
-          return true;
+          return "stored" as const;
         }));
       }));
-      if (inserted) stored++;
+      if (inserted === "stored") stored++;
       else await deletePrefix(this.env.MAIL, messagePrefix(batch.inboxId, id));
+      if (inserted === "over_quota") postponed++;
     }
-    return { baseline, stored, quota: await this.refreshQuota(quota) };
+    return { baseline, stored, postponed, quota: await this.refreshQuota(quota) };
+  }
+
+  /**
+   * Forgets removed subscriptions (ADR 0010): their seen keys and first-fetch
+   * records. Called once the control plane drops their tombstones, so never
+   * for a subscription that can still be fetched; feed items they delivered
+   * stay until retention or erasure. Idempotent.
+   */
+  forgetFeedSubscriptions(subscriptionIds: ReadonlyArray<string>): Promise<void> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ids = JSON.stringify(subscriptionIds);
+      yield* sql.withTransaction(Effect.gen(function* () {
+        yield* sql`DELETE FROM feed_seen_items WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
+        yield* sql`DELETE FROM feed_baselines WHERE subscription_id IN (SELECT value FROM json_each(${ids}))`;
+      }));
+    }));
   }
 
   /** Queue cleanup is immediate. The alarm also covers exhausted retries and late attachment writes. */

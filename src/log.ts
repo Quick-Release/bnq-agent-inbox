@@ -162,6 +162,8 @@ export interface LogEvents {
   "retention.control-plane-failed": Caught<{}>;
   /** The control-plane retention job could not check or delete one inbox's orphaned raw mail. */
   "retention.orphan-inbox-failed": Caught<InboxField>;
+  /** The control-plane retention job could not clear one inbox's records of its removed feed subscriptions. */
+  "retention.feed-records-failed": Caught<InboxField>;
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   "erasure-ledger.prune-failed": Caught<{}>;
@@ -171,6 +173,11 @@ export interface LogEvents {
   // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
   /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
   "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
+  /**
+   * A feed answered while its inbox was over its storage quota: `itemsNew`
+   * were stored before it filled up, `itemsPostponed` wait for a later fetch.
+   */
+  "feed.postponed": Info<FeedField & { readonly itemsNew: number; readonly itemsPostponed: number }>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).

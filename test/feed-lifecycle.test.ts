@@ -1,0 +1,301 @@
+/**
+ * Feed items across the inbox's life (ADR 0005, ADR 0010, ADR 0014; ticket
+ * #202): pause, storage quota, retention, erasure, purge and the sender
+ * policy. Subscriptions go through the provisioning binding, fetches through
+ * the Worker's `scheduled()` and `queue()` handlers against the fake feed
+ * host, and reads through the agent HTTP API.
+ */
+import {
+  createExecutionContext, createMessageBatch, createScheduledController, env, getQueueResult, introspectWorkflowInstance, runDurableObjectAlarm, runInDurableObject,
+  waitOnExecutionContext,
+} from "cloudflare:test";
+import { exports } from "cloudflare:workers";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Env, FeedFetchMessage } from "../src/env.ts";
+import { inboxStub } from "../src/inbox-do.ts";
+import worker from "../src/index.ts";
+import { messagePrefix } from "../src/mail-keys.ts";
+import { DAY_MS, HOUR_MS } from "../src/time.ts";
+import { deliverRaw, plainMail, readableInbox, SENDER } from "./agent-mail-helpers.ts";
+import { freshIp, HOST, ok } from "./agent-test-helpers.ts";
+import { feedRequests, freshFeedHost, type RssEntry, RSS_HEADERS, rssFeed, scriptFeed } from "./feed-host.ts";
+import { withQuota } from "./mail-test-helpers.ts";
+import { contextFor, type TestOrganization } from "./provisioning-test-helpers.ts";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** An agent-readable inbox following a feed on a host of its own. */
+const subscribedInbox = async () => {
+  const setup = await readableInbox(["read", "act"]);
+  const url = `https://${freshFeedHost()}/feed.xml`;
+  const { subscription } = ok(await setup.org.addFeedSubscription(setup.inbox.id, url));
+  return { ...setup, url, subscriptionId: subscription.subscriptionId };
+};
+
+/** Runs the scheduled handler at `at`; returns what it sent to the feed-fetch queue for this subscription. */
+const runCron = async (at: number, subscriptionId: string, testEnv: Env = env) => {
+  const sent: FeedFetchMessage[] = [];
+  const feedFetch = {
+    sendBatch: async (messages: ReadonlyArray<{ body: FeedFetchMessage }>) => void sent.push(...messages.map(({ body }) => body)),
+  } as unknown as Queue<FeedFetchMessage>;
+  await worker.scheduled(createScheduledController({ scheduledTime: at }), { ...testEnv, FEED_FETCH: feedFetch });
+  return sent.filter((message) => message.subscriptionId === subscriptionId);
+};
+
+/** Delivers one feed-fetch message to the queue handler, as the queue would; expects it acked. */
+const consumeFeed = async (body: FeedFetchMessage, testEnv: Env = env) => {
+  const batch = createMessageBatch<FeedFetchMessage>(env.FEED_FETCH_QUEUE, [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 1, body }]);
+  const ctx = createExecutionContext();
+  await worker.queue(batch, testEnv);
+  await waitOnExecutionContext(ctx);
+  expect(await getQueueResult(batch, ctx)).toMatchObject({ explicitAcks: [expect.any(String)], retryMessages: [] });
+};
+
+/** Delivers one message to the feed dead-letter consumer, as the queue would after the last retry. */
+const consumeDeadLetter = async (body: FeedFetchMessage) => {
+  const batch = createMessageBatch<FeedFetchMessage>(env.FEED_DEAD_LETTER_QUEUE, [{ id: crypto.randomUUID(), timestamp: new Date(), attempts: 3, body }]);
+  await worker.queue(batch, env);
+};
+
+/** The cron's message for this subscription, consumed; fails when the cron did not send one. */
+const cronAndFetch = async (subscriptionId: string, at: number, testEnv: Env = env) => {
+  const mine = await runCron(at, subscriptionId, testEnv);
+  expect(mine).toHaveLength(1);
+  await consumeFeed(mine[0]!, testEnv);
+  return mine[0]!;
+};
+
+const get = (token: string, path: string) =>
+  exports.default.fetch(new Request(`https://${HOST}${path}`, { headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": freshIp() } }));
+
+const listMessages = async (token: string, inboxId: string) =>
+  ((await (await get(token, `/v1/inboxes/${inboxId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+
+const feedTitles = async (token: string, inboxId: string) =>
+  (await listMessages(token, inboxId)).filter((message) => message["source"] === "feed_item")
+    .map((message) => (message["untrusted"] as { subject: { value: string } }).subject.value);
+
+/** Erases the given messages through the provisioning binding, as Banquinha would. */
+const eraseIds = async (org: TestOrganization, inboxId: string, messageIds: ReadonlyArray<string>) =>
+  ok(await env.PROVISIONING.eraseMessages(contextFor(org.organizationId), { schemaVersion: 1, inboxId, messageIds }));
+
+const OLD: RssEntry = { guid: "post-1", title: "Old post", html: "<p>Old</p>" };
+const NEW: RssEntry = { guid: "post-2", title: "New post", html: "<p>New</p>" };
+const NEWER: RssEntry = { guid: "post-3", title: "Newer post", html: "<p>Newer</p>" };
+
+/** A subscription past its first fetch, which delivers nothing; returns the time of that fetch. */
+const baselined = async (url: string, subscriptionId: string, testEnv: Env = env) => {
+  await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [OLD]) });
+  const at = Date.now();
+  await cronAndFetch(subscriptionId, at, testEnv);
+  return at;
+};
+
+describe("an inbox over its storage quota", () => {
+  it("postpones the fetch without dropping items, and delivers them once there is room", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    // Two delivered messages are the limit: a third makes the inbox over quota.
+    const small = withQuota(env, { bytes: 1024 ** 3, messages: 2 });
+    const at = await baselined(url, subscriptionId, small);
+    const mail: string[] = [];
+    for (const subject of ["One", "Two", "Three"]) mail.push(await deliverRaw(inbox.address, plainMail(inbox.address, subject, "body")));
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+
+    // The run's maintenance finds the inbox over quota, so it sends nothing;
+    // a message sent before the inbox filled up fetches but stores nothing.
+    expect(await runCron(at + HOUR_MS + 60_000, subscriptionId, small)).toEqual([]);
+    const info = vi.spyOn(console, "info");
+    await consumeFeed({ subscriptionId, inboxId: inbox.id }, small);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
+    expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>).filter((entry) => entry["subscriptionId"] === subscriptionId))
+      .toEqual([{ event: "feed.postponed", inboxId: inbox.id, subscriptionId, itemsNew: 0, itemsPostponed: 2 }]);
+
+    // Space frees: the next run clears the quota state and the subscription is due, so both items arrive.
+    await eraseIds(org, inbox.id, mail.slice(1));
+    await cronAndFetch(subscriptionId, at + 2 * HOUR_MS, small);
+    expect((await feedTitles(reader.token, inbox.id)).sort()).toEqual(["New post", "Newer post"]);
+  });
+});
+
+describe("a paused inbox", () => {
+  it("is not fetched while paused, and its subscriptions are due again once it resumes", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const at = await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEW, OLD]) });
+    ok(await org.pauseInbox(inbox.id));
+
+    expect(await runCron(at + HOUR_MS + 60_000, subscriptionId)).toEqual([]);
+    expect(await runCron(at + 3 * HOUR_MS, subscriptionId)).toEqual([]);
+    // A message the cron sent just before the pause fetches nothing.
+    const requests = (await feedRequests(url)).length;
+    await consumeFeed({ subscriptionId, inboxId: inbox.id });
+    expect(await feedRequests(url)).toHaveLength(requests);
+
+    ok(await org.resumeInbox(inbox.id));
+    await cronAndFetch(subscriptionId, at + 3 * HOUR_MS + 60_000);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post"]);
+  });
+});
+
+describe("retention", () => {
+  it("deletes a feed item past the inbox's retention period, counted from delivery, with its R2 object", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    ok(await org.updateInbox(inbox.id, "Follows a blog", { retentionDays: 7 }));
+    const at = await baselined(url, subscriptionId);
+    // Published years ago: only the delivery time counts.
+    const oldDate: RssEntry = { ...NEW, pubDate: "Mon, 06 Jan 2020 09:00:00 GMT" };
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [oldDate, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    const [item] = await listMessages(reader.token, inbox.id);
+    const id = item!["id"] as string;
+    expect((await env.MAIL.list({ prefix: messagePrefix(inbox.id, id) })).objects).toHaveLength(1);
+
+    await runCron(at + 6 * DAY_MS, subscriptionId);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["New post"]);
+
+    await runCron(at + 8 * DAY_MS, subscriptionId);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual([]);
+    expect(await runDurableObjectAlarm(inboxStub(env, inbox.id))).toBe(true);
+    expect((await env.MAIL.list({ prefix: messagePrefix(inbox.id, id) })).objects).toEqual([]);
+  });
+});
+
+describe("erasure", () => {
+  it("erases a feed item by id, R2 object included, and the next fetch does not deliver it again", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const at = await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    const [item] = await listMessages(reader.token, inbox.id);
+    const id = item!["id"] as string;
+
+    expect(await eraseIds(org, inbox.id, [id])).toMatchObject({ erased: 1, skipped: 0 });
+    expect(await listMessages(reader.token, inbox.id)).toEqual([]);
+    expect((await get(reader.token, `/v1/inboxes/${inbox.id}/messages/${id}`)).status).toBe(404);
+    expect(await runDurableObjectAlarm(inboxStub(env, inbox.id))).toBe(true);
+    expect((await env.MAIL.list({ prefix: messagePrefix(inbox.id, id) })).objects).toEqual([]);
+
+    // The feed still lists the post; only a post published since arrives.
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + 2 * HOUR_MS + 2 * 60_000);
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post"]);
+  });
+
+  it("never matches a feed item when erasing by sender, even an author named like the address", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const at = await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [{ ...NEW, author: SENDER }, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    await deliverRaw(inbox.address, plainMail(inbox.address, "A mail", "from the sender"));
+
+    const erased = ok(await env.PROVISIONING.eraseMessages(contextFor(org.organizationId), { schemaVersion: 1, inboxId: inbox.id, sender: SENDER }));
+    expect(erased).toMatchObject({ erased: 1 });
+    expect((await listMessages(reader.token, inbox.id)).map((message) => message["source"])).toEqual(["feed_item"]);
+    const found = ok(await env.PROVISIONING.findMessages(contextFor(org.organizationId), { schemaVersion: 1, inboxId: inbox.id, sender: SENDER }));
+    expect(found.messages).toEqual([]);
+  });
+});
+
+describe("purge", () => {
+  it("leaves nothing of the inbox's feeds in D1, the inbox or R2", async () => {
+    const { org, inbox, url, subscriptionId } = await subscribedInbox();
+    const removedUrl = `https://${freshFeedHost()}/feed.xml`;
+    const removed = ok(await org.addFeedSubscription(inbox.id, removedUrl)).subscription.subscriptionId;
+    ok(await org.removeFeedSubscription(inbox.id, removed));
+    const at = await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    // A feed-fetch message that exhausted its retries, as the dead-letter consumer records it.
+    await consumeDeadLetter({ subscriptionId, inboxId: inbox.id });
+    expect((await env.MAIL.list({ prefix: `${inbox.id}/` })).objects).toHaveLength(1);
+
+    const deletion = await introspectWorkflowInstance(env.INBOX_DELETION, inbox.id);
+    await deletion.modify(async (m) => {
+      await m.disableSleeps();
+    });
+    ok(await org.deleteInbox(inbox.id));
+    await deletion.waitForStatus("complete");
+    await deletion.dispose();
+
+    const rows = await env.CONTROL.prepare(`SELECT
+        (SELECT count(*) FROM feed_subscriptions WHERE inbox_id = ?1) AS subscriptions,
+        (SELECT count(*) FROM dead_letters WHERE json_extract(body, '$.inboxId') = ?1) AS deadLetters`)
+      .bind(inbox.id).first();
+    expect(rows).toEqual({ subscriptions: 0, deadLetters: 0 });
+    expect((await env.MAIL.list({ prefix: `${inbox.id}/` })).objects).toEqual([]);
+    const tables = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
+      state.storage.sql.exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+      ).toArray().map(({ name }) => name));
+    expect(tables).toEqual([]);
+  });
+});
+
+describe("a removed subscription's records in the inbox", () => {
+  /** The subscriptions the inbox still keeps seen keys or a first-fetch record for. */
+  const remembered = (inboxId: string) =>
+    runInDurableObject(env.INBOX.getByName(inboxId), (_instance, state) => ({
+      seen: state.storage.sql.exec<{ id: string }>("SELECT DISTINCT subscription_id AS id FROM feed_seen_items ORDER BY id")
+        .toArray().map(({ id }) => id),
+      baselines: state.storage.sql.exec<{ id: string }>("SELECT subscription_id AS id FROM feed_baselines ORDER BY id")
+        .toArray().map(({ id }) => id),
+    }));
+
+  it("go when its tombstone does; a live subscription keeps its seen keys, erased items' included", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    const goneUrl = `https://${freshFeedHost()}/feed.xml`;
+    const gone = ok(await org.addFeedSubscription(inbox.id, goneUrl)).subscription.subscriptionId;
+    await scriptFeed(goneUrl, { status: 200, headers: RSS_HEADERS, body: rssFeed("Gone", [OLD]) });
+    const at = await baselined(url, subscriptionId);
+    await consumeFeed({ subscriptionId: gone, inboxId: inbox.id });
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEW, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    const [item] = await listMessages(reader.token, inbox.id);
+    await eraseIds(org, inbox.id, [item!["id"] as string]);
+    ok(await org.removeFeedSubscription(inbox.id, gone));
+    const live = [subscriptionId].sort();
+    expect(await remembered(inbox.id)).toEqual({ seen: [gone, subscriptionId].sort(), baselines: [gone, subscriptionId].sort() });
+
+    // Within the tombstone's period a late retry of the add still finds it; the records stay.
+    await runCron(Date.now() + HOUR_MS, subscriptionId);
+    expect((await remembered(inbox.id)).baselines).toContain(gone);
+
+    const period = env.RETENTION_LIMITS.servicePeriodsDays.removedFeedSubscriptions * DAY_MS;
+    await runCron(Date.now() + period + HOUR_MS, subscriptionId);
+    expect(await env.CONTROL.prepare("SELECT count(*) AS n FROM feed_subscriptions WHERE id = ?").bind(gone).first()).toEqual({ n: 0 });
+    expect(await remembered(inbox.id)).toEqual({ seen: live, baselines: live });
+
+    // The erased post is still not delivered again.
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [NEWER, NEW, OLD]) });
+    await consumeFeed({ subscriptionId, inboxId: inbox.id });
+    expect(await feedTitles(reader.token, inbox.id)).toEqual(["Newer post"]);
+  });
+});
+
+describe("the sender policy", () => {
+  it("never holds, quarantines, releases or changes a feed item", async () => {
+    const { org, inbox, reader, url, subscriptionId } = await subscribedInbox();
+    // Allowlist mode with no entries: mail is quarantined, feed items still arrive.
+    ok(await org.removeAllowlistEntries(inbox.id, [SENDER]));
+    const at = await baselined(url, subscriptionId);
+    await scriptFeed(url, { status: 200, headers: RSS_HEADERS, body: rssFeed("Blog", [{ ...NEW, author: SENDER }, OLD]) });
+    await cronAndFetch(subscriptionId, at + HOUR_MS + 60_000);
+    await deliverRaw(inbox.address, plainMail(inbox.address, "Held mail", "quarantined"));
+    const [before] = await listMessages(reader.token, inbox.id);
+    expect(before).toMatchObject({ source: "feed_item", delivery_sequence: 1 });
+    expect(ok(await org.listQuarantine(inbox.id)).messages).toHaveLength(1);
+
+    ok(await org.addAllowlistEntries(inbox.id, [SENDER, "example.com"]));
+    ok(await org.removeAllowlistEntries(inbox.id, [SENDER, "example.com"]));
+    ok(await org.setPolicyMode(inbox.id, "any_authenticated"));
+    ok(await org.setPolicyMode(inbox.id, "allowlist"));
+
+    // The held mail was released as a new delivery; the feed item is exactly as it was.
+    const after = await listMessages(reader.token, inbox.id);
+    expect(after.map((message) => message["source"])).toEqual(["inbound_email", "feed_item"]);
+    expect(after[1]).toEqual(before);
+    expect(ok(await org.listQuarantine(inbox.id)).messages).toEqual([]);
+  });
+});
