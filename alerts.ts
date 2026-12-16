@@ -107,7 +107,7 @@ const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">"
 /**
  * Failed agent authentications in 15 minutes that make `health` fire. The
  * target is 50, the minimum the `auth-failures` anomaly Monitor had. It is
- * 1 while `health` runs beside the old Monitors (#195): one request with a
+ * 1 while `health` runs beside the old Monitors (#205): one request with a
  * made-up credential then proves the Monitor end to end. The follow-up PR
  * that removes the old Monitors sets it to 50.
  */
@@ -127,7 +127,7 @@ const LAST_15_MINUTES = "timestamp > NOW() - INTERVAL '15' MINUTE";
 
 /**
  * One Monitor for every condition of ADR 0011, so the project uses one of the
- * account's five (#195). Its query is a sum, `> 0` when anything is wrong:
+ * account's five (#205). Its query is a sum, `> 0` when anything is wrong:
  * - each failure in the last 15 minutes: a failed `email()`, a dead letter,
  *   a message stored more than 30 minutes after it was accepted, a
  *   provisioning call that did not end ok;
@@ -156,7 +156,7 @@ const health: Monitor = {
 };
 
 /**
- * The Monitors of ADR 0011. `health` (#195) covers what the other four do;
+ * The Monitors of ADR 0011. `health` (#205) covers what the other four do;
  * they stay until it is proven live, and the follow-up PR removes them.
  * `auth-failures` is already gone, to free the account's fifth slot for
  * `health`. Thresholds are per-minute rates from `perMinute`; an ungrouped

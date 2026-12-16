@@ -40,7 +40,7 @@ allows 5 Monitors, so dead letters and ingest lag share one
 deploy token needs **Notifications Write** for the policies and Monitors and
 **Workers Observability Write** for the automation (`stages.ts`).
 
-**One Monitor, `health` (2026-12-16, #195).** The account's five Monitors
+**One Monitor, `health` (2026-12-16, #205).** The account's five Monitors
 are shared by every project in it, so this one moves to a single Monitor:
 `health`, a threshold `> 0` over 45 minutes whose query sums every
 condition (ADR 0011). It is being introduced in two steps: first `health`

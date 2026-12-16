@@ -48,7 +48,7 @@ const monitor = (key: string) => {
 };
 
 describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
-  it("declares health beside the four Monitors it replaces, within the account's limit of five (#195)", () => {
+  it("declares health beside the four Monitors it replaces, within the account's limit of five (#205)", () => {
     expect(MONITORS.map((m) => m.key)).toEqual(["health", "email-failures", "ingest-trouble", "heartbeat", "provisioning-failures"]);
   });
 

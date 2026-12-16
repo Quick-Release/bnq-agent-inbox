@@ -86,7 +86,7 @@ datasets for invocations, queues and Durable Objects.
     store).
   - Overdue inbox purges (ADR 0010) and R2 or queue deferrals reach Issues as
     error-level events, with no Monitor of their own.
-  - **One Monitor, `health`** (amended 2026-12-16, #195). Other projects in
+  - **One Monitor, `health`** (amended 2026-12-16, #205). Other projects in
     the account need Monitors too, and the owner set one per project. One
     threshold Monitor (`> 0`, 45 m window) sums every condition above, each
     over its own window: failures (1–3, 6) counted over the last 15 m, the
