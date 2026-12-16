@@ -151,6 +151,21 @@ describe("Retry-After", () => {
     }
   });
 
+  it("holds even when the fetch ends before the scheduled run finishes sending", async () => {
+    const { url, subscriptionId } = await subscribedInbox();
+    const at = Date.now() + HOUR_MS;
+    await scriptFeed(url, { status: 429, headers: { "retry-after": String(4 * 3600) } });
+    // A queue so fast that the consumer runs inside the scheduled run's send.
+    const feedFetch = {
+      sendBatch: async (messages: ReadonlyArray<{ body: FeedFetchMessage }>) => {
+        for (const { body } of messages.filter((m) => m.body.subscriptionId === subscriptionId)) await fetchAt(body, at);
+      },
+    } as unknown as Queue<FeedFetchMessage>;
+    await worker.scheduled(createScheduledController({ scheduledTime: at }), { ...env, FEED_FETCH: feedFetch });
+    expect(await feedRequests(url)).toHaveLength(1);
+    await expectDueAt(subscriptionId, at + 4 * HOUR_MS);
+  });
+
   it("waits at most 24 hours, whatever it asks", async () => {
     const { inbox, url, subscriptionId } = await subscribedInbox();
     await scriptFeed(url, { status: 503, headers: { "retry-after": String(365 * 24 * 3600) } });

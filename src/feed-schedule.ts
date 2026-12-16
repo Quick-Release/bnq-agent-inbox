@@ -13,10 +13,10 @@ type ScheduleLimits = Pick<
 >;
 
 /**
- * The regular interval: the default, never under the floor, and at least
- * the feed's own `ttl` (minutes), capped.
+ * The regular interval in milliseconds: the default, never under the floor,
+ * and at least the feed's own `ttl` (minutes; `null` for none), capped.
  */
-export const regularInterval = (ttlMinutes: number | null, limits: ScheduleLimits): number => {
+export const regularIntervalMs = (ttlMinutes: number | null, limits: ScheduleLimits): number => {
   const ttl = ttlMinutes === null ? 0 : Math.min(ttlMinutes * MINUTE_MS, limits.maxTtlHours * HOUR_MS);
   return Math.max(limits.defaultIntervalMinutes * MINUTE_MS, limits.minIntervalMinutes * MINUTE_MS, ttl);
 };
@@ -61,7 +61,7 @@ export const afterFailure = (
   const consecutiveFailures = history.consecutiveFailures + 1;
   const firstFailureAt = history.firstFailureAt ?? now;
   const maxBackoff = limits.maxBackoffHours * HOUR_MS;
-  const backoff = Math.min(regularInterval(history.ttlMinutes, limits) * 2 ** (consecutiveFailures - 1), maxBackoff);
+  const backoff = Math.min(regularIntervalMs(history.ttlMinutes, limits) * 2 ** (consecutiveFailures - 1), maxBackoff);
   const asked = retryAt === null ? 0 : Math.min(retryAt - now, maxBackoff);
   const status: FeedSubscriptionStatusV1 = now - firstFailureAt >= limits.disabledAfterHours * HOUR_MS ? "disabled"
     : consecutiveFailures >= limits.failingAfterFailures ? "failing"

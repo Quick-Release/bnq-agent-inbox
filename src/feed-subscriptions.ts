@@ -9,6 +9,7 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { FeedErrorReasonV1, FeedSubscriptionStatusV1 } from "./contract/provisioning.ts";
 import { auditInsert, type AuditRow } from "./control.ts";
+import type { FailureHistory, FailureOutcome } from "./feed-schedule.ts";
 
 export interface FeedSubscriptionRow {
   readonly id: string;
@@ -153,13 +154,17 @@ export const dueSubscriptions = (now: number, limit: number) =>
       ORDER BY s.next_fetch_at, s.id LIMIT ${limit}`;
   });
 
-/** Sets when the subscriptions are next due: once sent for fetching, a subscription waits its interval. */
-export const scheduleNextFetch = (ids: ReadonlyArray<string>, nextFetchAt: number) =>
+/**
+ * Sets when the subscriptions are next due: once sent for fetching, a
+ * subscription waits its interval. Only those still due at `now`: a fetch
+ * that already ended set its own next time (backoff, `Retry-After`, `ttl`).
+ */
+export const scheduleNextFetch = (ids: ReadonlyArray<string>, nextFetchAt: number, now: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     if (ids.length === 0) return;
     yield* sql`UPDATE feed_subscriptions SET next_fetch_at = ${nextFetchAt}
-      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;
+      WHERE id IN (SELECT value FROM json_each(${JSON.stringify(ids)})) AND next_fetch_at <= ${now}`;
   });
 
 /** What the fetcher reads: the URL, the last validators and `ttl`, and the failures so far. */
@@ -174,6 +179,11 @@ export interface FetchableSubscription {
   readonly consecutive_failures: number;
   readonly first_failure_at: number | null;
 }
+
+/** The failures so far, as `feed-schedule.ts` reads them. */
+export const failureHistory = (row: FetchableSubscription): FailureHistory => ({
+  status: row.status, consecutiveFailures: row.consecutive_failures, firstFailureAt: row.first_failure_at, ttlMinutes: row.ttl_minutes,
+});
 
 /** The subscription a feed-fetch message names, if it may still be fetched: live, `active` or `failing`, of an active inbox. */
 export const fetchableSubscription = (subscriptionId: string, inboxId: string) =>
@@ -198,7 +208,8 @@ export interface FetchSuccess {
 
 /**
  * Records a fetch whose feed was read and stored, or a `304`: clears the
- * failures, and a `failing` subscription is `active` again.
+ * failures, and a `failing` feed subscription is `active` again. Nothing
+ * changes once it is no longer fetched (removed meanwhile).
  */
 export const recordFetchSuccess = (subscriptionId: string, success: FetchSuccess) =>
   Effect.gen(function* () {
@@ -208,17 +219,10 @@ export const recordFetchSuccess = (subscriptionId: string, success: FetchSuccess
         next_fetch_at = ${success.nextFetchAt}, etag = ${success.etag}, last_modified = ${success.lastModified},
         ttl_minutes = ${success.ttlMinutes}, consecutive_failures = 0, first_failure_at = NULL,
         status = CASE WHEN status = 'failing' THEN 'active' ELSE status END
-      WHERE id = ${subscriptionId}`;
+      WHERE id = ${subscriptionId} AND removed_at IS NULL AND status IN ('active', 'failing')`;
   });
 
-export interface FetchFailure {
-  readonly now: number;
-  readonly status: FeedSubscriptionStatusV1;
-  readonly reason: FeedErrorReasonV1;
-  readonly consecutiveFailures: number;
-  readonly firstFailureAt: number;
-  readonly nextFetchAt: number;
-}
+export type FetchFailure = FailureOutcome & { readonly now: number };
 
 /**
  * Records a failed fetch (`feed-schedule.ts` decided the rest) while the

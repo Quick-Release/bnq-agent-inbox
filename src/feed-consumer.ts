@@ -12,10 +12,10 @@ import type { Env, FeedFetchMessage } from "./env.ts";
 import { type FetchOutcome, fetchFeed } from "./feed-fetch.ts";
 import { type FeedItem, feedItemKey, parseFeedItems } from "./feed-items.ts";
 import type { FeedErrorReasonV1 } from "./contract/provisioning.ts";
-import { afterFailure, regularInterval, retryAfterAt } from "./feed-schedule.ts";
+import { afterFailure, regularIntervalMs, retryAfterAt } from "./feed-schedule.ts";
 import {
-  dueSubscriptions, type FetchableSubscription, fetchableSubscription, recordFetchFailure, recordFetchSuccess, recordGone,
-  scheduleNextFetch,
+  dueSubscriptions, type FetchableSubscription, fetchableSubscription, failureHistory, type FetchSuccess, recordFetchFailure,
+  recordFetchSuccess, recordGone, scheduleNextFetch,
 } from "./feed-subscriptions.ts";
 import { type FeedItemInput, inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
@@ -38,8 +38,9 @@ export const enqueueDueFeeds = async (now: number, env: Env): Promise<number> =>
     }));
     await env.FEED_FETCH.sendBatch(messages);
   }
-  const nextFetchAt = now + regularInterval(null, env.FEED_LIMITS);
-  await Effect.runPromise(scheduleNextFetch(due.map(({ id }) => id), nextFetchAt).pipe(Effect.provide(control)));
+  // The default interval: no feed's `ttl` is known before it is fetched again.
+  const nextFetchAt = now + regularIntervalMs(null, env.FEED_LIMITS);
+  await Effect.runPromise(scheduleNextFetch(due.map(({ id }) => id), nextFetchAt, now).pipe(Effect.provide(control)));
   return due.length;
 };
 
@@ -54,23 +55,24 @@ const toInput = async (subscriptionId: string, item: FeedItem): Promise<FeedItem
 const unanswered = (error: unknown): FeedErrorReasonV1 =>
   error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
 
+/** Records a `200` that was stored, or a `304`: due again after the regular interval for the feed's `ttl`. */
+const recordSuccess = async (env: Env, subscriptionId: string, validators: Omit<FetchSuccess, "now" | "nextFetchAt">) => {
+  const now = Date.now();
+  const nextFetchAt = now + regularIntervalMs(validators.ttlMinutes, env.FEED_LIMITS);
+  await Effect.runPromise(recordFetchSuccess(subscriptionId, { now, nextFetchAt, ...validators }).pipe(Effect.provide(ControlLayer(env.CONTROL))));
+};
+
 /**
  * Records a failed fetch: backoff, `Retry-After`, `failing` and `disabled`
  * (`feed-schedule.ts`), with their log events.
  */
 const recordFailure = async (
   env: Env, inboxId: string, subscription: FetchableSubscription,
-  failure: { readonly reason: FeedErrorReasonV1; readonly status: number | null; readonly retryAfter?: string | null },
+  failure: { readonly reason: FeedErrorReasonV1; readonly status: number | null; readonly retryAfter: string | null },
 ): Promise<void> => {
   const now = Date.now();
   const subscriptionId = subscription.id;
-  const outcome = afterFailure(
-    {
-      status: subscription.status, consecutiveFailures: subscription.consecutive_failures,
-      firstFailureAt: subscription.first_failure_at, ttlMinutes: subscription.ttl_minutes,
-    },
-    failure.reason, now, retryAfterAt(failure.retryAfter ?? null, now), env.FEED_LIMITS,
-  );
+  const outcome = afterFailure(failureHistory(subscription), failure.reason, now, retryAfterAt(failure.retryAfter, now), env.FEED_LIMITS);
   const recorded = await Effect.runPromise(
     recordFetchFailure(subscriptionId, { now, ...outcome }).pipe(Effect.provide(ControlLayer(env.CONTROL))),
   );
@@ -97,16 +99,16 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
       timeoutMs: env.FEED_LIMITS.fetchTimeoutMs, etag: subscription.etag, lastModified: subscription.last_modified,
     });
   } catch (error) {
-    await recordFailure(env, inboxId, subscription, { reason: unanswered(error), status: null });
+    await recordFailure(env, inboxId, subscription, { reason: unanswered(error), status: null, retryAfter: null });
     return;
   }
   if (outcome.kind !== "ok") {
-    await recordStatus(env, inboxId, subscription, outcome);
+    await recordAnswer(env, inboxId, subscription, outcome);
     return;
   }
   const parsed = await parseFeedItems(outcome.body, outcome.url);
   if (!parsed.ok) {
-    await recordFailure(env, inboxId, subscription, { reason: parsed.reason, status: outcome.status });
+    await recordFailure(env, inboxId, subscription, { reason: parsed.reason, status: outcome.status, retryAfter: null });
     return;
   }
   const items: FeedItemInput[] = [];
@@ -119,19 +121,15 @@ const fetchOne = async (body: FeedFetchMessage, env: Env): Promise<void> => {
     env.INGESTION_LIMITS.storageQuota,
   );
   await publishInboxQuota(env.CONTROL, inboxId, subscription.quota_revision, result.quota);
-  const now = Date.now();
-  await Effect.runPromise(recordFetchSuccess(subscriptionId, {
-    now, nextFetchAt: now + regularInterval(parsed.ttlMinutes, env.FEED_LIMITS),
-    etag: outcome.etag, lastModified: outcome.lastModified, ttlMinutes: parsed.ttlMinutes,
-  }).pipe(Effect.provide(control)));
+  await recordSuccess(env, subscriptionId, { etag: outcome.etag, lastModified: outcome.lastModified, ttlMinutes: parsed.ttlMinutes });
   log("info", "feed.fetched", { inboxId, subscriptionId, status: outcome.status, bytes: outcome.bytes, itemsNew: result.stored });
 };
 
 /**
- * Any answer but `200`: `304` is a success with nothing new, `410` is
+ * Records any answer but `200`: `304` is a success with nothing new, `410` is
  * `gone`, `429` and `503` honour `Retry-After`, and anything else backs off.
  */
-const recordStatus = async (
+const recordAnswer = async (
   env: Env, inboxId: string, subscription: FetchableSubscription, outcome: Extract<FetchOutcome, { kind: "status" }>,
 ): Promise<void> => {
   const subscriptionId = subscription.id;
@@ -139,11 +137,10 @@ const recordStatus = async (
   const now = Date.now();
   if (outcome.status === 304) {
     // A 304 may update the validators; a missing one keeps the last.
-    await Effect.runPromise(recordFetchSuccess(subscriptionId, {
-      now, nextFetchAt: now + regularInterval(subscription.ttl_minutes, env.FEED_LIMITS),
+    await recordSuccess(env, subscriptionId, {
       etag: outcome.etag ?? subscription.etag, lastModified: outcome.lastModified ?? subscription.last_modified,
       ttlMinutes: subscription.ttl_minutes,
-    }).pipe(Effect.provide(control)));
+    });
     log("info", "feed.fetched", { inboxId, subscriptionId, status: 304, bytes: 0, itemsNew: 0 });
     return;
   }
@@ -155,7 +152,7 @@ const recordStatus = async (
   }
   const rateLimited = outcome.status === 429 || outcome.status === 503;
   await recordFailure(env, inboxId, subscription, {
-    reason: rateLimited ? "rate_limited" : "http_status", status: outcome.status, ...rateLimited ? { retryAfter: outcome.retryAfter } : {},
+    reason: rateLimited ? "rate_limited" : "http_status", status: outcome.status, retryAfter: rateLimited ? outcome.retryAfter : null,
   });
 };
 

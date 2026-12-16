@@ -179,9 +179,9 @@ export interface LogEvents {
   "feed.fetch-error": Info<FeedField & {
     readonly status: number | null; readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number;
   }>;
-  /** The subscription turned `failing`: `failingAfterFailures` failures in a row. */
+  /** The feed subscription turned `failing`: `failingAfterFailures` failures in a row. */
   "feed.failing": Warn<FeedField & { readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number }>;
-  /** The subscription turned `disabled`: failures for `disabledAfterHours`; no longer fetched. */
+  /** The feed subscription turned `disabled`: failures for `disabledAfterHours`; no longer fetched. */
   "feed.disabled": Warn<FeedField & {
     readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number; readonly firstFailureAt: number;
   }>;
