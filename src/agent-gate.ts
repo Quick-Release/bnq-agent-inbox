@@ -49,7 +49,7 @@ export const bearerCredential = (authorization: string | null | undefined): stri
 const blockedUntil = new Map<string, number>();
 const MAX_BLOCKED = 10_000;
 
-const isBlocked = (ip: string, now: number) => {
+export const isBlocked = (ip: string, now: number) => {
   const until = blockedUntil.get(ip);
   if (until === undefined) return false;
   if (until > now) return true;
@@ -99,13 +99,17 @@ export const authenticateRequest = async (input: GateInput, env: Env, ctx: Execu
     ? { reason: result.reason, keyId: result.keyId }
     : { reason: result.reason });
   if (ip === undefined) return { ok: false, failure: "unauthorized" };
+  return { ok: false, failure: await failedAuthBlocked(env, ip, now) ? "too_many_requests" : "unauthorized" };
+};
+
+export const failedAuthBlocked = async (env: Env, ip: string, now: number): Promise<boolean> => {
   const { success } = await env.AUTH_FAIL_LIMIT.limit({ key: ip });
   if (!success) {
     block(ip, now);
     log("warn", "agent_auth_blocked", { retryAfterSeconds: RETRY_AFTER_SECONDS });
-    return { ok: false, failure: "too_many_requests" };
+    return true;
   }
-  return { ok: false, failure: "unauthorized" };
+  return false;
 };
 
 /**
