@@ -183,9 +183,25 @@ export interface LogEvents {
   "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
-  // Feeds (ADR 0014): one fetch per feed-fetch queue message. Never a URL.
+  // Feeds (ADR 0014): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
   /** A feed answered; `itemsNew` counts items stored as feed items (none on the subscription's first fetch). */
   "feed.fetched": Info<FeedField & { readonly status: number; readonly bytes: number; readonly itemsNew: number }>;
+  /**
+   * A fetch failed (no answer, an unexpected status, or a body that is no
+   * feed). Info: it is the publisher's state, not ours; `status` is `null`
+   * without an answer. `feed.failing` and `feed.disabled` mark the turns.
+   */
+  "feed.fetch-error": Info<FeedField & {
+    readonly status: number | null; readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number;
+  }>;
+  /** The feed subscription turned `failing`: `failingAfterFailures` failures in a row. */
+  "feed.failing": Warn<FeedField & { readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number }>;
+  /** The feed subscription turned `disabled`: failures for `disabledAfterHours`; no longer fetched. */
+  "feed.disabled": Warn<FeedField & {
+    readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number; readonly firstFailureAt: number;
+  }>;
+  /** The feed answered `410 Gone`: status `gone`, no longer fetched. */
+  "feed.gone": Info<FeedField>;
   "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
   /** A permanent redirect to another host: the subscription is now `moved` and no longer fetched. */
   "feed.moved": Info<FeedField & { readonly url: LoggableUrl; readonly movedTo: LoggableUrl }>;
@@ -193,16 +209,15 @@ export interface LogEvents {
    * A fetch we or Cloudflare refused: a redirect hop the URL rules refuse
    * (`urlRefusal`) or one too many, Cloudflare refusing the target
    * (`platformCode`), or a body or entry count over its cap. `url` is the
-   * request or redirect target concerned.
+   * request or redirect target concerned. Follows the fetch's
+   * `feed.fetch-error`, adding what was refused.
    */
   "feed.refused": Warn<FeedField & {
-    readonly reason: Exclude<FeedErrorReasonV1, "timeout" | "network_error">;
+    readonly reason: Exclude<FeedErrorReasonV1, "timeout" | "network_error" | "http_status">;
     readonly url?: LoggableUrl;
     readonly platformCode?: PlatformRefusalCode;
     readonly urlRefusal?: FeedUrlRefusal;
   }>;
-  /** The feed host did not answer within the deadline, or could not be reached. */
-  "feed.unreachable": Warn<FeedField & { readonly reason: "timeout" | "network_error"; readonly url?: LoggableUrl }>;
   "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;

@@ -198,8 +198,8 @@ describe("Cloudflare's own refusals", () => {
     await scriptFeed(url, { status: 403, body: "error code: 1020" });
 
     await consumeFeed(message);
-    expect(await view()).toMatchObject({ lastError: null });
-    expect(eventsOf(info, "feed.fetched", subscriptionId)).toEqual([expect.objectContaining({ status: 403 })]);
+    expect(await view()).toMatchObject({ lastError: "http_status" });
+    expect(eventsOf(info, "feed.fetch-error", subscriptionId)).toEqual([expect.objectContaining({ status: 403, reason: "http_status" })]);
   });
 });
 
@@ -248,16 +248,19 @@ describe("caps", () => {
   });
 
   it("times out a hung host", async () => {
+    const info = vi.spyOn(console, "info");
     const warn = vi.spyOn(console, "warn");
-    const { url, message, view, subscriptionId } = await subscribedInbox("/feed.xml?k=v");
+    const { url, message, view, subscriptionId } = await subscribedInbox();
     await scriptFeed(url, { ...FEED, delayMs: 3_000 });
 
     await consumeFeed(message, { fetchTimeoutMs: 200 });
     expect(await view()).toMatchObject({ lastError: "timeout", lastSuccessAt: null });
     expect(await failures(subscriptionId)).toBe(1);
-    expect(eventsOf(warn, "feed.unreachable", subscriptionId)).toEqual([
-      expect.objectContaining({ reason: "timeout", url: url.replace("?k=v", "") }),
+    // An ordinary failure (#198's event), not a refusal.
+    expect(eventsOf(info, "feed.fetch-error", subscriptionId)).toEqual([
+      expect.objectContaining({ reason: "timeout", status: null, consecutiveFailures: 1 }),
     ]);
+    expect(eventsOf(warn, "feed.refused", subscriptionId)).toEqual([]);
   });
 
   it("times out a body that stalls", async () => {
@@ -271,6 +274,22 @@ describe("caps", () => {
 });
 
 describe("the requests", () => {
+  it("send the stored validators on every hop", async () => {
+    const { url, host, message } = await subscribedInbox();
+    const next = `https://${host}/next.xml`;
+    await scriptFeed(url, redirect(302, next));
+    await scriptFeed(next, { ...FEED, headers: { ...RSS_HEADERS, etag: '"v1"', "last-modified": "Wed, 16 Dec 2026 09:00:00 GMT" } });
+    await consumeFeed(message);
+    await scriptFeed(next, { status: 304 });
+    await consumeFeed(message);
+
+    for (const target of [url, next]) {
+      expect((await feedRequests(target))[1]?.headers).toMatchObject({
+        "if-none-match": '"v1"', "if-modified-since": "Wed, 16 Dec 2026 09:00:00 GMT",
+      });
+    }
+  });
+
   it("carry the generic User-Agent and no cookies or credentials, on every hop", async () => {
     const { url, host, message } = await subscribedInbox();
     await scriptFeed(url, redirect(302, `https://${host}/next.xml`));

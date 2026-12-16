@@ -8,7 +8,9 @@
  * fetched, at most `maxRedirects` of them. The body is read as a stream and
  * abandoned past `maxBodyBytes`, and one deadline covers every request and
  * body of the fetch. Cloudflare's own refusals of private targets are told
- * apart from the feed host's answers. This module reports what happened;
+ * apart from the feed host's answers. The last response's validators go on
+ * every request as `If-None-Match` and `If-Modified-Since` (ticket #198).
+ * This module reports what happened;
  * what it means for the subscription (backoff, `gone`, conditional requests)
  * is the consumer's, in `feed-consumer.ts`.
  */
@@ -44,15 +46,23 @@ export interface FetchFailure {
   readonly reason: FeedErrorReasonV1;
   /** The URL whose request failed, or the refused redirect target when it is a URL. */
   readonly url: string;
+  /** The status of the response that failed, when there was one. */
+  readonly status?: number;
   readonly platformCode?: PlatformRefusalCode;
   readonly urlRefusal?: FeedUrlRefusal;
 }
 
 export type FetchOutcome = (
-  /** `200`: the body as text, its size in bytes, and the URL it came from (the last hop). */
-  | { readonly kind: "ok"; readonly status: 200; readonly body: string; readonly bytes: number; readonly url: string }
-  /** Any other final status; its body is discarded unread. */
-  | { readonly kind: "status"; readonly status: number }
+  /** `200`: the body as text, its size in bytes, the URL it came from (the last hop), and its validators. */
+  | {
+    readonly kind: "ok"; readonly status: 200; readonly body: string; readonly bytes: number; readonly url: string;
+    readonly etag: string | null; readonly lastModified: string | null;
+  }
+  /** Any other final status; its body is discarded unread. `304` may repeat or update the validators. */
+  | {
+    readonly kind: "status"; readonly status: number;
+    readonly etag: string | null; readonly lastModified: string | null; readonly retryAfter: string | null;
+  }
   /**
    * A permanent redirect (`301`/`308`) to another host, before any temporary
    * one: not fetched. `to` passed the URL check.
@@ -74,10 +84,20 @@ export interface FetchOptions {
   readonly maxRedirects: number;
   /** The URL check (`checkFeedUrl` with our own hosts), run on every `Location`. */
   readonly checkUrl: (raw: string) => FeedUrlCheck;
+  /** The last response's validators, sent as `If-None-Match` and `If-Modified-Since`. */
+  readonly etag?: string | null;
+  readonly lastModified?: string | null;
 }
 
-const request = (url: string, signal: AbortSignal) =>
-  fetch(url, { method: "GET", redirect: "manual", headers: { "user-agent": FEED_USER_AGENT, accept: ACCEPT }, signal });
+const conditionalHeaders = (options: FetchOptions): Record<string, string> => ({
+  ...options.etag == null ? {} : { "if-none-match": options.etag },
+  ...options.lastModified == null ? {} : { "if-modified-since": options.lastModified },
+});
+
+const request = (url: string, options: FetchOptions, signal: AbortSignal) =>
+  fetch(url, {
+    method: "GET", redirect: "manual", headers: { "user-agent": FEED_USER_AGENT, accept: ACCEPT, ...conditionalHeaders(options) }, signal,
+  });
 
 /**
  * Reads at most `limit` bytes; `undefined` once the body runs past it, after
@@ -154,15 +174,15 @@ export const fetchFeed = async (url: string, options: FetchOptions): Promise<Fet
 
   try {
     for (;;) {
-      const response = await request(current, signal);
+      const response = await request(current, options, signal);
       if (REDIRECTS.has(response.status)) {
         await response.body?.cancel();
-        if (redirects === options.maxRedirects) return failed("too_many_redirects", current);
+        if (redirects === options.maxRedirects) return failed("too_many_redirects", current, { status: response.status });
         const location = response.headers.get("location");
-        if (location === null || !URL.canParse(location, current)) return failed("http_status", current);
+        if (location === null || !URL.canParse(location, current)) return failed("http_status", current, { status: response.status });
         const target = new URL(location, current).href;
         const checked = options.checkUrl(target);
-        if (!checked.ok) return failed("redirect_refused", target, { urlRefusal: checked.refused });
+        if (!checked.ok) return failed("redirect_refused", target, { status: response.status, urlRefusal: checked.refused });
         redirects += 1;
         if (PERMANENT.has(response.status) && permanentSoFar) {
           if (checked.host !== host) return withUrl({ kind: "moved" as const, to: checked.url });
@@ -173,20 +193,22 @@ export const fetchFeed = async (url: string, options: FetchOptions): Promise<Fet
         current = checked.url;
         continue;
       }
+      const etag = response.headers.get("etag");
+      const lastModified = response.headers.get("last-modified");
       if (response.status !== 200) {
         const code = await platformRefusal(response, signal);
         await response.body?.cancel().catch(() => undefined);
-        if (code !== undefined) return failed("platform_refused", current, { platformCode: code });
-        return withUrl({ kind: "status" as const, status: response.status });
+        if (code !== undefined) return failed("platform_refused", current, { status: response.status, platformCode: code });
+        return withUrl({ kind: "status" as const, status: response.status, etag, lastModified, retryAfter: response.headers.get("retry-after") });
       }
       const declared = Number(response.headers.get("content-length") ?? Number.NaN);
       if (declared > options.maxBodyBytes) {
         await response.body?.cancel();
-        return failed("too_large", current);
+        return failed("too_large", current, { status: 200 });
       }
       const bytes = response.body === null ? new Uint8Array() : await readCapped(response.body, options.maxBodyBytes, signal);
-      if (bytes === undefined) return failed("too_large", current);
-      return withUrl({ kind: "ok" as const, status: 200 as const, body: new TextDecoder().decode(bytes), bytes: bytes.byteLength, url: current });
+      if (bytes === undefined) return failed("too_large", current, { status: 200 });
+      return withUrl({ kind: "ok" as const, status: 200 as const, body: new TextDecoder().decode(bytes), bytes: bytes.byteLength, url: current, etag, lastModified });
     }
   } catch (error) {
     return failed(isTimeout(error, signal) ? "timeout" : "network_error", current);
