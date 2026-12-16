@@ -16,9 +16,16 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 **Dot pilot (2026-12-16)** — [ADR 0014](../adr/0014-private-dot-oauth.md)
 and [runbook](../runbooks/private-dot.md). Provisioned one dedicated read-only principal
-per stage. The synthetic OAuth rehearsal passed on skeleton. Next, deploy
-the service from CI-passed main and verify private client linking and
-scheduled checkpoint persistence in the approved workspace.
+per stage. The synthetic OAuth rehearsal passed on skeleton. Production
+deployed from CI-passed main at `a706c24`. Next, the owner connects the
+private client on ChatGPT web and verifies scheduled checkpoint persistence.
+[Distribution research](dot-distribution.md) covers GitHub sync and external
+onboarding. The private catalog v0.1.0 passed a clean Codex install from GitHub.
+Follow [Add custom MCP server](../clients/chatgpt.md) first, per
+[ADR 0015](../adr/0015-chatgpt-custom-mcp.md). Catalog import is optional.
+Before wider sharing, verify that a cloud Dot can use the workspace connection
+with the desktop offline. Design separate consent,
+sessions and revocation per customer, and assess restricted data in email.
 
 **One Monitor per project (2026-12-16)**: `health` is on `main` (#205) but
 not in production. The next production deploy must follow
@@ -178,7 +185,7 @@ specs build on it rather than starting over.
 | 07 | [Agent actions and decisions](../features/07-agent-actions.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | State, agent labels, append-only decisions, idempotency keys, optional `expected_version`, daily act budget in the DO; claims deferred (#3) |
 | 08 | [New-mail notifications](../features/08-notifications.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Feed by delivery sequence, a cursor that never expires, no long-poll; webhooks deferred (#2) |
 | 09 | [Outbound mail](../features/09-outbound-mail.md) | **deferred** (#1) | — |
-| 10 | [MCP interface](../features/10-mcp-interface.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Static bearer works for claude.ai (not ChatGPT); stateless `createMcpHandler` behind a shared gate; per-principal tools |
+| 10 | [MCP interface](../features/10-mcp-interface.md) | **shipped** (#36, PR #48; deployed to test 2026-12-08) | Separate read-only OAuth pilot at `/dot/mcp` for ChatGPT. Bearer `/mcp` uses stateless `createMcpHandler` behind a shared gate; per-principal tools |
 | 11 | [Mail security](../features/11-mail-security.md) | **shipped** (archive PR #17; deployed to test 2026-12-08) | Sender policy, quarantine, release, budget and expiry; DMARC rollout and scanning (#16) open |
 | 12 | [Retention, quotas, deletion, data protection](../features/12-retention-and-quotas.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Retention periods and the per-inbox maintenance pass, R2 lifecycle backstop, erasure and lookup RPCs, erasure ledger, purge of dead letters and purpose, `purgedAt`, overdue-purge alert, processing facts sheet and runbooks; the live deletion check (#70) passed 2026-12-09; both runbooks rehearsed on `skeleton` (#90, #91; their fixes are in, #137); lawyer/DPO review open (#87) |
 | 13 | [Audit log and observability](../features/13-audit-and-observability.md) | **shipped** (#60, PR #75; deployed to `skeleton` 2026-12-09) | Closed log events with levels; audit readers over provisioning RPCs; Issues plus five Monitors on Workers Logs, proven on `skeleton` (#72); the `email()` Monitor is a failure count since Cloudflare refused `slo` alerts (2026-12-09), and it fires (#98); log position for go-live decided (#86); production gets all five Monitors, `skeleton` Issues only (#82) |
@@ -201,11 +208,15 @@ specs build on it rather than starting over.
 | [0010](../adr/0010-data-protection-retention-and-erasure.md) | Data protection: roles, retention, erasure, residency | accepted as design basis (Operations unit); lawyer/DPO points open |
 | [0011](../adr/0011-observability-logs-and-alerts.md) | Closed log events, platform datasets, alerts as code | accepted (Operations unit) |
 | [0012](../adr/0012-operator-deploys-and-remote-state.md) | Operator deploys with per-deploy tokens; Alchemy state in our account | accepted (Operations unit) |
+| [0013](../adr/0013-operator-verified-custom-mail-domains.md) | Organization-owned custom mail domains | accepted |
+| [0014](../adr/0014-private-dot-oauth.md) | Private Dot OAuth | accepted for one owner |
+| [0015](../adr/0015-chatgpt-custom-mcp.md) | ChatGPT web custom MCP onboarding | accepted |
 
 ## Spikes and research notes
 
 | Doc | Topic | Status |
 | --- | --- | --- |
+| [Dot distribution](dot-distribution.md) | GitHub sync, workspace policy, public listing, guided setup and event delivery | custom MCP selected, live Dot validation pending |
 | [Spike 0001](../spikes/0001-mail-domain.md) | Mail domain behaviour on `quickcloud.dev` | done, torn down |
 | [Spike 0002](../spikes/0002-walking-skeleton.md) | Walking skeleton on Alchemy + Effect | done, torn down |
 | [Spike 0003](../spikes/0003-ingestion-memory-and-idempotency.md) | Ingestion memory, streaming and idempotency | done, torn down |
@@ -491,7 +502,11 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-16 | #192 merged (`b614bcb`, `contract-change` label added on the owner's instruction) and deployed from it: `skeleton` at 05:17 UTC (plan: the Worker only) and `production` at 05:20 UTC from the clean, CI-passed `main` checkout (plan: the Worker and an in-place update of the five Monitors, whose queries `alerts-check.mjs validate production` passed first; `alerts.ts` unchanged since the first production deploy). Both agent hostnames answer 401 without a credential. Both deploy tokens revoked. Banquinha's dashboard view (Quick-Release/banquinha#118) syncs the contract next | (this commit) |
 | 2026-12-16 | Prepared the private plugin separately and built the read-only OAuth resource. Local Workers tests cover authorization, delivery polling, grant revocation and expiry. Verified the selected inbox via production discovery without reading mail. Pinned the single inbox independently of OAuth configuration. The existing reader has broader grants. Provisioned and verified one dedicated read grant per stage via temporary Alchemy callers, both deleted. Deployed skeleton, checked discovery, PKCE, replay rejection, token rotation, four tools and feed cursor against synthetic data. Production service release and private client connection pending. | (this commit) |
 | 2026-12-16 | One Monitor per project: designed `health`, one threshold Monitor for every condition of the five, and replayed it on production's logs (it fired exactly when the five did). The owner approved the code PR; `auth-failures` is removed, the other four stay until `health` is proven live, then a second PR removes them (ADR 0011, feature 13). | `3a8fdc9` (#205) |
-| 2026-12-16 | #205 merged; `health` **not deployed** on purpose. CI passed on `main` and `alerts-check.mjs validate production` passed for all five queries. The account still had exactly the five old Monitors. The production plan (not applied) showed `[Monitor-health] create` and `[Monitor-auth-failures] delete`, but also a Worker update: the deploy from `main` would release #194's Dot OAuth to production (`DOT_OAUTH_STAGE=production` in Sigillo `prod`, migration `0013_dot_oauth`), whose release is still pending. The owner chose to wait for the Dot release. Nothing changed in the account; the deploy token and the two read-only query tokens were revoked. The deploy order, which deletes `auth-failures` before the deploy because the account is at its limit, is in #207 | (this commit) |
+| 2026-12-16 | [#194](https://github.com/Quick-Release/bnq-agent-inbox/pull/194) merged and deployed from clean main at 06:20 UTC after merge CI and monitor validation. Migration 0013, Worker bindings and five monitors updated. Verified OAuth discovery and consent form, inbox digest, sole live read grant and original bearer challenges. No production OAuth session or mail access during checks. Deploy token revoked. | `a706c24` |
+| 2026-12-16 | Reviewed [Dot distribution](dot-distribution.md) against first-party sources and the pilot code. Verified guided setup and multi-account options. Documented the single-session limit and restricted-data risk in message subjects and bodies before wider access. No publication or permission changes. | (this session) |
+| 2026-12-16 | Created the separate private workspace catalog, tagged v0.1.0 and enabled branch protection. Catalog CI passed. An isolated Codex installation from GitHub loaded both generic skills. ChatGPT import and app association remain pending. No new inbox grants. | (private catalog) |
+| 2026-12-16 | Selected [Add custom MCP server](../clients/chatgpt.md) for client onboarding. Added the owner guide, Dot prompt, operator checks and ADR 0015. The single-owner restriction remains. Live ChatGPT setup and scheduled delivery await verification. | (this session) |
+| 2026-12-16 | #205 merged; `health` **not deployed**. CI passed on `main` and `alerts-check.mjs validate production` passed for all five queries; the account still had exactly the five old Monitors. The production plan (not applied) showed `[Monitor-health] create`, `[Monitor-auth-failures] delete` and a Worker update. The deploy was held on a wrong reading: that the Worker update would release #194's Dot OAuth. #194 had already been deployed at 06:20 UTC (row above, recorded later by #208); the plan's Dot bindings were `noop`, and a Worker update shows on every plan. Nothing changed in the account; the deploy token and the two read-only query tokens were revoked. The deploy order, which deletes `auth-failures` before the deploy because the account is at its limit, is in #207 | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 
