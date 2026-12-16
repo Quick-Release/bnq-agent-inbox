@@ -9,6 +9,10 @@ specific inboxes. Inboxes are to be created and managed from the Banquinha
 portal (`Quick-Release/banquinha`) through a service binding; Banquinha's
 integration is still pending ([handover](docs/handover/banquinha-integration.md)).
 
+The [private Dot pilot](docs/runbooks/private-dot.md) adds an
+opt-in OAuth connection at `/dot/mcp` for read-only editorial monitoring.
+The operator pairing page displays no inbox contents.
+
 ## Shape
 
 Decisions are in [`docs/adr/`](docs/adr/). All are accepted; the positions

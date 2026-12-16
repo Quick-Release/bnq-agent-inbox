@@ -14,6 +14,12 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 ## Next up
 
+**Dot pilot (2026-12-16)** — [ADR 0014](../adr/0014-private-dot-oauth.md)
+and [runbook](../runbooks/private-dot.md). Provisioned one dedicated read-only principal
+per stage. The synthetic OAuth rehearsal passed on skeleton. Next, deploy
+the service from CI-passed main and verify private client linking and
+scheduled checkpoint persistence in the approved workspace.
+
 Either a research step or a spec unit that is ready to grill. Now:
 
 **Custom mail domains (implementation in progress):** the owner authorized
@@ -477,6 +483,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-14 | Custom-domain follow-ups, decided by the owner. Erased the three synthetic cutover messages from quarantine by sender (`eraseMessages`, one each, before any policy change so none was released to agents), then set all three inboxes to `any_authenticated` (allowlists empty; unauthenticated and spoofed mail stays quarantined). Removed the old provider's leftover DNS (its DKIM key and verification TXT) and dropped its SPF include, leaving `include:_spf.mx.cloudflare.net -all`; the pre-cutover snapshot in Sigillo still holds the removed records. Turned on DMARC Management through the API (`PATCH /zones/<zone>/email/auth/dmarc-reports`, token groups `Email Security DMARC Reports Read/Write` plus DNS Read/Write), which appended a Cloudflare `rua` and kept `p=none`. Used a temporary probe-key caller Worker and two expiring tokens, all deleted or revoked. For `bnq.pt` (#146, person-only) a wizard script walks the owner through the same dashboard step. |
 | 2026-12-15 | #191 implemented from [mail-domain-listing.md](mail-domain-listing.md): read-only `listMailDomains` (a plain read for every role; the organization's custom domains with `enabled`, `verifiedAt` and each approved recipient as `available`, `in_use` or `tombstoned`, inbox id only once provisioned; no zone id, no shared domain, no cursor) and an optional `domain` filter on `listInboxes` (lower-cased; the shared domain matches the stored `''`; `''` refused). Contract hash moved; needs the `contract-change` label. ADR 0013 amended, glossary gains **Approved recipient**. The owner's open questions were taken as defaults and listed in the PR. No Agent API or MCP change; no deploy | (this PR) |
 | 2026-12-16 | #192 merged (`b614bcb`, `contract-change` label added on the owner's instruction) and deployed from it: `skeleton` at 05:17 UTC (plan: the Worker only) and `production` at 05:20 UTC from the clean, CI-passed `main` checkout (plan: the Worker and an in-place update of the five Monitors, whose queries `alerts-check.mjs validate production` passed first; `alerts.ts` unchanged since the first production deploy). Both agent hostnames answer 401 without a credential. Both deploy tokens revoked. Banquinha's dashboard view (Quick-Release/banquinha#118) syncs the contract next | (this commit) |
+| 2026-12-16 | Prepared the private plugin separately and built the read-only OAuth resource. Local Workers tests cover authorization, delivery polling, grant revocation and expiry. Verified the selected inbox via production discovery without reading mail. Pinned the single inbox independently of OAuth configuration. The existing reader has broader grants. Provisioned and verified one dedicated read grant per stage via temporary Alchemy callers, both deleted. Deployed skeleton, checked discovery, PKCE, replay rejection, token rotation, four tools and feed cursor against synthetic data. Production service release and private client connection pending. | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

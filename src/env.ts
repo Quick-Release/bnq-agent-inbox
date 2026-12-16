@@ -102,6 +102,9 @@ export interface Env {
    * MCP handler refuses any other `Host`. Production: `agent-inbox.bnq.pt`.
    */
   readonly AGENT_HOSTNAME: string;
+  /** Private OpenAI connection, enabled per stage (ADR 0014). */
+  readonly DOT_OAUTH?: SecretsStoreSecret;
+  readonly DOT_INBOX_DIGEST?: string;
   /** Domain whose catch-all delivers here, for example `quickcloud.dev`. */
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */

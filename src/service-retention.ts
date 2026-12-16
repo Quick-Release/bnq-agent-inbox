@@ -113,6 +113,7 @@ const deleteOrphanedRawMail = async (env: Env, r2Keys: ReadonlyArray<string>, no
 /** Runs the control-plane retention job; returns what each step removed or anonymised. */
 export const enforceControlPlaneRetention = async (now: number, env: Env): Promise<ControlPlaneRetentionCounts> => {
   const { servicePeriodsDays: periods, rowsPerRun, orphansPerRun } = env.RETENTION_LIMITS;
+  await env.CONTROL.prepare("DELETE FROM dot_oauth WHERE slot = 1 AND expires_at <= ?").bind(now).run();
   const before = (days: number) => now - days * DAY_MS;
   const { orphans, ...counts } = await runControl(env, Effect.gen(function* () {
     const controlAudit = yield* pruneControlAudit(before(periods.controlAudit), rowsPerRun);
