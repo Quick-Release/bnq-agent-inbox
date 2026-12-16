@@ -14,7 +14,7 @@ chat, a file in the repo, or a command line.
 | BNQ Agent Inbox | `dev` | `ALERT_EMAIL` | The `skeleton` stage's alert address, read by `alchemy.run.ts` (required since #63) |
 | BNQ Agent Inbox | `dev` | `ALERT_EMAIL_AGENT` | A second `skeleton` alert address, `alerts-agent@quickcloud.dev`: an inbox an agent reads (feature 13) |
 | BNQ Agent Inbox | `dev` | `ALERT_INBOX_ID`, `ALERT_INBOX_READER_TOKEN` | That inbox's id and a read-only agent API credential (expires 2027-12-09; reissue through provisioning before then) |
-| BNQ Agent Inbox | production env (not created yet) | `MAIL_ZONE_ID`, `ALERT_EMAIL` | The same for `production` (`bnq.pt`) |
+| BNQ Agent Inbox | `prod` | `MAIL_ZONE_ID`, `ALERT_EMAIL`, `CLOUDFLARE_ACCOUNT_ID` | The same for `production` (`bnq.pt`); its DNS-read token secrets and the per-deploy `PRODUCTION_CLOUDFLARE_API_TOKEN` live here too |
 | GQ Platform (`<SIGILLO_PLATFORM_PROJECT_ID>`) | `ops` | `CLOUDFLARE_TOKEN_MANAGER_API_TOKEN` | The original token manager, shared by GETQUICK projects (see `<another GETQUICK repository>`) |
 
 If the token manager is rotated, update both copies.
