@@ -6,7 +6,8 @@
  * and checks three things:
  *
  * 1. every row's stated period equals the config value it names;
- * 2. every time value in the five configs has a row, unless it is listed in
+ * 2. every value in the five configs whose path names Days, Hours or
+ *    Seconds has a row, unless it is listed in
  *    `NOT_RETENTION` (a new period cannot ship undocumented);
  * 3. every duration the sheet mentions anywhere is either one of those rows
  *    or a row of its "Periods not set by our config" table, so the prose

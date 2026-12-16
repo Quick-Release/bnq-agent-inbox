@@ -62,8 +62,8 @@ the feed is delivered. Three methods, each with `schemaVersion: 1`:
 
 | Method | Access | What the UI must do |
 | --- | --- | --- |
-| `addFeedSubscription` | write (owners and admins, never while impersonating) | Takes the inbox id and the feed URL; returns the subscription at once, without fetching (the first fetch is due straight away). Idempotent per `requestId`: a retry returns the subscription the first call created, or `invalid_state` if it has since been removed. Show the failure: `invalid_input` for a URL the rules refuse (not HTTPS, an IP address or `localhost`, a single-label or local host name, a user name or password, a non-default port, one of the service's own domains or custom mail domains, over 2,048 characters) or one the inbox already follows; `limit_reached` past 10 subscriptions on the inbox; `invalid_state` unless the inbox is active (paused or deleting); `not_found`; `forbidden`. |
-| `listFeedSubscriptions` | read (every role) | Oldest first, not paged. Per subscription: URL, `status`, `lastFetchedAt`, `lastSuccessAt`, `lastError`, `movedTo` (only while `moved`) and `createdAt`. Poll it a minute or so after an add to show `active` or `failing`. |
+| `addFeedSubscription` | write (owners and admins, never while impersonating) | Takes the inbox id and the feed URL; returns the subscription at once, without fetching. The first fetch is due straight away and happens at the next scheduled run (every 15 minutes). Idempotent per `requestId`: a retry returns the subscription the first call created, or `invalid_state` if it has since been removed. Show the failure: `invalid_input` for a URL the rules refuse (not HTTPS, an IP address or `localhost`, a single-label or local host name, a user name or password, a non-default port, one of the service's own domains or custom mail domains, over 2,048 characters) or one the inbox already follows; `limit_reached` past 10 subscriptions on the inbox; `invalid_state` unless the inbox is active (paused or deleting); `not_found`; `forbidden`. |
+| `listFeedSubscriptions` | read (every role) | Oldest first, not paged. Per subscription: `subscriptionId` (what remove takes), `inboxId`, URL, `status`, `lastFetchedAt`, `lastSuccessAt`, `lastError`, `movedTo` (only while `moved`) and `createdAt`. `lastFetchedAt` stays `null` until the first fetch; show the subscription as waiting until then. `invalid_state` for a deleted inbox. |
 | `removeFeedSubscription` | write (as add) | Stops fetching. Feed items already delivered stay until their retention period ends. Repeatable: removing one that is not there is `ok`. |
 
 - **Statuses:** `active` (fetched on schedule), `failing` (5 failures in a
@@ -94,9 +94,9 @@ the feed is delivered. Three methods, each with `schemaVersion: 1`:
   message shapes anywhere, it must accept both values. `findMessages` and
   erasure by sender match mail only (feed items have no sender address);
   erasure by message id covers feed items.
-- **Acceptance check on `skeleton`:** add a public feed to an inbox; a
-  minute or so later `listFeedSubscriptions` shows it `active` with
-  `lastSuccessAt` set. Add the same URL again (`invalid_input`), and an
+- **Acceptance check on `skeleton`:** add a public feed to an inbox; after
+  the next scheduled run (at most about 15 minutes) `listFeedSubscriptions`
+  shows it `active` with `lastSuccessAt` set. Add the same URL again (`invalid_input`), and an
   `http://` URL (`invalid_input`). Remove it; it is gone from the list, and
   `listControlAudit` shows the add and the remove with the acting user.
 
