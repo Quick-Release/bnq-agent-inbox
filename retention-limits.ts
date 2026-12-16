@@ -18,6 +18,7 @@ export const retentionLimits = {
     deadLetters: 14,
     endedPrincipalsAndCredentials: 365,
     orphanedRawMail: 14,
+    removedFeedSubscriptions: 1,
   },
   rowsPerRun: 1000,
   orphansPerRun: 20,

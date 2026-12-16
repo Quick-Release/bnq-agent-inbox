@@ -11,7 +11,9 @@
 import type { AuthFailureDetail } from "./authenticate.ts";
 import { Cause } from "effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import type { ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { FeedErrorReasonV1, ProvisioningMethodName } from "./contract/provisioning.ts";
+import type { PlatformRefusalCode } from "./feed-fetch.ts";
+import type { FeedUrlRefusal } from "./feed-url.ts";
 
 export type LogLevel = "error" | "warn" | "info";
 
@@ -40,6 +42,22 @@ type Caught<F> = ErrorLevel<F & { readonly error: LoggedError }>;
 interface InboxField {
   readonly inboxId: string;
 }
+interface FeedField extends InboxField {
+  readonly subscriptionId: string;
+}
+/**
+ * A URL with no query, fragment or userinfo, which can hold a token: the
+ * only kind of URL a log line takes, made by `loggableUrl`.
+ */
+export type LoggableUrl = string & { readonly __loggableUrl: true };
+
+/** `raw` as a log line may show it; `undefined` for a value that is not a URL. */
+export const loggableUrl = (raw: string): LoggableUrl | undefined => {
+  if (!URL.canParse(raw)) return undefined;
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}${url.pathname}` as LoggableUrl;
+};
+
 interface RawField extends InboxField {
   readonly r2Key: string;
 }
@@ -71,6 +89,8 @@ export interface ControlPlaneRetentionCounts {
   readonly credentials: number;
   /** Messages whose raw mail the reconciliation sweep gave up on, deleted. */
   readonly orphanedRawMail: number;
+  /** Removed feed subscriptions deleted past their period. */
+  readonly removedFeedSubscriptions: number;
 }
 
 /** Counts per scheduled job; `null` when the job failed before it could count. */
@@ -93,6 +113,8 @@ export interface ScheduledJobCounts {
   readonly deletionResume: number | null;
   /** Erasure-ledger entries pruned past their period. */
   readonly erasureLedger: number | null;
+  /** Due feed subscriptions sent to the feed-fetch queue. */
+  readonly feedFetches: number | null;
 }
 
 /** Which agent budget refused a request: a burst Rate Limiting binding, or the exact daily act budget. */
@@ -155,11 +177,67 @@ export interface LogEvents {
   "retention.control-plane-failed": Caught<{}>;
   /** The control-plane retention job could not check or delete one inbox's orphaned raw mail. */
   "retention.orphan-inbox-failed": Caught<InboxField>;
+  /** The control-plane retention job could not clear one inbox's records of its removed feed subscriptions. */
+  "retention.feed-records-failed": Caught<InboxField>;
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   "erasure-ledger.prune-failed": Caught<{}>;
+  "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
+  // Feeds (ADR 0016): one fetch per feed-fetch queue message. A URL only as a `LoggableUrl`, without its query.
+  /**
+   * A feed answered; `itemsNew` counts items stored as feed items, held ones released included (none on the
+   * subscription's first fetch), `itemsOverCap` the new items held back by the per-fetch or per-day item cap, and
+   * `itemsHeld` the held items still waiting.
+   */
+  "feed.fetched": Info<FeedField & {
+    readonly status: number; readonly bytes: number; readonly itemsNew: number; readonly itemsOverCap: number; readonly itemsHeld: number;
+  }>;
+  /**
+   * A feed answered while its inbox was over its storage quota: `itemsNew`
+   * were stored before it filled up, `itemsPostponed` were held back for a
+   * later fetch, `itemsOverCap` were held back by an item cap, and
+   * `itemsHeld` held items wait in all.
+   */
+  "feed.postponed": Info<FeedField & {
+    readonly itemsNew: number; readonly itemsPostponed: number; readonly itemsOverCap: number; readonly itemsHeld: number;
+  }>;
+  /** Held items dropped, oldest first, to keep at most `heldItemsPerSubscription`: they are never delivered. */
+  "feed.held-dropped": Warn<FeedField & { readonly itemsDropped: number }>;
+  /**
+   * A fetch failed (no answer, an unexpected status, or a body that is no
+   * feed). Info: it is the publisher's state, not ours; `status` is `null`
+   * without an answer. `feed.failing` and `feed.disabled` mark the turns.
+   */
+  "feed.fetch-error": Info<FeedField & {
+    readonly status: number | null; readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number;
+  }>;
+  /** The feed subscription turned `failing`: `failingAfterFailures` failures in a row. */
+  "feed.failing": Warn<FeedField & { readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number }>;
+  /** The feed subscription turned `disabled`: failures for `disabledAfterHours`; no longer fetched. */
+  "feed.disabled": Warn<FeedField & {
+    readonly reason: FeedErrorReasonV1; readonly consecutiveFailures: number; readonly firstFailureAt: number;
+  }>;
+  /** The feed answered `410 Gone`: status `gone`, no longer fetched. */
+  "feed.gone": Info<FeedField>;
+  "feed.fetch-failed": Caught<FeedField & { readonly attempts: number }>;
+  /** A permanent redirect to another host: the subscription is now `moved` and no longer fetched. */
+  "feed.moved": Info<FeedField & { readonly url: LoggableUrl; readonly movedTo: LoggableUrl }>;
+  /**
+   * A fetch we or Cloudflare refused: a redirect hop the URL rules refuse
+   * (`urlRefusal`) or one too many, Cloudflare refusing the target
+   * (`platformCode`), or a body or entry count over its cap. `url` is the
+   * request or redirect target concerned. Follows the fetch's
+   * `feed.fetch-error`, adding what was refused.
+   */
+  "feed.refused": Warn<FeedField & {
+    readonly reason: Exclude<FeedErrorReasonV1, "timeout" | "network_error" | "http_status">;
+    readonly url?: LoggableUrl;
+    readonly platformCode?: PlatformRefusalCode;
+    readonly urlRefusal?: FeedUrlRefusal;
+  }>;
+  "feed.dlq-recorded": ErrorLevel<FeedField & { readonly attempts: number }>;
   // The agent front doors (ADR 0006).
   "agent_auth_failed": Warn<AuthFailureDetail>;
   /** A client IP went over the failed-authentication limit; the IP itself is not logged. */

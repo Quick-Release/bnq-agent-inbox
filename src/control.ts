@@ -347,8 +347,9 @@ export const resumeInbox = (inboxId: string, now: number, sweepWindowMs: number,
 
 /**
  * Deletes an inbox in one batch (ADR 0005): status `deleted` and its time,
- * the audit row, the address tombstoned (never reclaimed) and the inbox's
- * grants removed, so mail is refused and agents lose access at once. False
+ * the audit row, the address tombstoned (never reclaimed), and the inbox's
+ * grants and feed subscriptions removed, so mail is refused, agents lose
+ * access and no feed is fetched for it from then on. False
  * (and no audit row) when the inbox was already deleted.
  */
 export const deleteInbox = (inboxId: string, now: number, audit: AuditRow) =>
@@ -360,6 +361,7 @@ export const deleteInbox = (inboxId: string, now: number, audit: AuditRow) =>
       auditInsert(d1, audit, true),
       d1`UPDATE addresses SET tombstoned_at = ${now} WHERE inbox_id = ${inboxId} AND tombstoned_at IS NULL`,
       d1`DELETE FROM grants WHERE inbox_id = ${inboxId}`,
+      d1`DELETE FROM feed_subscriptions WHERE inbox_id = ${inboxId}`,
     ]);
     return changed.length === 1;
   });

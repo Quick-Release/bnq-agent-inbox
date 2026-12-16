@@ -52,6 +52,58 @@ never restates its types. Background: ADR 0004 (the binding), ADR 0006
 `listPrincipals`, `listCredentials`, `listGrants`, `removeGrant`, and the
 audit readers `listInboxActivity`, `getInboxUsage` and `listControlAudit`.
 
+### Feed subscriptions (can follow after go-live)
+
+An inbox can follow RSS, Atom and JSON feeds
+([ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md)). The
+subscription's first successful fetch records what the feed lists and
+delivers none of it; every entry that appears after that fetch arrives in the
+inbox as a **feed item**, a delivered message of its own. An entry published
+between the add and that fetch (usually within 15 minutes, longer if the
+first fetches fail) is not delivered. Three methods, each with `schemaVersion: 1`:
+
+| Method | Access | What the UI must do |
+| --- | --- | --- |
+| `addFeedSubscription` | write (owners and admins, never while impersonating) | Takes the inbox id and the feed URL; returns the subscription at once, without fetching. The first fetch is due straight away and happens at the next scheduled run (every 15 minutes). Idempotent per `requestId`: a retry returns the subscription the first call created, or `invalid_state` if it has since been removed. Show the failure: `invalid_input` for a URL the rules refuse (not HTTPS, an IP address or `localhost`, a single-label or local host name, a user name or password, a non-default port, one of the service's own domains or custom mail domains, over 2,048 characters) or one the inbox already follows; `limit_reached` past 10 subscriptions on the inbox; `invalid_state` unless the inbox is active (paused or deleting); `not_found`; `forbidden`. |
+| `listFeedSubscriptions` | read (every role) | Oldest first, not paged. Per subscription: `subscriptionId` (what remove takes), `inboxId`, URL, `status`, `lastFetchedAt`, `lastSuccessAt`, `lastError`, `movedTo` (only while `moved`) and `createdAt`. `lastFetchedAt` stays `null` until the first fetch; show the subscription as waiting until then. `invalid_state` for a deleted inbox. |
+| `removeFeedSubscription` | write (as add) | Stops fetching. Feed items already delivered stay until their retention period ends. Repeatable: removing one that is not there is `ok`. |
+
+- **Statuses:** `active` (fetched on schedule), `failing` (5 failures in a
+  row; still retried, and back to `active` on the next success), `disabled`
+  (failing for 3 days; no longer fetched), `gone` (the publisher answered
+  `410`; no longer fetched), `moved` (a permanent redirect to another host;
+  not fetched). For `disabled` and `gone`, offer removing it. For `moved`,
+  show `movedTo` and offer adding it as a new subscription: the organization
+  confirms the new host itself, the service never follows it on its own.
+  Re-adding a `disabled` feed means removing it and adding it again.
+- **Error reasons** (`lastError`, a closed list in the contract): `timeout`,
+  `network_error`, `http_status`, `too_large` (over 2 MiB), `too_many_entries`
+  (over 1,000), `invalid_feed`, `url_refused` (the feed's own URL now names
+  one of the service's domains, such as a custom mail domain added since;
+  remove the subscription), `redirect_refused`, `too_many_redirects`,
+  `platform_refused` (Cloudflare refused the target) and `rate_limited`
+  (`429` or `503`). Show them as hints; none needs action until the status
+  changes.
+- **Every add and remove is in the control audit** with the acting user
+  (target `inboxId/subscriptionId`; the URL without its query string).
+  Deleting an inbox removes its subscriptions; a paused inbox's feeds are not
+  fetched until it resumes.
+- **Agents can only list subscriptions** (`list_feed_subscriptions`), never
+  add or remove them, so text injected into a message can't make the service
+  fetch a URL. Adding feeds is Banquinha's alone.
+- **`source` is wider.** Agents see `source: "feed_item"` beside
+  `"inbound_email"`, with `auth: null` and a `feed` block (subscription id,
+  feed URL, item URL) instead of mail authentication; `trust` stays
+  `untrusted_sender_content`. If Banquinha reads or shows the agent API's
+  message shapes anywhere, it must accept both values. `findMessages` and
+  erasure by sender match mail only (feed items have no sender address);
+  erasure by message id covers feed items.
+- **Acceptance check on `skeleton`:** add a public feed to an inbox; after
+  the next scheduled run (at most about 15 minutes) `listFeedSubscriptions`
+  shows it `active` with `lastSuccessAt` set. Add the same URL again (`invalid_input`), and an
+  `http://` URL (`invalid_input`). Remove it; it is gone from the list, and
+  `listControlAudit` shows the add and the remove with the acting user.
+
 ## 3. Rules every caller follows
 
 - **One caller per organization context.** Never call with an

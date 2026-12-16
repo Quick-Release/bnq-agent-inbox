@@ -55,6 +55,8 @@ export interface ServicePeriodsDays {
   readonly endedPrincipalsAndCredentials: number;
   /** Raw mail the reconciliation sweep gave up on at its re-enqueue cap, from arrival. */
   readonly orphanedRawMail: number;
+  /** A removed feed subscription's row, kept only to answer a late retry of its add, from the removal. */
+  readonly removedFeedSubscriptions: number;
 }
 
 /** Inboxes, agent principals and credentials (ADR 0004, ADR 0006). */
@@ -75,6 +77,48 @@ export interface IdentityLimits {
   readonly lastUsedWriteIntervalSeconds: number;
 }
 
+/** Feed subscriptions (ADR 0016). */
+export interface FeedLimits {
+  /** Subscriptions per inbox. */
+  readonly subscriptionsPerInbox: number;
+  /** A feed URL's length, as given and once normalised. */
+  readonly urlMaxLength: number;
+  /** At most this many due subscriptions sent to the `feed-fetch` queue per scheduled run. */
+  readonly subscriptionsPerRun: number;
+  /** A subscription is due again this long after it was sent for fetching, and after a fetch unless its feed's `ttl` asks for longer. */
+  readonly defaultIntervalMinutes: number;
+  /** Never fetched more often than this. */
+  readonly minIntervalMinutes: number;
+  /** A feed's `ttl` counts up to this long. */
+  readonly maxTtlHours: number;
+  /** Exponential backoff after failures, and a `Retry-After`, wait at most this long. */
+  readonly maxBackoffHours: number;
+  /** `failing` from this many failed fetches in a row. */
+  readonly failingAfterFailures: number;
+  /** `disabled` (no longer fetched) once its failures in a row span this long. */
+  readonly disabledAfterHours: number;
+  /** One fetch, every redirect hop and the body included, at most this long. */
+  readonly fetchTimeoutMs: number;
+  /** At most this many new feed items delivered per fetch; the rest wait for a later fetch. */
+  readonly itemsPerFetch: number;
+  /** At most this many feed items delivered per subscription per UTC day. */
+  readonly itemsPerSubscriptionPerDay: number;
+  /** Items held back by a cap or a full inbox wait for a later fetch; at most this many per subscription, the oldest dropped. */
+  readonly heldItemsPerSubscription: number;
+  /** A feed body is read as a stream and abandoned past this many bytes. */
+  readonly maxBodyBytes: number;
+  /** A feed with more entries than this is refused before parsing (spike 0009). */
+  readonly maxEntries: number;
+  /** Redirects followed per fetch; one more is refused. */
+  readonly maxRedirects: number;
+}
+
+/** One `feed-fetch` queue message: fetch this subscription's feed now (ADR 0016). */
+export interface FeedFetchMessage {
+  readonly subscriptionId: string;
+  readonly inboxId: string;
+}
+
 /** Agent acts (spec #36): one service-wide default for every inbox. */
 export interface AgentActionLimits {
   /** Exact budget of applied acts per principal per inbox per UTC day; replays, no-ops and failures spend none. */
@@ -87,6 +131,8 @@ export interface Env {
   readonly CONTROL: D1Database;
   readonly MAIL: R2Bucket;
   readonly INGEST: Queue<IngestMessage>;
+  /** One message per due feed subscription (ADR 0016). */
+  readonly FEED_FETCH: Queue<FeedFetchMessage>;
   readonly INBOX_RATE_LIMIT: RateLimit;
   /** Agent API reads, keyed by principal id (ADR 0006). */
   readonly AGENT_READ_LIMIT: RateLimit;
@@ -109,10 +155,14 @@ export interface Env {
   readonly MAIL_DOMAIN: string;
   /** Name of the dead-letter queue, so `queue()` can tell batches apart. */
   readonly DEAD_LETTER_QUEUE: string;
+  /** Names of the feed-fetch queue and its dead-letter queue, for the same reason. */
+  readonly FEED_FETCH_QUEUE: string;
+  readonly FEED_DEAD_LETTER_QUEUE: string;
   readonly INGESTION_LIMITS: IngestionLimits;
   readonly IDENTITY_LIMITS: IdentityLimits;
   readonly AGENT_ACTION_LIMITS: AgentActionLimits;
   readonly RETENTION_LIMITS: RetentionLimits;
+  readonly FEED_LIMITS: FeedLimits;
   /** Zone id of `MAIL_DOMAIN`, for the host check on new addresses (ADR 0001). Not a secret. */
   readonly MAIL_ZONE_ID: string;
   /**

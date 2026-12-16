@@ -1,0 +1,8 @@
+// Spike 0009 local probe Worker. Never deployed. Same compatibility date and
+// flags as the product Worker (alchemy.run.ts, wrangler.test.jsonc).
+{
+  "name": "bnq-spike-feeds-local",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"]
+}

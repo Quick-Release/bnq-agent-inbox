@@ -6,7 +6,8 @@
  * and checks three things:
  *
  * 1. every row's stated period equals the config value it names;
- * 2. every time value in the four configs has a row, unless it is listed in
+ * 2. every value in the five configs whose path names Days, Hours or
+ *    Seconds has a row, unless it is listed in
  *    `NOT_RETENTION` (a new period cannot ship undocumented);
  * 3. every duration the sheet mentions anywhere is either one of those rows
  *    or a row of its "Periods not set by our config" table, so the prose
@@ -20,15 +21,16 @@ import { describe, expect, it } from "vitest";
 import sheet from "../docs/data-protection/processing-facts-sheet.md?raw";
 import notice from "../docs/handover/organization-notice.md?raw";
 import noticePt from "../docs/handover/organization-notice.pt.md?raw";
+import { feedLimits } from "../feed-limits.ts";
 import { agentActionLimits, identityLimits } from "../identity-limits.ts";
 import { ingestionLimits } from "../ingestion-limits.ts";
 import { retentionLimits } from "../retention-limits.ts";
 
-const CONFIG = { retentionLimits, ingestionLimits, agentActionLimits, identityLimits } as const;
+const CONFIG = { retentionLimits, ingestionLimits, agentActionLimits, identityLimits, feedLimits } as const;
 
 /**
  * Time values in the configs that are not how long data is kept: rate-limit
- * windows and write throttles. Anything else with a time unit in its name
+ * windows, write throttles and feed fetch timing. Anything else with a time unit in its name
  * needs a row in the sheet.
  */
 const NOT_RETENTION: ReadonlySet<string> = new Set([
@@ -36,6 +38,10 @@ const NOT_RETENTION: ReadonlySet<string> = new Set([
   "identityLimits.rotationOverlapSeconds.default",
   "identityLimits.rotationOverlapSeconds.max",
   "identityLimits.lastUsedWriteIntervalSeconds",
+  // How often a feed is fetched and when a failing one stops (ADR 0016): no data is kept by them.
+  "feedLimits.maxTtlHours",
+  "feedLimits.maxBackoffHours",
+  "feedLimits.disabledAfterHours",
 ]);
 
 const SECONDS = { second: 1, minute: 60, hour: 3600, day: 86_400, year: 365 * 86_400 } as const;

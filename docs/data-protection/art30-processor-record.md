@@ -38,6 +38,7 @@ which is still open. They are filled, or confirmed, when that DPA is decided.
 | 2026-12-09 | 1.0 | Co-founders | All |
 | 2026-12-10 | 1.1 | Co-founders | 6 (M10 links the breach-notice runbook) |
 | 2026-12-11 | 1.2 | Co-founders | 4 (what survives deletion and in which role, as DPA S6(e) and S6(f) decided; controller record T05 and T06 linked, #179) |
+| 2026-12-16 | 1.3 | Co-founders | 3, 4, 5 (feed subscriptions: P6, feed items and feed URLs as categories, their retention; no new recipient, #203) |
 
 ## 1. Processor (subcontratante)
 
@@ -62,14 +63,14 @@ One row per organization, **in the filled copy only**. Each row holds:
 | Name, address, e-mail, phone | The organization's Annex I entry ⟨DPA⟩ |
 | Link to the contract | Path of the signed DPA in the private store ⟨DPA⟩ |
 | Data protection officer | The organization's DPO from Annex I, if any ⟨DPA⟩ |
-| Activity types | Mail-handling service: receiving, storing and making e-mail available to the organization's agents; data storage |
+| Activity types | Mail-handling service: receiving, storing and making e-mail, and entries of the feeds the organization subscribes its inboxes to, available to the organization's agents; data storage |
 
 The organization's breach contact (person, e-mail, phone) also comes from
 Annex I. It is kept with the signed DPA, not in this record.
 
 ## 4. Processing carried out (tratamentos)
 
-Every organization (each `E` row) receives the same five processing
+Every organization (each `E` row) receives the same six processing
 activities. In the filled copy, the controller column lists every `E` row.
 
 | # | Purpose (on behalf of the organization) |
@@ -79,28 +80,31 @@ activities. In the filled copy, the controller column lists every `E` row.
 | P3 | **Carry out the organization's provisioning instructions** from its Banquinha users: inboxes, addresses, purpose, retention period, agent principals, credentials, grants, sender allowlist and its history, quarantine release; record each call in the control audit. |
 | P4 | **Assist with data-subject requests**: find and erase one sender's messages, give readers for Art. 19, operator access copies within 5 working days, and the erasure ledger that re-applies an erasure after a restore. |
 | P5 | **Run and secure the service** under the organization's instruction (Art. 32): the platform's invocation logs, analytics and error records, dead letters, and Cloudflare's point-in-time recovery copies. These are the organization's data, not the Provider's (decision E1 in [Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)). |
+| P6 | **Follow the feeds the organization subscribes its inboxes to** ([ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md)): only its Banquinha users add or remove a feed subscription (a feed URL); fetch each feed on a schedule, store every entry that appears after the subscription was added as a **feed item** in the inbox, and make it available to the organization's agents as in P2. Feed items are kept, searched and erased by message id as mail is. |
 
 **Categories of data** (the template's columns):
 
-| Category | P1 | P2 | P3 | P4 | P5 |
-| --- | --- | --- | --- | --- | --- |
-| Identity and identification | Names and addresses in headers and in mail text | The same, as read by agents | Banquinha user id, role and impersonation flag; principal names and descriptions; local parts (can be a person's name) | Sender address searched for (never stored in the audit) | Envelope sender and recipient |
-| Personal life, professional life, economic and financial | Whatever the sender writes: mail content is not chosen by the organization or the Provider | As P1 | Free text the organization writes (purpose, names, labels) | As P1, in access copies | Subject lines in Email Routing analytics |
-| Connection data | Sending server's IP address (authentication record) | — | — | — | Client IP of agent API calls; request times; message ids |
-| Location, internet | — | — | — | — | — |
-| Profiles | None. The Provider builds no profiles and never uses mail for purposes of its own (ADR 0010 standing rule) | — | — | — | — |
-| **Art. 9(1)** | **Possible**: any special category a sender puts in a message or attachment | As P1 | — | As P1 | Possible in subject lines |
-| **Art. 10** | **Possible**: as above | As P1 | — | As P1 | — |
+| Category | P1 | P2 | P3 | P4 | P5 | P6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Identity and identification | Names and addresses in headers and in mail text | The same, as read by agents | Banquinha user id, role and impersonation flag; principal names and descriptions; local parts (can be a person's name) | Sender address searched for (never stored in the audit) | Envelope sender and recipient | Author names and anyone named in a feed entry; the feed URL (can name a person, as a blog's host or path), with the Banquinha user who added it |
+| Personal life, professional life, economic and financial | Whatever the sender writes: mail content is not chosen by the organization or the Provider | As P1 | Free text the organization writes (purpose, names, labels) | As P1, in access copies | Subject lines in Email Routing analytics | Whatever the publisher wrote in the entry (title, text, links, enclosure metadata): content it made public, not chosen by the Provider |
+| Connection data | Sending server's IP address (authentication record) | — | — | — | Client IP of agent API calls; request times; message ids | Fetch times, the last error reason and the feed's `ETag` and `Last-Modified`; no IP of a person |
+| Location, internet | — | — | — | — | — | — |
+| Profiles | None. The Provider builds no profiles and never uses mail for purposes of its own (ADR 0010 standing rule) | — | — | — | — | None |
+| **Art. 9(1)** | **Possible**: any special category a sender puts in a message or attachment | As P1 | — | As P1 | Possible in subject lines | **Possible**, as published by the feed's publisher |
+| **Art. 10** | **Possible**: as above | As P1 | — | As P1 | — | **Possible**, as above |
 
 Special category and criminal data are never sought or derived. They arrive
-only at the sender's choice. The safeguards are those in section 6, with
+only at the sender's choice, or, in a feed item, as its publisher published
+them in a feed the organization chose to follow. The safeguards are those in section 6, with
 these in particular: access only through the organization's grants, a record
 of every read, Banquinha never sees delivered content, storage in the EU,
 and a retention period the organization chooses. The Annex II wording for
 sensitive data (Clause 7.5) is ⟨DPA⟩.
 
 **Categories of data subjects:** senders of mail to the organization's
-inboxes and anyone named in a message (template column "Outros"); the
+inboxes and anyone named in a message (template column "Outros"); authors of
+feed items and anyone a feed item names (P6; "Outros"); the
 organization's Banquinha users (P3); people the organization names in free
 text it writes (P3). Employees, clients, prospects and suppliers of the
 organization appear among the senders and named people as the
@@ -116,7 +120,7 @@ win if this list drifts.
 
 | Data | Period | Reason |
 | --- | --- | --- |
-| Delivered mail and stubs | The inbox's retention period: 90 days by default, 7 days to 2 years, chosen by the organization | The organization's instruction. An inbox is a work queue, not an archive: invoices and tax documents are archived by the organization elsewhere (CIVA art. 52.º) ⟨DPA⟩ work-queue clause |
+| Delivered mail, feed items and stubs | The inbox's retention period: 90 days by default, 7 days to 2 years, chosen by the organization | The organization's instruction. An inbox is a work queue, not an archive: invoices and tax documents are archived by the organization elsewhere (CIVA art. 52.º) ⟨DPA⟩ work-queue clause |
 | Quarantined content | 30 days, then a header stub | Time for a person to review and release |
 | Act audit | 1 year | Which agent did what to a message, for incidents and disputes |
 | Read counters | 90 days | Usage and abuse view |
@@ -124,6 +128,7 @@ win if this list drifts.
 | Control audit | 1 year | Answer a question about a change, investigate an incident (Art. 5(2)). Lei 58/2019 art. 21.º n.º 3 is not relied on; it is counsel's first question |
 | Ended principals and credentials | 1 year, then anonymised | Attribute audit rows while the audit lives |
 | Dead letters, orphaned raw mail | 14 days | Time to repair a failed ingestion |
+| Removed feed subscriptions (feed URL, the user who added it) | 1 day, then deleted with the inbox's record of the entries it had seen | Only answers a late retry of the add, so it is not added back. A live subscription is kept until it is removed or its inbox is deleted |
 | Erasure ledger | 60 days | The 30-day recovery window with a margin |
 | Address local parts | Kept forever as tombstones | Misdelivery prevention, which protects the data subjects. The organization notice advises role names |
 | Point-in-time recovery copies | 30 days | Cloudflare; kept beyond use: never read or queried, used only for a restore, and every restore re-applies the erasure ledger first |
@@ -152,8 +157,8 @@ are recorded in the [controller record, T05 and T06](art30-controller-record.md#
 
 | # | Recipient | Country | Data | Recipient category | Transfer basis | Processing |
 | --- | --- | --- | --- | --- | --- | --- |
-| C001 | Cloudflare, Inc. | United States, and wherever its network processes the request | All categories in section 4 | Sub-processor outside the EU (general authorisation; Cloudflare DPA v6.4) | EU–US Data Privacy Framework (Art. 45), with automatic fallback to the SCCs, Module Three (Art. 46(2)(c)). Not an Art. 49 derogation | P1–P5 |
-| C002 | Cloudflare's own sub-processors for the services used (its published list names Google LLC and Oracle America besides its affiliates) | The countries on Cloudflare's list | As C001 | Further sub-processors | As C001, through Cloudflare's DPA | P1–P5 |
+| C001 | Cloudflare, Inc. | United States, and wherever its network processes the request | All categories in section 4 | Sub-processor outside the EU (general authorisation; Cloudflare DPA v6.4) | EU–US Data Privacy Framework (Art. 45), with automatic fallback to the SCCs, Module Three (Art. 46(2)(c)). Not an Art. 49 derogation | P1–P6 |
+| C002 | Cloudflare's own sub-processors for the services used (its published list names Google LLC and Oracle America besides its affiliates) | The countries on Cloudflare's list | As C001 | Further sub-processors | As C001, through Cloudflare's DPA | P1–P6 |
 
 **Storage and processing.** Stored data stays in the EU jurisdiction (D1,
 R2, Queues, the deletion Workflow and each inbox's Durable Object). Data may
@@ -171,6 +176,12 @@ Cloudflare's sub-processor list
 
 **Which names Annex IV lists** (Cloudflare, Inc. only, or also its own
 sub-processors) is ⟨DPA⟩. Row C002 is kept until then.
+
+**Feed hosts are not recipients.** Fetching a feed sends its host only a
+request for the feed URL, from Cloudflare's network, with a generic
+`User-Agent` and no cookies, credentials or organization identifiers. No
+personal data goes to the host, and feeds add no sub-processor: feed items
+are stored and processed on the same Cloudflare services as mail.
 
 **Not recipients of the Provider.** The organization's agents, and any LLM
 provider an agent uses, receive mail on the organization's own instruction.

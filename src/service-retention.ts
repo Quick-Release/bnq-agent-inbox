@@ -4,13 +4,14 @@
  * runs. Every read is bounded, because the job runs every 15 minutes and
  * usually finds nothing: the audit and dead-letter steps read only the oldest
  * `rowsPerRun` rows by autoincrement id (which rises with time), and the
- * identity and orphan steps read partial indexes holding only rows still
- * waiting for them (migration 0009).
+ * identity, orphan and removed-feed steps read partial indexes holding only
+ * rows still waiting for them (migrations 0009 and 0014).
  */
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ControlLayer, deferCappedReconciliationAttempts, forgetReconciliationAttempts, orphanedRawKeys } from "./control.ts";
 import type { Env } from "./env.ts";
+import { deleteRemovedSubscriptions, removedSubscriptionsBefore, type SubscriptionOfInbox } from "./feed-subscriptions.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError, type ControlPlaneRetentionCounts } from "./log.ts";
 import { messagePrefix, parseRawKey } from "./mail-keys.ts";
@@ -110,18 +111,46 @@ const deleteOrphanedRawMail = async (env: Env, r2Keys: ReadonlyArray<string>, no
   return deleted;
 };
 
+/**
+ * Deletes removed feed subscriptions past their period (ADR 0010), each
+ * inbox's records first: its inbox forgets their seen keys (at most
+ * `rowsPerRun` per inbox) and first-fetch records, then the D1 rows of those
+ * fully forgotten go. No fetch can come for a removed subscription, and a
+ * new add is a new subscription, so nothing needs them. The rest, and an
+ * inbox that cannot be reached, wait for the next run. Returns how many went.
+ */
+const deleteRemovedFeedSubscriptions = async (env: Env, removed: ReadonlyArray<SubscriptionOfInbox>, rowsPerRun: number): Promise<number> => {
+  const byInbox = new Map<string, string[]>();
+  for (const { id, inbox_id } of removed) byInbox.set(inbox_id, [...byInbox.get(inbox_id) ?? [], id]);
+  let deleted = 0;
+  for (const [inboxId, ids] of byInbox) {
+    try {
+      const forgotten = await inboxStub(env, inboxId).forgetFeedSubscriptions(inboxId, ids, rowsPerRun);
+      deleted += await runControl(env, deleteRemovedSubscriptions(forgotten));
+    } catch (error) {
+      log("error", "retention.feed-records-failed", { inboxId, error: loggedError(error) });
+    }
+  }
+  return deleted;
+};
+
 /** Runs the control-plane retention job; returns what each step removed or anonymised. */
 export const enforceControlPlaneRetention = async (now: number, env: Env): Promise<ControlPlaneRetentionCounts> => {
   const { servicePeriodsDays: periods, rowsPerRun, orphansPerRun } = env.RETENTION_LIMITS;
   await env.CONTROL.prepare("DELETE FROM dot_oauth WHERE slot = 1 AND expires_at <= ?").bind(now).run();
   const before = (days: number) => now - days * DAY_MS;
-  const { orphans, ...counts } = await runControl(env, Effect.gen(function* () {
+  const { orphans, removedFeeds, ...counts } = await runControl(env, Effect.gen(function* () {
     const controlAudit = yield* pruneControlAudit(before(periods.controlAudit), rowsPerRun);
     const deadLetters = yield* pruneDeadLetters(before(periods.deadLetters), rowsPerRun);
     const principals = yield* anonymiseDeletedPrincipals(before(periods.endedPrincipalsAndCredentials), rowsPerRun);
     const credentials = yield* anonymiseEndedCredentials(before(periods.endedPrincipalsAndCredentials), rowsPerRun);
+    const removedFeeds = yield* removedSubscriptionsBefore(before(periods.removedFeedSubscriptions), rowsPerRun);
     const orphans = yield* orphanedRawKeys(before(periods.orphanedRawMail), orphansPerRun);
-    return { controlAudit, deadLetters, principals, credentials, orphans };
+    return { controlAudit, deadLetters, principals, credentials, removedFeeds, orphans };
   }));
-  return { ...counts, orphanedRawMail: await deleteOrphanedRawMail(env, orphans, now) };
+  return {
+    ...counts,
+    removedFeedSubscriptions: await deleteRemovedFeedSubscriptions(env, removedFeeds, rowsPerRun),
+    orphanedRawMail: await deleteOrphanedRawMail(env, orphans, now),
+  };
 };

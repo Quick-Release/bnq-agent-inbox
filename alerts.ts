@@ -83,8 +83,8 @@ const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 
 /** A failed `email()` invocation (a rate-limit deferral is one too, #93). */
 const EMAIL_FAILURE = "logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error'";
-/** The dead-letter consumer recorded a message. */
-const DEAD_LETTER = "attributes['event'] = 'dlq.recorded'";
+/** A dead-letter consumer recorded a message: accepted mail, or a feed fetch (ADR 0016). */
+const DEAD_LETTER = "(attributes['event'] = 'dlq.recorded' OR attributes['event'] = 'feed.dlq-recorded')";
 /** A message stored more than 30 minutes after it was accepted. */
 const LATE_STORE = `(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > ${INGEST_LAG_LIMIT_MS})`;
 /** A call to the provisioning entrypoint that did not end ok, a caller's cancel included (#57). */
@@ -142,7 +142,7 @@ const LAST_15_MINUTES = "timestamp > NOW() - INTERVAL '15' MINUTE";
 const health: Monitor = {
   key: "health",
   description:
-    "Something is wrong: a failed email(), a dead letter, a message stored over 30 minutes late or a failed provisioning call " +
+    "Something is wrong: a failed email(), a dead letter (mail or feed fetch), a message stored over 30 minutes late or a failed provisioning call " +
     "in 15 minutes, a burst of failed agent authentications, or no scheduled run in 45 minutes",
   trigger: { type: "threshold", operator: ">", value: perMinute(0, 45), window: "45m" },
   query: (targets) =>
@@ -184,11 +184,12 @@ export const MONITORS: ReadonlyArray<Monitor> = [
   },
   {
     key: "ingest-trouble",
-    description: "Accepted mail went to the dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
-    // Two signals in one Monitor: the account allows 5 Monitors (first
+    description:
+      "Accepted mail or a feed fetch went to a dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
+    // Three signals in one Monitor: the account allows 5 Monitors (first
     // deploy, 2026-12-09). Our own events, because the queue dataset never
-    // drove a Monitor: the dead-letter consumer's `dlq.recorded`, and the lag
-    // `consume.stored` carries. A consumer that reads nothing logs neither;
+    // drove a Monitor: the dead-letter consumers' `dlq.recorded` and
+    // `feed.dlq-recorded` (ADR 0016), and the lag `consume.stored` carries. A consumer that reads nothing logs neither;
     // see feature 13, "Known limit".
     trigger: ANY_IN_15_MINUTES,
     query: (targets) =>

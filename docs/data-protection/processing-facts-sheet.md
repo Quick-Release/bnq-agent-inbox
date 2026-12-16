@@ -37,7 +37,7 @@ and this sheet must change with it.
 
 | Party | Role |
 | --- | --- |
-| Each **organization** (in Banquinha) | Controller of the mail in its inboxes, of the decisions its agents write, and of the access records. It chooses the purpose (the inbox's `purpose` field), who reads (grants to agent principals) and how long mail is kept (the inbox's retention period). |
+| Each **organization** (in Banquinha) | Controller of the mail and feed items in its inboxes, of the decisions its agents write, and of the access records. It chooses the purpose (the inbox's `purpose` field), who reads (grants to agent principals) and how long mail is kept (the inbox's retention period). |
 | **The Provider** (GETQUICK, under its registered name) | One company: it signs the DPA with each organization, runs the service and holds the Cloudflare account. Processor for each organization, including for Cloudflare's logs of the service (see [The platform's own copies](#the-platforms-own-copies)). Controller only of its own service data: the failed-authentication IP block and abuse reports (Art. 6(1)(f), with a written [balancing test](legitimate-interest-assessment.md)), contract contacts and the breach log, and, after an organization's termination, its address tombstones and control audit (DPA Clause S6(f)) ([controller record](art30-controller-record.md)). "Quick-Release" is only the GitHub organization's name and is no party; Banquinha is a product of the same company. |
 | **Cloudflare, Inc.** | The Provider's sub-processor (Cloudflare DPA v6.4 §2.3–2.4). |
 | Cloudflare's own sub-processors | Further sub-processors. Its published list names, for the Developer Platform, Google LLC and Oracle America besides its affiliates (as read for data-protection.md; check the current list). |
@@ -53,6 +53,10 @@ notice first.
 
 - **Senders** of mail to an inbox address, and anyone named in a message's
   headers, body or attachments.
+- **People named in feed items**: the author of each entry of a feed an
+  inbox follows, and anyone the entry names. This is content its publisher
+  made public; it is fetched only because the organization subscribed the
+  inbox to that feed.
 - **The organization's Banquinha users**, whose user id, role and
   impersonation flag are recorded when they call the provisioning methods
   (control audit) or change an inbox's sender policy.
@@ -73,11 +77,12 @@ the Worker, logs); see [Transfers](#transfers).
 | --- | --- |
 | Raw mail in R2 (`<inbox>/<message>/raw.eml`, `att/<n>`) | The whole message as received, its decoded attachments, and object metadata holding the envelope sender and recipient. |
 | Each message's row in its inbox Durable Object | Envelope sender and recipient; `From`, `To`, `Cc`, `Reply-To`, `Subject`, `Date`, `Message-ID`, `In-Reply-To`, `References`, `List-Id`; the author's address; the body text (up to 1 MiB); the authentication record, which holds the **sending server's IP address**. A full-text index over the subject, body, author and attachment names (delivered mail only). |
+| Each feed item's row in its inbox Durable Object, and its parsed entry in R2 (`<inbox>/<message>/`) | The entry's title (as the subject), author name, publisher's date, text (from its content or summary, up to 1 MiB), item link, and enclosures as metadata only (URL, declared type and size; never downloaded); the subscription id and feed URL it came from. Indexed for search like delivered mail. No address, no IP and no authentication record. The inbox also keeps, per subscription, a hash of each entry's identity it has seen, and a count of items delivered per UTC day. An entry held back by an item cap or a full inbox is kept the same way (R2 and a row naming it) but not shown to agents until a later fetch delivers it; at most `feedLimits.heldItemsPerSubscription` (200) wait per subscription, and one is deleted when it is dropped past that limit or its subscription is forgotten. |
 | Quarantined mail | The same. After expiry it becomes a **stub**: body, attachments and R2 objects are deleted; headers, addresses, the verdict and the sending IP stay. |
 | Agents' work on a message | Labels (agent-chosen names), decisions (agent-written summary and data, which may quote the mail), message state, `message_access` (which principal read the body or an attachment, first and last time). |
 | Inbox records | Act audit (time, principal, key id, operation, message id, outcome, label names added or removed, decision ids); read counters (UTC day, principal, operation, count); sender allowlist (addresses or domains) and its change history (the entries, the acting user's id); stored act responses for idempotent retries. |
-| Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only). |
-| Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). |
+| Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only); feed subscriptions (inbox, feed URL, status, fetch times and last error, the feed's `ETag` and `Last-Modified`, the URL it moved to, and the acting user who added it); the control audit of their adds and removes holds the feed URL without its query string. |
+| Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). Feed events carry inbox and subscription ids; the few that name a URL (a move, a refused redirect) give it without its query string, fragment or user name, and none carries an item's title, author or text. |
 
 **Not processed:** Banquinha never sees delivered mail content (ADR 0007);
 `findMessages` returns metadata only. Agents cannot delete mail (ADR 0009).
@@ -89,13 +94,14 @@ encryption key; Cloudflare encrypts at rest.
 Each period is a config value; the column names it.
 `retention-limits.ts` holds `retentionLimits`; `ingestion-limits.ts` holds
 `ingestionLimits`; `identity-limits.ts` holds `agentActionLimits` and
-`identityLimits`. The numbers are **(decided; counsel reviews after
+`identityLimits`. `feed-limits.ts` (`feedLimits`) holds fetch intervals and
+caps but no retention period. The numbers are **(decided; counsel reviews after
 launch)**; the last column gives the reason decided for each
 ([#113](https://github.com/Quick-Release/bnq-agent-inbox/issues/113)).
 
 | What | Period | Counted from | Config value | Enforced by | Why this period |
 | --- | --- | --- | --- | --- | --- |
-| Delivered mail and its stubs, default | 90 days | Delivery (a release counts as delivery); stubs from arrival | `retentionLimits.mailRetentionDays.default` | Scheduled run, each inbox's maintenance call | The organization's choice within the bounds below. An inbox is a work queue, not an archive: invoices and tax documents (CIVA art. 52.º) are archived by the organization elsewhere |
+| Delivered mail, feed items and stubs, default | 90 days | Delivery (a release counts as delivery); stubs from arrival | `retentionLimits.mailRetentionDays.default` | Scheduled run, each inbox's maintenance call | The organization's choice within the bounds below. An inbox is a work queue, not an archive: invoices and tax documents (CIVA art. 52.º) are archived by the organization elsewhere |
 | Shortest period an organization may choose | 7 days | As above | `retentionLimits.mailRetentionDays.min` | `createInbox` and `updateInbox` refuse less with `invalid_input` | Bound on the organization's choice; unchanged by #113 |
 | Longest period an organization may choose | 730 days (2 years) | As above | `retentionLimits.mailRetentionDays.max` | `createInbox` and `updateInbox` refuse more with `invalid_input` | Bound on the organization's choice: never unlimited; unchanged by #113 |
 | Quarantined content (body, attachments, raw mail) | 30 days | Arrival | `ingestionLimits.quarantineExpirySeconds` | Scheduled run stubs it (ADR 0007) | Time for a person to review and release; then a header stub |
@@ -106,6 +112,7 @@ launch)**; the last column gives the reason decided for each
 | Dead letters | 14 days | Arrival in the dead-letter queue | `retentionLimits.servicePeriodsDays.deadLetters` | Scheduled run, control-plane job; also deleted with their inbox, and one arriving after its inbox was deleted is not stored | Time to repair a failed ingestion |
 | Name, description, label and token hash of deleted principals and ended credentials | 365 days | The principal's deletion; the credential's revocation or expiry, whichever is first | `retentionLimits.servicePeriodsDays.endedPrincipalsAndCredentials` | Scheduled run anonymises them; the rows stay | Attribute audit rows while the audit lives |
 | Orphaned raw mail (accepted but never stored by its inbox) | 14 days | Arrival | `retentionLimits.servicePeriodsDays.orphanedRawMail` | Scheduled run, control-plane job | Time to repair a failed ingestion |
+| Removed feed subscriptions (feed URL, acting user who added it) | 1 day | The removal | `retentionLimits.servicePeriodsDays.removedFeedSubscriptions` | Scheduled run, control-plane job; also deleted with their inbox | Only answers a late retry of the add, so it is not added back |
 | R2 backstop: any mail object | 760 days | Upload | `retentionLimits.storageBackstopDays` | The mail bucket's one lifecycle rule (`mailBackstopRule`) | Backstop only: the longest retention period plus quarantine |
 | Erasure ledger entries | 60 days | The erasure or purge | `retentionLimits.erasureLedgerDays` | Scheduled run, control-plane job | The recovery lag with a margin, so every restore can re-apply it |
 | Deleted inbox not purged: alert | 6 hours | `deleteInbox` | `retentionLimits.purgeOverdueHours` | Scheduled run logs `inbox.deletion-overdue` at error level, which reaches the alert address | Catch a stuck purge well inside the purge promise |
@@ -138,6 +145,19 @@ Facts the implementation added that matter for the DPA:
   evicted and the new message is kept as a stub (ADR 0007). So unwanted mail
   can lose its content before its quarantine period ends.
 - **Retention deletes mail whatever its message state**, `needs_human` included.
+- **Feed items are kept like delivered mail.** They follow the inbox's
+  retention period from their delivery, and are processed on the
+  organization's instruction (its subscription of the inbox to the feed).
+  Removing a subscription stops fetching; items already delivered stay until
+  their retention period ends. A removed subscription is kept 1 day (above),
+  then the inbox forgets its seen-entry hashes and daily counts. A live
+  subscription keeps its seen-entry hashes, so an erased item is not
+  delivered again.
+- **Fetching a feed tells its host nothing about the organization.** Requests
+  carry a generic `User-Agent` and no cookies, credentials or organization
+  identifiers; they leave from Cloudflare's network. Feed items need no new
+  sub-processor: they are stored and processed on the same Cloudflare
+  services as mail.
 - **Everything derived from a message goes with it**: attachments, labels,
   decisions, `message_access`, the search index row, stored act responses
   quoting it. Its R2 objects go through the inbox's cleanup alarm shortly
@@ -283,6 +303,10 @@ DPA's.
   `restricted_read`, which is gated like a write because it serves
   data-subject requests. Every call writes a control-audit row holding
   counts, never the sender's address.
+- **Feed items:** `eraseMessages` by message ids erases them like mail.
+  `findMessages` and erasure by sender match mail only: a feed item has no
+  sender address, and its author is a name the publisher wrote, which could
+  match the wrong person.
 - **What erasure removes:** the message and everything derived from it (as
   for retention), on delivered, quarantined and stub messages; the label
   names in those messages' act-audit rows (set to empty lists; the rows
@@ -316,7 +340,8 @@ DPA's.
 ## Deletion at the end
 
 - **One inbox:** `deleteInbox` refuses new mail at once, tombstones the
-  address and removes the inbox's grants. The deletion Workflow then waits
+  address and removes the inbox's grants and feed subscriptions (nothing is
+  fetched for it again). The deletion Workflow then waits
   for in-flight mail, deletes the inbox's R2 prefix, purges its Durable
   Object, and in one D1 batch deletes its dead letters and reconciliation
   records, clears its purpose (stored as `''`; `getInbox` shows none), sets
@@ -325,8 +350,9 @@ DPA's.
   organization has its confirmation. A purge still missing after the alert
   period above raises an error-level event; the promise is 2 days.
 - **Durable Object data is removed.** The purge empties the inbox's Durable
-  Object with `deleteAll()`: the messages' rows, the act audit, read
-  counters, the allowlist and its history. An earlier version's purge was
+  Object with `deleteAll()`: the messages' rows (feed items included), the
+  act audit, read counters, the allowlist and its history, and the feed
+  records (seen-entry hashes, daily counts). An earlier version's purge was
   discarded on the platform (#58). The live deletion check on the test stage
   (#70, 2026-12-09) then passed: after the purge, the object refuses as never
   provisioned, and the inbox's R2 prefix, dead letters and reconciliation

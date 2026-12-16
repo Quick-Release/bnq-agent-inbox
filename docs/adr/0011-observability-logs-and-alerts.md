@@ -25,6 +25,27 @@ datasets for invocations, queues and Durable Objects.
 - **What our events never carry:** e-mail addresses, client IPs, subjects,
   bodies, search text, tokens. `email.*` events log the inbox id when known,
   otherwise only the reason; dead letters log ids and attempts, not the body.
+- **Feed events** (amended 2026-12-16, ADR 0016, spec #195, #203). Every
+  `feed.*` event but `feed.enqueue-failed` carries the inbox and subscription
+  ids; a URL appears only as a
+  `LoggableUrl`, with no query string, fragment or user name. Item titles,
+  authors and text are never logged.
+  - `info`: `feed.fetched` (status, bytes, items new, items held back by a
+    cap, items still held), `feed.postponed` (the inbox filled up: items
+    new, postponed and over the cap, items still held), `feed.fetch-error` (one failed fetch: status or `null`,
+    reason, failures in a row; the publisher's state, not ours),
+    `feed.gone` (`410`), `feed.moved` (old and new URL).
+  - `warn`: `feed.failing` and `feed.disabled` (the status turns),
+    `feed.held-dropped` (held items dropped past the per-subscription limit),
+    `feed.refused` (a redirect hop our URL rules refuse or one too many,
+    Cloudflare's refusal with its code, or a body or entry count over its
+    cap; it follows the fetch's `feed.fetch-error`).
+  - `error`: `feed.enqueue-failed` (the scheduled run could not queue due
+    subscriptions), `feed.fetch-failed` (our own code failed; the queue
+    retries), `feed.dlq-recorded` (a fetch message reached the
+    `feed-fetch-dlq`), `retention.feed-records-failed` (an inbox could not
+    forget a removed subscription's records). They reach Workers Issues; no
+    Monitor counts them (the five are taken).
 - **Platform invocation logs stay on** (step 10, decision 5). The client IP
   and the envelope sender and recipient they record are Quick-Release's
   operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).
@@ -64,7 +85,8 @@ datasets for invocations, queues and Durable Objects.
     2. dead-letter writes `> 0` in 15 m and
     3. queue lag over 30 m. Amended (first deploy, 2026-12-09): the account
        allows 5 Monitors, so these two are one Monitor (`ingest-trouble`),
-       counting either;
+       counting either. Amended (ADR 0016): it also counts the feed-fetch
+       dead-letter queue's `feed.dlq-recorded`;
     4. scheduled-run heartbeat, `scheduled.completed` `< 0.02` over 45 m;
     5. anomaly on `agent_auth_failed`, with a minimum of 50 failures in the
        15 m window (amended in #72: the minimum compares the window's count,

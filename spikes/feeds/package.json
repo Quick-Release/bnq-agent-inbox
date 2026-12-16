@@ -1,0 +1,10 @@
+{
+  "name": "bnq-spike-feeds",
+  "private": true,
+  "type": "module",
+  "description": "Spike 0009 local parsing probes only. npm install here; not part of the product's dependencies.",
+  "dependencies": {
+    "fast-xml-parser": "5.12.1",
+    "feedsmith": "3.1.0"
+  }
+}

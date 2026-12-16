@@ -414,7 +414,7 @@ describe("published schemas", () => {
     expect(result.tools.map((tool: { name: string }) => tool.name))
       .toEqual([
         "list_inboxes", "get_inbox", "list_messages", "messages_since", "get_message", "get_attachment_info", "search_messages",
-        "list_decisions",
+        "list_decisions", "list_feed_subscriptions",
       ]);
     const tool = result.tools.find((candidate: { name: string }) => candidate.name === "search_messages");
     expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });

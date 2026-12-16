@@ -109,7 +109,7 @@ Where a message's readable text came from: a `text/plain` part, text derived fro
 ## Delivery states
 
 **Delivered**:
-A message that passed its **inbox**'s **sender policy** and is visible to the inbox's agents.
+A message visible to the **inbox**'s agents: mail that passed the inbox's **sender policy**, or a **feed item** from one of its **feed subscriptions**.
 
 **Quarantined**:
 A stored message that failed the **sender policy**; agents never see it or its metadata. Each one carries a **quarantine reason**.
@@ -137,8 +137,21 @@ The order in which mail became **delivered** in one **inbox**, counting **releas
 _Avoid_: Arrival order, received order
 
 **Probable duplicate**:
-A message whose content and originator headers match an earlier one in the same **inbox**; flagged, never dropped.
+A message whose content and originator headers match an earlier one in the same **inbox**, or a **feed item** whose link matches an earlier feed item's, read with `http` as `https` and without `utm_*` parameters or fragment; flagged, never dropped.
 _Avoid_: Duplicate (it may be a deliberate resend)
+
+## Feeds
+
+**Feed subscription**:
+One feed URL an **inbox** follows, added by its **organization** through Banquinha and never by an agent. It is the feed's only trust: its **feed items** skip the **sender policy**, but their content is still untrusted.
+_Avoid_: Subscription (alone), RSS, follow
+
+**Feed item**:
+One entry of a subscribed feed (an RSS item, an Atom entry or a JSON Feed item), **delivered** to the **inbox** as a message of its own; only entries that appear after the **feed subscription** was added arrive.
+_Avoid_: Post, article, entry
+
+**Feed subscription status**:
+Where a **feed subscription** stands: `active` (fetched on schedule), `failing` (recent fetches failed; still retried), `disabled` (failed too long; no longer fetched), `gone` (the publisher removed the feed) or `moved` (the feed moved permanently to another host; paused until Banquinha adds the new URL as a new subscription).
 
 ## Limits
 
@@ -153,6 +166,9 @@ A separate, smaller allowance for **quarantined** mail in one **inbox**, so unwa
 
 **Eviction**:
 Turning an older non-**releasable** **quarantined** message into a **quarantine stub** to make room in the **quarantine budget** for a new one; done only when it actually makes room. Every eviction is also a stub.
+
+**Feed item cap**:
+The most new **feed items** one **feed subscription** delivers: 20 per fetch and 100 per UTC day. Items past it are held back in the **inbox**, unseen by agents, and delivered first by a later fetch with room, even if the feed no longer lists them; at most 200 wait per subscription, and older ones beyond that are dropped.
 
 ## Agents
 

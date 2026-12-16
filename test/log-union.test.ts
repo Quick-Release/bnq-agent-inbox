@@ -5,6 +5,7 @@
  * error's `{ name, message }`.
  */
 import { describe, expect, expectTypeOf, it } from "vitest";
+import type { FeedErrorReasonV1 } from "../src/contract/provisioning.ts";
 import { type FieldsOf, log, type LogEvent, type LogEvents, loggedError } from "../src/log.ts";
 
 /** Every union member of every event's fields. */
@@ -21,7 +22,7 @@ type FreeText<T, Prefix extends string = ""> = T extends unknown ? {
 describe("the closed union of log events", () => {
   it("allows free text only in ids, codes and an error's name and message", () => {
     expectTypeOf<FreeText<AllFields>>().toEqualTypeOf<
-      | "inboxId" | "r2Key" | "id" | "duplicateOf" | "principalId" | "keyId" | "prefix"
+      | "inboxId" | "subscriptionId" | "r2Key" | "id" | "duplicateOf" | "principalId" | "keyId" | "prefix"
       | "unparsed" | "outcome" | "name"
       | "error.name" | "error.message"
     >();
@@ -53,6 +54,25 @@ describe("the closed union of log events", () => {
     expectTypeOf<FieldsOf<"agent_auth_failed">>().toEqualTypeOf<
       { readonly reason: "missing" | "malformed" | "unknown" } | { readonly reason: "expired" | "revoked"; readonly keyId: string }
     >();
+  });
+});
+
+describe("the feed status events (#198)", () => {
+  it("carry ids, a closed reason and counts, at their levels, and never a URL", () => {
+    expectTypeOf<LogEvents["feed.failing"]["level"]>().toEqualTypeOf<"warn">();
+    expectTypeOf<LogEvents["feed.disabled"]["level"]>().toEqualTypeOf<"warn">();
+    expectTypeOf<LogEvents["feed.gone"]["level"]>().toEqualTypeOf<"info">();
+    expectTypeOf<LogEvents["feed.fetch-error"]["level"]>().toEqualTypeOf<"info">();
+    expectTypeOf<FieldsOf<"feed.failing">["reason"]>().toEqualTypeOf<FeedErrorReasonV1>();
+    expectTypeOf<FieldsOf<"feed.fetch-error">["status"]>().toEqualTypeOf<number | null>();
+    const _calls = () => {
+      log("warn", "feed.failing", { inboxId: "i", subscriptionId: "s", reason: "timeout", consecutiveFailures: 5 });
+      // @ts-expect-error: no URL in feed events
+      log("info", "feed.gone", { inboxId: "i", subscriptionId: "s", url: "https://example.com/feed" });
+      // @ts-expect-error: the reason is a closed set
+      log("warn", "feed.failing", { inboxId: "i", subscriptionId: "s", reason: "dns", consecutiveFailures: 5 });
+    };
+    expectTypeOf(_calls).toBeFunction();
   });
 });
 

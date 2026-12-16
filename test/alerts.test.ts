@@ -65,7 +65,7 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
         ` + if(countIf(${heartbeat}) = 0, 1, 0) AS value ` +
         `FROM logs.workersLogs WHERE ${scope} AND (` +
         "(logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error')" +
-        " OR attributes['event'] = 'dlq.recorded'" +
+        " OR (attributes['event'] = 'dlq.recorded' OR attributes['event'] = 'feed.dlq-recorded')" +
         " OR (attributes['event'] = 'consume.stored' AND attributes['lagMs'] > 1800000)" +
         " OR (logType = 'cf-worker-event' AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint'" +
         " AND attributes['$workers.outcome'] != 'ok')" +
@@ -87,12 +87,12 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     });
   });
 
-  it("fires on a recorded dead letter, or a stored message that waited more than 30 minutes, in 15 minutes", () => {
+  it("fires on a recorded dead letter, mail or feed fetch, or a stored message that waited more than 30 minutes, in 15 minutes", () => {
     expect(monitor("ingest-trouble")).toEqual({
       trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
       query:
         `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND (` +
-        "attributes['event'] = 'dlq.recorded' OR " +
+        "(attributes['event'] = 'dlq.recorded' OR attributes['event'] = 'feed.dlq-recorded') OR " +
         "(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > 1800000))",
     });
   });
