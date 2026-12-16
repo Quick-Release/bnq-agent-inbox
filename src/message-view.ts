@@ -25,10 +25,14 @@ export const MIN_TEXT_LIMIT = 4;
 
 const Flag = Schema.Literals([
   "controls_stripped", "bidi_stripped", "invisible_stripped", "at_sign", "path_stripped", "truncated", "line_breaks_normalised",
+  // A feed item's date that does not parse: kept as text, never dropped (spec #195).
+  "unparseable",
 ]);
 const Flags = Schema.Array(Flag);
 
 const UntrustedText = Schema.Struct({ value: Schema.String, flags: Flags });
+/** A feed item's enclosure: its URL cleaned like a header; type and size as declared and validated. */
+const Enclosure = Schema.Struct({ url: UntrustedText, declared_type: Schema.NullOr(Schema.String), declared_size: Schema.NullOr(Schema.Number) });
 const Mailbox = Schema.Struct({ name: Schema.String, address: Schema.String, flags: Flags });
 
 const BodyText = Schema.Struct({
@@ -225,6 +229,8 @@ export const AgentMessage = Schema.Struct({
     list_id: Schema.NullOr(UntrustedText),
     auto_submitted: Schema.NullOr(UntrustedText),
     text: Schema.NullOr(BodyText),
+    /** Only on a feed item: its enclosures as the publisher declared them, never downloaded. */
+    enclosures: Schema.optionalKey(Schema.Array(Enclosure)),
   }),
   attachments: Schema.Array(AgentAttachment),
 });
@@ -287,6 +293,12 @@ const dateField = (raw: string | null) => {
   const { value, flags } = cleanDisplayText(unfold(raw));
   const time = Date.parse(value);
   return { value: value.trim(), parsed: Number.isNaN(time) ? null : new Date(time).toISOString(), flags: [...flags] };
+};
+
+/** A feed item's date: like mail's, and flagged `unparseable` when it does not parse. */
+const feedDateField = (raw: string | null) => {
+  const date = dateField(raw);
+  return date === null || date.parsed !== null ? date : { ...date, flags: [...date.flags, "unparseable" as const] };
 };
 
 /** Each `References` id, cleaned on its own, with what its clean-up changed. */
@@ -414,7 +426,7 @@ const toAgentFeedItem = (message: DeliveredMessage, window: TextWindow): AgentMe
       to: [],
       cc: [],
       reply_to: [],
-      date: dateField(message.date_header),
+      date: feedDateField(message.date_header),
       message_id: null,
       in_reply_to: null,
       references: [],
@@ -423,6 +435,9 @@ const toAgentFeedItem = (message: DeliveredMessage, window: TextWindow): AgentMe
       list_id: null,
       auto_submitted: null,
       text: bodyText(message, window),
+      enclosures: message.feed_enclosures.map(({ url, type, size }) => ({
+        url: pick(cleanDisplayText(url)), declared_type: type, declared_size: size,
+      })),
     },
     attachments: [],
   };

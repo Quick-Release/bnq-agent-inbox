@@ -12,4 +12,6 @@ export const feedLimits = {
   failingAfterFailures: 5,
   disabledAfterHours: 72,
   fetchTimeoutMs: 15_000,
+  itemsPerFetch: 20,
+  itemsPerSubscriptionPerDay: 100,
 } satisfies FeedLimits;
