@@ -197,7 +197,11 @@ describe("hostile and broken feeds", () => {
     const info = vi.spyOn(console, "info");
     await baselineThen(setup, RSS, rssFeed("Fine", []), body);
     expect((await listMessages(setup.reader.token, setup.inbox.id)).messages).toEqual([]);
-    expect(fetchedEvents(info, setup.subscriptionId).at(-1)).toMatchObject({ status: 200, itemsNew: 0, itemsOverCap: 0 });
+    // The baseline's fetch is the only `feed.fetched`; the refused body is a fetch error.
+    expect(fetchedEvents(info, setup.subscriptionId)).toHaveLength(1);
+    const errors = info.mock.calls.map(([entry]) => entry as Record<string, unknown>)
+      .filter((entry) => entry["event"] === "feed.fetch-error" && entry["subscriptionId"] === setup.subscriptionId);
+    expect(errors).toMatchObject([{ status: 200, reason: "invalid_feed" }]);
     expect(await feedRequests("http://169.254.169.254/latest/meta-data/")).toEqual([]);
     expect(await feedRequests("http://attacker.example/evil.dtd")).toEqual([]);
   });

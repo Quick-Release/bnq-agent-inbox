@@ -19,27 +19,43 @@ const ACCEPT = [
 ].join(", ");
 
 export type FetchOutcome =
-  /** `200`: the body as text, its size in bytes, and the URL it came from. */
-  | { readonly kind: "ok"; readonly status: 200; readonly body: string; readonly bytes: number; readonly url: string }
-  /** Any other status; its body is discarded unread. */
-  | { readonly kind: "status"; readonly status: number };
+  /** `200`: the body as text, its size in bytes, the URL it came from, and its validators. */
+  | {
+    readonly kind: "ok"; readonly status: 200; readonly body: string; readonly bytes: number; readonly url: string;
+    readonly etag: string | null; readonly lastModified: string | null;
+  }
+  /** Any other status; its body is discarded unread. `304` may repeat or update the validators. */
+  | {
+    readonly kind: "status"; readonly status: number;
+    readonly etag: string | null; readonly lastModified: string | null; readonly retryAfter: string | null;
+  };
 
 export interface FetchOptions {
   readonly timeoutMs: number;
+  /** The last response's validators, sent as `If-None-Match` and `If-Modified-Since`. */
+  readonly etag?: string | null;
+  readonly lastModified?: string | null;
 }
+
+const conditionalHeaders = (options: FetchOptions): Record<string, string> => ({
+  ...options.etag == null ? {} : { "if-none-match": options.etag },
+  ...options.lastModified == null ? {} : { "if-modified-since": options.lastModified },
+});
 
 /** Fetches `url` once. Throws on a network failure or a timeout, like `fetch()`. */
 export const fetchFeed = async (url: string, options: FetchOptions): Promise<FetchOutcome> => {
   const response = await fetch(url, {
     method: "GET",
     redirect: "manual",
-    headers: { "user-agent": FEED_USER_AGENT, accept: ACCEPT },
+    headers: { "user-agent": FEED_USER_AGENT, accept: ACCEPT, ...conditionalHeaders(options) },
     signal: AbortSignal.timeout(options.timeoutMs),
   });
+  const etag = response.headers.get("etag");
+  const lastModified = response.headers.get("last-modified");
   if (response.status !== 200) {
     await response.body?.cancel();
-    return { kind: "status", status: response.status };
+    return { kind: "status", status: response.status, etag, lastModified, retryAfter: response.headers.get("retry-after") };
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  return { kind: "ok", status: 200, body: new TextDecoder().decode(bytes), bytes: bytes.byteLength, url };
+  return { kind: "ok", status: 200, body: new TextDecoder().decode(bytes), bytes: bytes.byteLength, url, etag, lastModified };
 };
