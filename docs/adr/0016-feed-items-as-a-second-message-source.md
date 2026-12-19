@@ -111,7 +111,8 @@ tickets #196–#202 and #204.)
 - **Feed dead letters alert through `ingest-trouble`.** The account is at its
   5-Monitor limit, so the existing Monitor also counts `feed.dlq-recorded`
   and e-mails the stage's alert addresses; the event is at error level, so
-  Workers Issues e-mails it too.
+  Workers Issues e-mails it too. (Amended 2026-12-19: `health`, which
+  replaced `ingest-trouble` (ADR 0011), counts it the same way.)
 
 ## Considered options
 

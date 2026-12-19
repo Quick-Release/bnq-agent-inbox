@@ -88,7 +88,7 @@ observability block (`observability.ts`), not set per stage (#130):
 | Stage | Mail domain | Agent hostname | Prefix | Test sending subdomain | Release guard | Monitors | Catch-all |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `skeleton` | `quickcloud.dev` | `agent-inbox.quickcloud.dev` | `bnq-agent-inbox-skeleton` | yes (`send.quickcloud.dev`) | no | no | yes |
-| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes | yes (`health` and, until it is proven, four of the old five) | no, until the cutover |
+| `production` | `bnq.pt` | `agent-inbox.bnq.pt` | `bnq-agent-inbox-production` | no | yes | yes (`health` only) | no, until the cutover |
 
 **Catch-all flag (#132).** With `catchAll` off the stack declares no
 `Email.CatchAll`, so production's first deploy (#94) can be deployed,

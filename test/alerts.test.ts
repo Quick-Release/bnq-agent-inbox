@@ -48,8 +48,8 @@ const monitor = (key: string) => {
 };
 
 describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
-  it("declares health beside the four Monitors it replaces, within the account's limit of five (#205)", () => {
-    expect(MONITORS.map((m) => m.key)).toEqual(["health", "email-failures", "ingest-trouble", "heartbeat", "provisioning-failures"]);
+  it("declares health alone, the one Monitor for every condition (#205, #207)", () => {
+    expect(MONITORS.map((m) => m.key)).toEqual(["health"]);
   });
 
   it("fires health when any condition holds: each in its own window, sorted by plain columns inside one 45-minute window", () => {
@@ -61,7 +61,7 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
       query:
         "SELECT " +
         `SUM(if(NOT (${heartbeat}) AND NOT (${auth}) AND ${last15}, 1, 0))` +
-        ` + if(countIf(${auth} AND ${last15}) >= ${HEALTH_AUTH_FAILURE_LIMIT}, 1, 0)` +
+        ` + if(countIf(${auth} AND ${last15}) >= 50, 1, 0)` +
         ` + if(countIf(${heartbeat}) = 0, 1, 0) AS value ` +
         `FROM logs.workersLogs WHERE ${scope} AND (` +
         "(logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error')" +
@@ -73,44 +73,8 @@ describe("the stage's Monitors (ADR 0011, spec #60 Alerts)", () => {
     });
   });
 
-  it("keeps health's auth threshold between the live-proof value and the old anomaly minimum", () => {
-    expect(HEALTH_AUTH_FAILURE_LIMIT).toBeGreaterThanOrEqual(1);
-    expect(HEALTH_AUTH_FAILURE_LIMIT).toBeLessThanOrEqual(50);
-  });
-
-  it("fires on any failed email() invocation in 15 minutes, from their invocation logs", () => {
-    expect(monitor("email-failures")).toEqual({
-      trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
-      query:
-        "SELECT COUNT(*) AS value " +
-        `FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' AND invocationType = 'email' AND level = 'error'`,
-    });
-  });
-
-  it("fires on a recorded dead letter, mail or feed fetch, or a stored message that waited more than 30 minutes, in 15 minutes", () => {
-    expect(monitor("ingest-trouble")).toEqual({
-      trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
-      query:
-        `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND (` +
-        "(attributes['event'] = 'dlq.recorded' OR attributes['event'] = 'feed.dlq-recorded') OR " +
-        "(attributes['event'] = 'consume.stored' AND attributes['lagMs'] > 1800000))",
-    });
-  });
-
-  it("fires when no scheduled run completed in 45 minutes", () => {
-    expect(monitor("heartbeat")).toEqual({
-      trigger: { type: "threshold", operator: "<", value: 0.02, window: "45m" },
-      query: `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND attributes['event'] = 'scheduled.completed'`,
-    });
-  });
-
-  it("fires on any call to the provisioning entrypoint that did not end ok, in 15 minutes (#57)", () => {
-    expect(monitor("provisioning-failures")).toEqual({
-      trigger: { type: "threshold", operator: ">", value: 0, window: "15m" },
-      query:
-        `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${scope} AND logType = 'cf-worker-event' ` +
-        "AND attributes['$workers.entrypoint'] = 'ProvisioningEntrypoint' AND attributes['$workers.outcome'] != 'ok'",
-    });
+  it("fires on 50 failed agent authentications in 15 minutes, the old anomaly Monitor's minimum", () => {
+    expect(HEALTH_AUTH_FAILURE_LIMIT).toBe(50);
   });
 
   it("refuses a target that would break out of its SQL string", () => {
