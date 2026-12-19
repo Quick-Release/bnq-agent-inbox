@@ -61,6 +61,16 @@ export interface MessageReader {
   readonly lastAt: number;
 }
 
+/**
+ * One erased agent deletion (ADR 0018) awaiting the erasure ledger: who
+ * deleted it, and who had read it.
+ */
+export interface UnrecordedAgentDeletion {
+  readonly messageId: string;
+  readonly deletedBy: string;
+  readonly readers: ReadonlyArray<FoundMessageReader>;
+}
+
 /** `column IN` the given ids, passed as one JSON parameter. */
 const idIn = (sql: SqlClient.SqlClient, column: string, ids: ReadonlyArray<string>) =>
   sql`${sql(column)} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`;

@@ -11,8 +11,7 @@ import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { auditInsert, ControlLayer } from "./control.ts";
 import type { Env } from "./env.ts";
-import type { UnrecordedAgentDeletion } from "./inbox-do.ts";
-import type { PolicyEntryRef } from "./inbox-erasure.ts";
+import type { PolicyEntryRef, UnrecordedAgentDeletion } from "./inbox-erasure.ts";
 import { DAY_MS } from "./time.ts";
 
 interface ErasureEntryBase {

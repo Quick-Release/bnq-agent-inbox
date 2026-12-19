@@ -186,10 +186,11 @@ export interface LogEvents {
   "erasure-ledger.prune-failed": Caught<{}>;
   /**
    * The maintenance call erased messages agents deleted (ADR 0018): ids, how
-   * many, and how many reader records went with them.
+   * many, how many reader records went with them, and whether deletions past
+   * their pending period were left for a later run.
    */
   "agent-deletions.erased": Info<InboxField & {
-    readonly erased: number; readonly readers: number; readonly messageIds: ReadonlyArray<string>;
+    readonly erased: number; readonly readers: number; readonly more: boolean; readonly messageIds: ReadonlyArray<string>;
   }>;
   /** Erased agent deletions could not be written to the erasure ledger; the inbox keeps them for the next run. */
   "agent-deletions.record-failed": Caught<InboxField & { readonly unrecorded: number }>;

@@ -49,7 +49,8 @@ import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import {
   clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory,
-  type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessageReader, type FoundMessagesPage, type MessageReader,
+  type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+  type UnrecordedAgentDeletion,
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
@@ -433,19 +434,14 @@ export interface MaintenanceResult {
 
 /**
  * The messages agents deleted (ADR 0018) that this maintenance call erased,
- * and every such erasure not yet confirmed in the erasure ledger, this
- * call's included, for the caller to record (`erasuresRecorded`).
+ * every such erasure not yet confirmed in the erasure ledger, this call's
+ * included, for the caller to record (`erasuresRecorded`), and whether
+ * deletions past their pending period were left for a later run.
  */
 export interface AgentDeletionErasure {
-  readonly erased: ReadonlyArray<string>;
+  readonly erasedIds: ReadonlyArray<string>;
   readonly unrecorded: ReadonlyArray<UnrecordedAgentDeletion>;
-}
-
-/** One erased agent deletion awaiting the erasure ledger: who deleted it, and who had read it. */
-export interface UnrecordedAgentDeletion {
-  readonly messageId: string;
-  readonly deletedBy: string;
-  readonly readers: ReadonlyArray<FoundMessageReader>;
+  readonly more: boolean;
 }
 
 /**
@@ -1162,28 +1158,33 @@ const eraseByIds = Effect.fnUntraced(function* (storage: DurableObjectStorage, i
 
 /**
  * Erases the messages pending deletion since before `cutoff`, oldest
- * deletion first, at most `limit` (ADR 0018), and keeps each with its
- * deleting principal and readers until the erasure ledger holds it.
+ * deletion first (ADR 0018), and keeps each with its deleting principal and
+ * readers until the erasure ledger holds it. At most `limit` wait unrecorded,
+ * this call's included, so while the ledger cannot be written the backlog
+ * stays one batch and the rest stay pending, hidden and counted in the quota.
  */
 const eraseDueAgentDeletions = Effect.fnUntraced(function* (
   storage: DurableObjectStorage, cutoff: number, limit: number, recheckAt: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  const held = storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [];
+  const room = Math.max(0, limit - held.length);
   const due = yield* sql<{ id: string; deleted_by: string }>`SELECT id, pending_deletion_by AS deleted_by FROM messages
     WHERE pending_deletion_at IS NOT NULL AND pending_deletion_at < ${cutoff}
-    ORDER BY pending_deletion_at, id LIMIT ${limit}`;
-  const ids = due.map(({ id }) => id);
+    ORDER BY pending_deletion_at, id LIMIT ${room + 1}`;
+  const erasing = due.slice(0, room);
+  const ids = erasing.map(({ id }) => id);
   const { readers } = yield* eraseByIds(storage, ids, recheckAt);
   const unrecorded = [
-    ...storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [],
-    ...due.map(({ id, deleted_by }): UnrecordedAgentDeletion => ({
+    ...held,
+    ...erasing.map(({ id, deleted_by }): UnrecordedAgentDeletion => ({
       messageId: id,
       deletedBy: deleted_by,
       readers: readers.filter(({ messageId }) => messageId === id).map(({ messageId: _id, ...reader }) => reader),
     })),
   ];
   if (ids.length > 0) storage.kv.put(UNRECORDED_AGENT_DELETIONS_KEY, unrecorded);
-  return { erased: ids, unrecorded };
+  return { erasedIds: ids, unrecorded, more: due.length > room };
 });
 
 /** Stubs one batch of expired quarantine, oldest first; returns how many. */

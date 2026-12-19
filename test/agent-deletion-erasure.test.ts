@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env.ts";
 import worker from "../src/index.ts";
 import { messagePrefix } from "../src/mail-keys.ts";
-import { actableInbox, deleteHttp, deliver, setStateHttp } from "./agent-act-helpers.ts";
+import { actableInbox, deleteHttp, deliver, labelsHttp, setStateHttp } from "./agent-act-helpers.ts";
 import { deliverRaw, mailWithAttachments } from "./agent-mail-helpers.ts";
 import { agent, freshIp, HOST, ok } from "./agent-test-helpers.ts";
 import { contextFor } from "./provisioning-test-helpers.ts";
@@ -54,6 +54,16 @@ const agentDeletionAudit = async (organizationId: string) =>
   ok(await env.PROVISIONING.listControlAudit(contextFor(organizationId), { schemaVersion: 1, method: "eraseAgentDeletions" }))
     .entries.map(({ caller, actorUserId, targetType, targetId, outcome, details }) => ({ caller, actorUserId, targetType, targetId, outcome, details }))
     .reverse();
+
+/** The ledger made unwritable while `run` runs, as a D1 outage would. */
+const withLedgerAway = async (run: () => Promise<void>) => {
+  await env.CONTROL.exec("ALTER TABLE erasure_ledger RENAME TO erasure_ledger_away");
+  try {
+    await run();
+  } finally {
+    await env.CONTROL.exec("ALTER TABLE erasure_ledger_away RENAME TO erasure_ledger");
+  }
+};
 
 /** The message's row and attachment rows still stored in the inbox, whatever their state. */
 const storedRows = (inboxId: string, messageId: string) =>
@@ -130,7 +140,7 @@ describe("the record of an erased agent deletion", () => {
       await runScheduled(deletedAt + 25 * HOUR_MS);
       const events = info.mock.calls.map(([entry]) => entry as Record<string, unknown>)
         .filter((entry) => entry["event"] === "agent-deletions.erased" && entry["inboxId"] === inbox.id);
-      expect(events).toEqual([{ event: "agent-deletions.erased", inboxId: inbox.id, erased: 1, readers: 1, messageIds: [messageId] }]);
+      expect(events).toEqual([{ event: "agent-deletions.erased", inboxId: inbox.id, erased: 1, readers: 1, more: false, messageIds: [messageId] }]);
     } finally {
       info.mockRestore();
     }
@@ -145,8 +155,13 @@ describe("a backlog of agent deletions", () => {
     const deletedAt = Date.now();
     for (const id of [third, first, second]) await finishAndDelete(actor.token, inbox.id, id);
     const smallBatches = withMessagesPerRun(2);
+    const info = vi.spyOn(console, "info");
 
     await runScheduled(deletedAt + 25 * HOUR_MS, smallBatches);
+    expect(info.mock.calls.map(([entry]) => entry as Record<string, unknown>)
+      .filter((entry) => entry["event"] === "agent-deletions.erased" && entry["inboxId"] === inbox.id))
+      .toEqual([expect.objectContaining({ erased: 2, more: true, messageIds: [third, first] })]);
+    info.mockRestore();
     expect(await ledgerOf(inbox.id)).toEqual([{ kind: "message", messageIds: [third, first], principalId: actor.principalId }]);
     expect((await storedRows(inbox.id, second)).messages).toBe(1);
 
@@ -184,12 +199,7 @@ describe("a failed ledger write", () => {
     const error = vi.spyOn(console, "error");
 
     // The ledger is unwritable for the first run only.
-    await env.CONTROL.exec("ALTER TABLE erasure_ledger RENAME TO erasure_ledger_away");
-    try {
-      await runScheduled(deletedAt + 25 * HOUR_MS);
-    } finally {
-      await env.CONTROL.exec("ALTER TABLE erasure_ledger_away RENAME TO erasure_ledger");
-    }
+    await withLedgerAway(() => runScheduled(deletedAt + 25 * HOUR_MS));
     expect((await storedRows(inbox.id, messageId)).messages).toBe(0);
     expect(await ledgerOf(inbox.id)).toEqual([]);
     expect(await agentDeletionAudit(org.organizationId)).toEqual([]);
@@ -205,5 +215,43 @@ describe("a failed ledger write", () => {
     ]);
     await runScheduled(deletedAt + 26 * HOUR_MS);
     expect(await ledgerOf(inbox.id)).toHaveLength(1);
+  });
+});
+
+describe("a ledger that stays unwritable", () => {
+  it("leaves at most one batch erased but unrecorded; the rest stay pending until the ledger is back", async () => {
+    const { inbox, actor, messageId: first } = await deletableInbox();
+    const second = await deliver(inbox.address);
+    const deletedAt = Date.now();
+    for (const id of [first, second]) await finishAndDelete(actor.token, inbox.id, id);
+    const oneAtATime = withMessagesPerRun(1);
+
+    await withLedgerAway(async () => {
+      await runScheduled(deletedAt + 25 * HOUR_MS, oneAtATime);
+      await runScheduled(deletedAt + 25 * HOUR_MS + 15 * 60 * 1000, oneAtATime);
+    });
+    expect((await storedRows(inbox.id, first)).messages).toBe(0);
+    expect((await storedRows(inbox.id, second)).messages).toBe(1);
+
+    await runScheduled(deletedAt + 26 * HOUR_MS, oneAtATime);
+    await runScheduled(deletedAt + 26 * HOUR_MS + 15 * 60 * 1000, oneAtATime);
+    expect((await ledgerOf(inbox.id)).map(({ messageIds }) => messageIds)).toEqual([[first], [second]]);
+    expect((await storedRows(inbox.id, second)).messages).toBe(0);
+  });
+});
+
+describe("the act audit of an erased agent deletion", () => {
+  it("keeps the rows and clears their label names, as an erasure does", async () => {
+    const { org, inbox, actor, messageId } = await deletableInbox();
+    expect((await labelsHttp({ token: actor.token, inboxId: inbox.id, messageId, add: ["jane-doe"] })).status).toBe(200);
+    const deletedAt = Date.now();
+    await finishAndDelete(actor.token, inbox.id, messageId);
+
+    await runScheduled(deletedAt + 25 * HOUR_MS);
+
+    const activity = ok(await env.PROVISIONING.listInboxActivity(contextFor(org.organizationId), { schemaVersion: 1, inboxId: inbox.id }))
+      .activity.filter((row) => row.messageId === messageId);
+    expect(activity.map(({ operation }) => operation)).toEqual(["delete_message", "set_state", "labels"]);
+    expect(activity.find(({ operation }) => operation === "labels")?.details).toEqual({ labelsAdded: [], labelsRemoved: [] });
   });
 });
