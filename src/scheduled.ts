@@ -3,10 +3,10 @@ import {
   abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxes, type AuditRow,
 } from "./control.ts";
 import type { Env } from "./env.ts";
-import { pruneExpiredErasures } from "./erasure-ledger.ts";
+import { pruneExpiredErasures, recordAgentDeletionErasures } from "./erasure-ledger.ts";
 import { enqueueDueFeeds } from "./feed-consumer.ts";
 import { startInboxDeletion } from "./inbox-deletion.ts";
-import { inboxStub, type MaintenanceResult } from "./inbox-do.ts";
+import { inboxStub, type AgentDeletionErasure, type MaintenanceResult } from "./inbox-do.ts";
 import { log, loggedError, type InboxPruningCounts } from "./log.ts";
 import { reconcileRawMail } from "./reconcile.ts";
 import { enforceControlPlaneRetention } from "./service-retention.ts";
@@ -28,13 +28,43 @@ const refreshInboxQuotas = async (env: Env): Promise<number> => {
   return refreshed;
 };
 
+/** What the maintenance calls did, summed over inboxes. */
+type MaintenanceCounts = Omit<MaintenanceResult, "quota" | "agentDeletions"> & { readonly agentDeletions: number };
+
+/**
+ * Logs the agent deletions the inbox's maintenance call erased (ADR 0018),
+ * then writes those not yet in the erasure ledger and tells the inbox they
+ * are recorded. A failed write leaves them in the inbox, and the next run's
+ * maintenance call returns them again, as a repeated `eraseMessages` does
+ * for an organization's erasure. As there, a write whose confirmation fails
+ * is written again: the ledger and the control audit then hold it twice.
+ */
+const recordAgentDeletions = async (
+  now: number, env: Env, organizationId: string, inboxId: string, { erasedIds, unrecorded, more }: AgentDeletionErasure,
+) => {
+  if (erasedIds.length > 0 || more) {
+    const readers = unrecorded.filter(({ messageId }) => erasedIds.includes(messageId)).reduce((sum, { readers }) => sum + readers.length, 0);
+    log("info", "agent-deletions.erased", { inboxId, erased: erasedIds.length, readers, more, messageIds: erasedIds });
+  }
+  if (unrecorded.length === 0) return;
+  try {
+    await Effect.runPromise(
+      recordAgentDeletionErasures(now, organizationId, inboxId, unrecorded).pipe(Effect.provide(ControlLayer(env.CONTROL))),
+    );
+    await inboxStub(env, inboxId).erasuresRecorded(unrecorded.map(({ messageId }) => messageId));
+  } catch (error) {
+    log("error", "agent-deletions.record-failed", { inboxId, unrecorded: unrecorded.length, error: loggedError(error) });
+  }
+};
+
 /**
  * One maintenance call per active or paused inbox (pausing stops intake only,
  * ADR 0005; ADR 0010), passing the inbox's retention period from its control
- * row, then the quota state it returns, as the consumer publishes it. Each
- * inbox's alarm deletes the R2 content.
+ * row, then the quota state it returns, as the consumer publishes it, and
+ * the agent deletions it erased, to the erasure ledger. Each inbox's alarm
+ * deletes the R2 content.
  */
-const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceResult, "quota">> => {
+const maintainInboxes = async (now: number, env: Env): Promise<MaintenanceCounts> => {
   const inboxes = await Effect.runPromise(maintainedInboxes.pipe(Effect.provide(ControlLayer(env.CONTROL))));
   const policy = {
     messagesPerRun: env.RETENTION_LIMITS.messagesPerRun,
@@ -42,24 +72,29 @@ const maintainInboxes = async (now: number, env: Env): Promise<Omit<MaintenanceR
     storageQuota: env.INGESTION_LIMITS.storageQuota,
     periodsDays: env.RETENTION_LIMITS.servicePeriodsDays,
     rowsPerRun: env.RETENTION_LIMITS.rowsPerRun,
+    pendingDeletionHours: env.RETENTION_LIMITS.pendingDeletionHours,
   };
   let quarantineExpiry = 0;
   let delivered = 0;
   let stubs = 0;
+  let agentDeletions = 0;
   let pruning: InboxPruningCounts = { actAudit: 0, readCounters: 0, idempotencyKeys: 0, actBudget: 0, policyChangeActingUsers: 0 };
-  for (const { id: inboxId, retention_days, quota_revision } of inboxes) {
+  for (const { id: inboxId, organization_id, retention_days, quota_revision } of inboxes) {
     try {
       const result = await inboxStub(env, inboxId).maintain(now, { ...policy, retentionDays: retention_days });
       quarantineExpiry += result.quarantineExpiry;
       delivered += result.retention.delivered;
       stubs += result.retention.stubs;
       pruning = addCounts(pruning, result.pruning);
+      agentDeletions += result.agentDeletions.erasedIds.length;
+      // Logs and catches its own failure, so a failed quota publish never delays the record.
+      await recordAgentDeletions(now, env, organization_id, inboxId, result.agentDeletions);
       await publishInboxQuota(env.CONTROL, inboxId, quota_revision, result.quota);
     } catch (error) {
       log("error", "maintenance.inbox-failed", { inboxId, error: loggedError(error) });
     }
   }
-  return { quarantineExpiry, retention: { delivered, stubs }, pruning };
+  return { quarantineExpiry, retention: { delivered, stubs }, pruning, agentDeletions };
 };
 
 /** Two sets of counts with the same names, added name by name. */
@@ -172,6 +207,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
       abandonCreates,
       deletionResume,
       erasureLedger,
+      agentDeletions: maintenance?.agentDeletions ?? null,
       feedFetches,
     },
     durationMs: Date.now() - started,

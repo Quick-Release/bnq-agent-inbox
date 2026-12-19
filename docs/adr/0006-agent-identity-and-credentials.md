@@ -39,6 +39,7 @@ cannot simply assert.
   | Release quarantined mail | never an agent scope |
   | Sender policy, allowlists, purpose | never an agent scope |
   | Send mail (09, deferred) | its own scope |
+  | Delete a finished message (amended 2026-12-19, ADR 0018) | delete, opt-in per inbox, only with read and act |
 
 Quarantine decided in the Ingestion grilling (2026-12-02): agents never see
 quarantined mail or its metadata, and never release it. Banquinha sees

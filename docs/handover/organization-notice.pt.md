@@ -97,8 +97,15 @@ agentes; tudo o resto fica de parte, em **quarentena**.
 Cada agente que lê uma caixa é uma **identidade de agente** que cria no
 Banquinha. Dá-lhe acesso a uma caixa: `read` (listar, pesquisar e ler correio)
 e, só se precisar, `act` (marcar mensagens, pôr etiquetas, registar decisões).
-Dê a cada agente apenas o que ele usa. Nenhum agente pode ver a quarentena,
-alterar a lista de autorizados ou apagar correio.
+Dê a cada agente apenas o que ele usa. Nenhum agente pode ver a quarentena
+ou alterar a lista de autorizados.
+
+- **Eliminar é um terceiro âmbito, à parte**, `delete`, dado só em conjunto
+  com `read` e `act`, para uma caixa que um agente trata do princípio ao fim.
+  Um agente com ele só pode eliminar uma mensagem depois de marcada como
+  tratada ou ignorada. A mensagem desaparece logo para os seus agentes e é
+  apagada 24 horas depois; até lá, um proprietário ou administrador pode
+  recuperá-la no Banquinha. Sem `delete`, nenhum agente pode apagar correio.
 
 - **Uma credencial é mostrada uma única vez**, quando a emite. Nem o Banquinha
   nem nós a guardamos; guarde-a logo no cofre de segredos do seu agente. Se a
@@ -123,7 +130,8 @@ alterar a lista de autorizados ou apagar correio.
 Escolhe o **prazo de conservação** de cada caixa quando a cria: de 7 a 730
 dias (dois anos). O correio é apagado quando o prazo termina, contado a partir
 do dia em que chegou aos seus agentes, seja o que for que os agentes tenham
-feito com ele, incluindo correio marcado como precisando de uma pessoa. Tudo o
+feito com ele, incluindo correio marcado como precisando de uma pessoa, a
+menos que um agente com `delete` o tenha eliminado antes. Tudo o
 que deriva de uma mensagem (os anexos, as etiquetas e as decisões dos seus
 agentes sobre ela) é apagado com ela.
 

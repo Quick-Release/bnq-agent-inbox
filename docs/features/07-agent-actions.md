@@ -19,6 +19,10 @@ Agents with the **act** scope record what they decided:
   inbox's DO (ADR 0002)
 - archive or soft-delete a message (no hard delete by agents)
 
+Amended 2026-12-19 (ADR 0018): instead, an agent with the separate `delete`
+scope may delete a finished (`processed` or `ignored`) message, as an act;
+it is **pending deletion** at once and erased 24 hours later (feature 06).
+
 Every action takes an **idempotency key**, since agents retry tool calls.
 
 ## What the research recommends (for the grilling)

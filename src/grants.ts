@@ -10,8 +10,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { GrantScopeV1 } from "./contract/provisioning.ts";
 import { auditInsert, type AuditRow } from "./control.ts";
 
-/** Scopes as stored: `read` first, space-separated. */
-export type StoredScopes = "read" | "read act";
+/**
+ * Scopes as stored, a closed value (control migration 0016): space-separated
+ * in `GRANT_SCOPES` order. `act` needs `read`, `delete` needs both (ADR 0018).
+ */
+export type StoredScopes = "read" | "read act" | "read act delete";
 
 export interface GrantRow {
   readonly principal_id: string;
@@ -21,9 +24,12 @@ export interface GrantRow {
   readonly updated_at: number;
 }
 
-export const storedScopes = (scopes: ReadonlySet<GrantScopeV1>): StoredScopes => scopes.has("act") ? "read act" : "read";
+/** The stored value of a valid scope set: one that has `read`, and `read` and `act` when it has `delete`. */
+export const storedScopes = (scopes: ReadonlySet<GrantScopeV1>): StoredScopes =>
+  scopes.has("delete") ? "read act delete" : scopes.has("act") ? "read act" : "read";
 
-export const scopeList = (stored: StoredScopes): ReadonlyArray<GrantScopeV1> => stored === "read act" ? ["read", "act"] : ["read"];
+export const scopeList = (stored: StoredScopes): ReadonlyArray<GrantScopeV1> =>
+  stored === "read act delete" ? ["read", "act", "delete"] : stored === "read act" ? ["read", "act"] : ["read"];
 
 const GRANT_COLUMNS = "g.principal_id, g.inbox_id, g.scopes, g.created_at, g.updated_at";
 

@@ -17,15 +17,18 @@ describe("list_inboxes", () => {
     const inbox = await newInbox(org);
     const paused = await newInbox(org);
     await newInbox(org);
+    const deletable = await newInbox(org);
     const { principalId, token } = await agent(org);
     ok(await org.setGrant(principalId, inbox.id, ["read", "act"]));
     ok(await org.setGrant(principalId, paused.id, ["read"]));
+    ok(await org.setGrant(principalId, deletable.id, ["read", "act", "delete"]));
     ok(await org.pauseInbox(paused.id));
 
     const expected = {
       inboxes: [
         { id: inbox.id, address: inbox.address, purpose: TEST_PURPOSE, status: "active", scopes: ["read", "act"] },
         { id: paused.id, address: paused.address, purpose: TEST_PURPOSE, status: "paused", scopes: ["read"] },
+        { id: deletable.id, address: deletable.address, purpose: TEST_PURPOSE, status: "active", scopes: ["read", "act", "delete"] },
       ],
     };
     expect(await toolResult(await mcpFetch(callTool("list_inboxes", {}, { lane, token })))).toEqual(expected);

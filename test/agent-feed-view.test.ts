@@ -220,6 +220,7 @@ describe("acts on feed items", () => {
 
 /** What an agent operation may change: message state, labels and decisions, never a subscription. */
 const ACT_PATHS = [
+  "delete /v1/inboxes/{inboxId}/messages/{messageId}",
   "post /v1/inboxes/{inboxId}/messages/{messageId}/decisions",
   "post /v1/inboxes/{inboxId}/messages/{messageId}/labels",
   "post /v1/inboxes/{inboxId}/messages/{messageId}/state",

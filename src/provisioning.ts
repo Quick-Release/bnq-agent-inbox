@@ -71,6 +71,8 @@ import {
   type FoundMessagesPageV1,
   type EraseMessagesInputV1,
   type ErasedMessagesV1,
+  type RestoreMessagesInputV1,
+  type RestoredMessagesV1,
   type AddFeedSubscriptionInputV1,
   type FeedSubscriptionListV1,
   type FeedSubscriptionRefInputV1,
@@ -131,6 +133,7 @@ import {
   ListQuarantineInputV1 as ListQuarantineInput,
   FindMessagesInputV1 as FindMessagesInput,
   EraseMessagesInputV1 as EraseMessagesInput,
+  RestoreMessagesInputV1 as RestoreMessagesInput,
   AddFeedSubscriptionInputV1 as AddFeedSubscriptionInput,
   FeedSubscriptionRefInputV1 as FeedSubscriptionRefInput,
   ProvisioningContextV1 as ProvisioningContext,
@@ -704,6 +707,28 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
+  /**
+   * Undoes agent deletions by ids (ADR 0018): the messages still pending
+   * deletion return to agents as they were; the rest are skipped. Nothing
+   * moves in storage, so the quota is unchanged. The audit holds counts; the
+   * log event, the restored ids.
+   */
+  restoreMessages(ctx: ProvisioningContextV1, input: RestoreMessagesInputV1): Promise<ProvisioningResult<RestoredMessagesV1>> {
+    return this.#call("restoreMessages", ctx, input, decodeStrict(RestoreMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      const requested = new Set(input.messageIds).size;
+      note.details = { requested };
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const { restored, skipped } = await inbox.stub.restoreMessages(input.messageIds);
+      note.details = { requested, restored: restored.length, skipped };
+      if (restored.length > 0) {
+        log("info", "agent-deletions.restored", { inboxId: input.inboxId, restored: restored.length, skipped, messageIds: [...restored] });
+      }
+      return { ok: true, restored: restored.length, skipped };
+    });
+  }
+
   /** Stops intake only (ADR 0005): `email()` refuses the inbox; agents keep reading and acting. */
   pauseInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>> {
     return this.#call("pauseInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
@@ -1027,6 +1052,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = { principalId, inboxId, scopes: input.scopes };
       const scopes = new Set(input.scopes);
       if (scopes.size !== input.scopes.length) return fail("invalid_input", "each scope may appear once");
+      if (scopes.has("delete") && !(scopes.has("read") && scopes.has("act"))) return fail("invalid_input", "delete requires read and act");
       if (scopes.has("act") && !scopes.has("read")) return fail("invalid_input", "act requires read");
       const stored = Grants.storedScopes(scopes);
 

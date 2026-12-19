@@ -12,7 +12,7 @@ export const authFor = (domain: string) =>
     `dmarc=pass header.from=${domain} policy.dmarc=reject`);
 
 /** An inbox that delivers mail from `allowlist` (default `SENDER`), and a principal with the given scopes on it. */
-export const readableInbox = async (scopes: ReadonlyArray<"read" | "act"> = ["read"], allowlist: ReadonlyArray<string> = [SENDER]) => {
+export const readableInbox = async (scopes: ReadonlyArray<"read" | "act" | "delete"> = ["read"], allowlist: ReadonlyArray<string> = [SENDER]) => {
   const org = freshOrganization();
   const inbox = await newInbox(org);
   expect(await org.addAllowlistEntries(inbox.id, allowlist)).toEqual({ ok: true });

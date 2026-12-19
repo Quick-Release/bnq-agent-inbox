@@ -226,13 +226,18 @@ export interface ListCredentialsInputV1 {
   readonly cursor?: CredentialCursorV1;
 }
 
-export const GRANT_SCOPES = ["read", "act"] as const;
-/** `read`: list, search and read mail. `act`: change state, labels, decisions; needs `read` too (ADR 0006). */
+export const GRANT_SCOPES = ["read", "act", "delete"] as const;
+/**
+ * `read`: list, search and read mail. `act`: change state, labels, decisions;
+ * needs `read` too (ADR 0006). `delete`: delete finished messages (agent
+ * deletion); needs both `read` and `act` (ADR 0018).
+ */
 export type GrantScopeV1 = (typeof GRANT_SCOPES)[number];
 
 /**
- * Sets the principal's scopes on the inbox, replacing any it had: `["read"]`
- * or `["read", "act"]`, each scope once. `act` alone is `invalid_input`.
+ * Sets the principal's scopes on the inbox, replacing any it had: `["read"]`,
+ * `["read", "act"]` or `["read", "act", "delete"]`, in any order, each scope
+ * once. `act` without `read`, or `delete` without both, is `invalid_input`.
  */
 export interface SetGrantInputV1 {
   readonly schemaVersion: 1;
@@ -279,6 +284,7 @@ export const ACT_OUTCOMES = [
   "daily_budget_exhausted",
   "label_limit_exceeded",
   "invalid_supersedes",
+  "invalid_state",
 ] as const;
 /** What became of one agent act: `applied` changed the message; every other outcome changed nothing. */
 export type ActOutcomeV1 = (typeof ACT_OUTCOMES)[number];
@@ -349,6 +355,13 @@ export interface FindMessagesInputV1 {
 export type EraseMessagesInputV1 =
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly messageIds: ReadonlyArray<string> }
   | { readonly schemaVersion: 1; readonly inboxId: string; readonly sender: string };
+
+/** 1 to 500 ids of messages pending deletion (ADR 0018), as `findMessages` lists them. */
+export interface RestoreMessagesInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly messageIds: ReadonlyArray<string>;
+}
 
 /**
  * A feed URL (ADR 0016): at most 2048 characters, `https:` on the default
@@ -569,7 +582,7 @@ export interface CredentialListV1 {
   readonly nextCursor: CredentialCursorV1 | null;
 }
 
-/** One principal's scopes on one inbox, `read` first. */
+/** One principal's scopes on one inbox, in `read`, `act`, `delete` order. */
 export interface GrantV1 {
   readonly principalId: string;
   readonly inboxId: string;
@@ -603,6 +616,11 @@ export interface LabelDetailsV1 {
   readonly labelsRemoved: ReadonlyArray<string>;
 }
 
+/** The message state an agent deleted a message in (`processed` or `ignored`, ADR 0018). */
+export interface DeleteMessageDetailsV1 {
+  readonly state: AgentStateV1;
+}
+
 /** A decision's ids and its edits; never its summary or data (ADR 0009). */
 export interface DecisionDetailsV1 extends LabelDetailsV1 {
   readonly decisionId: string;
@@ -631,6 +649,7 @@ export type InboxActivityV1 = InboxActivityFieldsV1 & (
   | { readonly operation: "set_state"; readonly details: SetStateDetailsV1 | null }
   | { readonly operation: "labels"; readonly details: LabelDetailsV1 | null }
   | { readonly operation: "record_decision"; readonly details: DecisionDetailsV1 | null }
+  | { readonly operation: "delete_message"; readonly details: DeleteMessageDetailsV1 | null }
 );
 
 export interface InboxActivityPageV1 {
@@ -688,8 +707,13 @@ export interface ControlAuditPageV1 {
   readonly nextCursor: AuditCursorV1 | null;
 }
 
-export const FOUND_MESSAGE_KINDS = ["delivered", "quarantined", "stub"] as const;
-/** `quarantined` holds its content; a `stub` is a quarantined message whose content was dropped. */
+export const FOUND_MESSAGE_KINDS = ["delivered", "quarantined", "stub", "pending_deletion"] as const;
+/**
+ * `quarantined` holds its content; a `stub` is a quarantined message whose
+ * content was dropped. `pending_deletion` is a delivered message an agent
+ * deleted (ADR 0018): hidden from agents, erased 24 hours after the deletion
+ * unless restored (`restoreMessages`).
+ */
 export type FoundMessageKindV1 = (typeof FOUND_MESSAGE_KINDS)[number];
 
 /**
@@ -707,20 +731,35 @@ export interface FoundMessageV1 {
   readonly rawSize: number;
   /** Attachments still stored: 0 for a stub. */
   readonly attachments: number;
-  /** The shared agent state of a delivered message; `null` otherwise. */
+  /**
+   * The shared agent state of a delivered message, or of one pending
+   * deletion (the state a restore returns it in); `null` otherwise.
+   */
   readonly state: AgentStateV1 | null;
   /**
-   * Current labels, by name (at most 32); empty unless delivered. Removed
-   * labels are not listed.
+   * Current labels, by name (at most 32); empty unless delivered or pending
+   * deletion. Removed labels are not listed.
    */
   readonly labels?: ReadonlyArray<string>;
-  /** Agent principals that read its body or attachments, by principal id; empty unless delivered. */
+  /**
+   * Agent principals that read its body or attachments, by principal id;
+   * empty unless delivered or pending deletion.
+   */
   readonly readers?: ReadonlyArray<FoundMessageReaderV1>;
   /**
-   * How many decisions agents recorded on it; 0 unless delivered. Their text
-   * never comes here: the organization's own agent lists them (`list_decisions`).
+   * How many decisions agents recorded on it; 0 unless delivered or pending
+   * deletion. Their text never comes here: the organization's own agent
+   * lists them (`list_decisions`).
    */
   readonly decisions?: number;
+  /** Who deleted it and when: set exactly when `kind` is `pending_deletion`. */
+  readonly pendingDeletion?: FoundMessageDeletionV1;
+}
+
+/** An agent deletion awaiting erasure (ADR 0018): the deleting agent principal and the time. */
+export interface FoundMessageDeletionV1 {
+  readonly principalId: string;
+  readonly deletedAt: number;
 }
 
 /** One agent principal's first and last read of a found message's body or attachments. */
@@ -733,6 +772,17 @@ export interface FoundMessageReaderV1 {
 export interface FoundMessagesPageV1 {
   readonly messages: ReadonlyArray<FoundMessageV1>;
   readonly nextCursor: FoundMessageCursorV1 | null;
+}
+
+/**
+ * What one `restoreMessages` call returned to agents. `skipped` counts given
+ * ids (each once) that named no message pending deletion: erased, unknown,
+ * never deleted, or already restored (a repeated call skips what the first
+ * one restored).
+ */
+export interface RestoredMessagesV1 {
+  readonly restored: number;
+  readonly skipped: number;
 }
 
 /** One agent principal's first and last read of an erased message's body or attachments. */
@@ -928,9 +978,9 @@ export interface ProvisioningMethodsV1 {
   /** The organization's own control-audit rows, newest first. */
   listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
   /**
-   * The inbox's messages from one sender, delivered, quarantined and stubs,
-   * oldest first: metadata only, for an access request. Owner or admin, never
-   * impersonating. `invalid_state` for a deleted inbox.
+   * The inbox's messages from one sender, delivered, quarantined, stubs and
+   * pending deletion, oldest first: metadata only, for an access request.
+   * Owner or admin, never impersonating. `invalid_state` for a deleted inbox.
    */
   findMessages(ctx: ProvisioningContextV1, input: FindMessagesInputV1): Promise<ProvisioningResult<FoundMessagesPageV1>>;
   /**
@@ -947,6 +997,16 @@ export interface ProvisioningMethodsV1 {
    * organization's separate choice (`removeAllowlistEntries`).
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
+  /**
+   * Undoes agent deletions (ADR 0018) until they are erased, normally 24
+   * hours after the deletion: each message pending deletion returns
+   * to agents as it was, with its message state, version, labels, decisions
+   * and delivery sequence, so a feed position already past it does not
+   * deliver it again. An agent may delete it again as before. Ids erased
+   * meanwhile, unknown, or not pending deletion are skipped. Repeatable.
+   * Owner or admin, never impersonating. `invalid_state` for a deleted inbox.
+   */
+  restoreMessages(ctx: ProvisioningContextV1, input: RestoreMessagesInputV1): Promise<ProvisioningResult<RestoredMessagesV1>>;
   /**
    * The inbox follows a feed (ADR 0016): the first successful fetch records
    * every entry it lists as seen and delivers none; only entries that appear
@@ -1009,6 +1069,7 @@ export const PROVISIONING_METHODS = {
   listControlAudit: "read",
   findMessages: "restricted_read",
   eraseMessages: "write",
+  restoreMessages: "write",
   addFeedSubscription: "write",
   listFeedSubscriptions: "read",
   removeFeedSubscription: "write",

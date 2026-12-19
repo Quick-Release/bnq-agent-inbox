@@ -45,7 +45,7 @@ describe("inbox Durable Object provisioned marker", () => {
     await expect(inbox.setPolicyMode("any_authenticated", actor, quota)).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.missingMessages(["x"])).rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.maintain(Date.now(), { retentionDays: 90, messagesPerRun: 200, quarantineExpirySeconds: 1, storageQuota: quota,
-      periodsDays: env.RETENTION_LIMITS.servicePeriodsDays, rowsPerRun: 1000 }))
+      periodsDays: env.RETENTION_LIMITS.servicePeriodsDays, rowsPerRun: 1000, pendingDeletionHours: 24 }))
       .rejects.toThrow(NOT_PROVISIONED);
     await expect(inbox.getMessage("x")).rejects.toThrow(NOT_PROVISIONED);
     // Marking deleting or purging an object that was never provisioned has nothing to do.

@@ -105,8 +105,15 @@ inbox's **allowlist** reach your agents; everything else is kept aside in
 Each agent that reads an inbox is an **agent principal** you create in
 Banquinha. You give it access to an inbox: `read` (list, search and read
 mail) and, only if it needs it, `act` (mark messages, add labels, record
-decisions). Give each agent only what it uses. No agent can see quarantine,
-change the allowlist or delete mail.
+decisions). Give each agent only what it uses. No agent can see quarantine
+or change the allowlist.
+
+- **Deleting is a third, separate scope**, `delete`, given only together
+  with `read` and `act`, for an inbox an agent handles from start to end. An
+  agent with it can delete a message only once it is marked processed or
+  ignored. The message disappears from your agents at once and is erased 24
+  hours later; until then an owner or admin can restore it in Banquinha.
+  Without `delete`, no agent can delete mail.
 
 - **A credential is shown once**, when you issue it. Banquinha does not keep
   it and neither do we; store it in your agent's secret store straight away.
@@ -129,7 +136,8 @@ change the allowlist or delete mail.
 You choose each inbox's **retention period** when you create it: from 7 to
 730 days (two years). Mail is deleted when its period runs out, counted from
 the day it reached your agents, whatever your agents did with it, including
-mail marked as needing a person. Everything derived from a message (its
+mail marked as needing a person, unless an agent with `delete` deleted it
+earlier. Everything derived from a message (its
 attachments, labels and your agents' decisions about it) is deleted with it.
 
 An inbox is a work queue, not an archive: keep invoices and other tax

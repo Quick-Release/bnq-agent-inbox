@@ -30,6 +30,11 @@ feature's file (or a linked note), with every claim cited.
   trusted by a subscription only Banquinha adds; agents can only list
   subscriptions. [ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md);
   inbox schema migrations on first use, [ADR 0017](../adr/0017-inbox-schema-migrations-on-first-use.md).
+- **Agents may delete messages they finished with** under an opt-in
+  `delete` scope (only with `read` and `act`); a deleted message is hidden
+  at once, erased 24 hours later, and restorable by an owner or admin until
+  it is erased (features 06 and 12; implemented, not deployed).
+  [ADR 0018](../adr/0018-agent-deletion-scope.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.
 - Use Cloudflare services wherever they make the inbox more robust, secure or

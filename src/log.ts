@@ -113,6 +113,8 @@ export interface ScheduledJobCounts {
   readonly deletionResume: number | null;
   /** Erasure-ledger entries pruned past their period. */
   readonly erasureLedger: number | null;
+  /** Messages agents deleted, erased once pending past `pendingDeletionHours`, by the maintenance call (ADR 0018). */
+  readonly agentDeletions: number | null;
   /** Due feed subscriptions sent to the feed-fetch queue. */
   readonly feedFetches: number | null;
 }
@@ -182,6 +184,23 @@ export interface LogEvents {
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   "erasure-ledger.prune-failed": Caught<{}>;
+  /**
+   * The maintenance call erased messages agents deleted (ADR 0018): ids, how
+   * many, how many reader records went with them, and whether deletions past
+   * their pending period were left for a later run.
+   */
+  "agent-deletions.erased": Info<InboxField & {
+    readonly erased: number; readonly readers: number; readonly more: boolean; readonly messageIds: ReadonlyArray<string>;
+  }>;
+  /**
+   * An owner or admin restored messages agents deleted (`restoreMessages`,
+   * ADR 0018): the restored ids, and how many given ids were not pending.
+   */
+  "agent-deletions.restored": Info<InboxField & {
+    readonly restored: number; readonly skipped: number; readonly messageIds: ReadonlyArray<string>;
+  }>;
+  /** Erased agent deletions could not be written to the erasure ledger; the inbox keeps them for the next run. */
+  "agent-deletions.record-failed": Caught<InboxField & { readonly unrecorded: number }>;
   "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;
@@ -243,6 +262,8 @@ export interface LogEvents {
   /** A client IP went over the failed-authentication limit; the IP itself is not logged. */
   "agent_auth_blocked": Warn<{ readonly retryAfterSeconds: number }>;
   "agent_refused": Warn<{ readonly principalId: string; readonly kind: AgentRefusalKind }>;
+  /** An agent deleted a finished message (ADR 0018): ids only. Logged once, when it became pending deletion. */
+  "agent_message_deleted": Info<InboxField & { readonly messageId: string; readonly principalId: string; readonly keyId: string }>;
   /** A defect the agent API answered with a server error. */
   "api.defect": Caught<{ readonly surface: "http" | "mcp" }>;
   /** The MCP transport's own errors; their messages can quote the request, so only the name. */

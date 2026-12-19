@@ -23,33 +23,38 @@ import type { TextSource } from "./parse.ts";
 import {
   createActTables,
   decisionMutation,
+  deleteMessageMutation,
   labelsMutation,
   pruneActBudget,
   readDecisions,
   readLabels,
   runAct,
   setStateMutation,
+  widenActAuditOutcomes,
   type ActOutcome,
   type ActRequest,
   type DecisionBody,
   type DecisionInput,
+  type DecisionRefusal,
+  type DeletedMessageBody,
+  type InvalidStateRefusal,
   type DecisionRecord,
   type LabelEdit,
   type LabelLimitRefusal,
   type LabelRecord,
   type MessageLabelsBody,
   type MessageStateBody,
-  type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import {
-  clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory,
+  clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory, restorePending,
   type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+  type UnrecordedAgentDeletion,
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
-import { DAY_MS } from "./time.ts";
+import { DAY_MS, HOUR_MS } from "./time.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
 const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
@@ -353,7 +358,31 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     )`;
     yield* sql`CREATE INDEX feed_held_items_order ON feed_held_items(subscription_id, seq)`;
   }),
+  // Agent deletion (ADR 0018): a delivered message an agent deleted is pending deletion, with who deleted it and
+  // when, until the maintenance call erases it (#215) or an owner restores it (#216). A marker beside `state`, not a
+  // third state: widening `state`'s CHECK means rebuilding `messages`, whose drop would cascade to its attachments,
+  // labels and decisions. So the row stays `delivered` for the usage counters (it keeps counting toward the storage
+  // quota), the retention floor and the search index; every agent read path filters on `VISIBLE` instead.
+  "5_agent_deletion": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN pending_deletion_at INTEGER CHECK (pending_deletion_at IS NULL OR state = 'delivered')`;
+    // The deleting principal; set exactly when `pending_deletion_at` is.
+    yield* sql`ALTER TABLE messages ADD COLUMN pending_deletion_by TEXT
+      CHECK ((pending_deletion_by IS NULL) = (pending_deletion_at IS NULL))`;
+    // The erasure 24 hours after deletion (#215) reads the oldest first.
+    yield* sql`CREATE INDEX messages_pending_deletion ON messages(pending_deletion_at, id) WHERE pending_deletion_at IS NOT NULL`;
+    yield* widenActAuditOutcomes;
+  }),
 };
+
+/**
+ * The condition every agent read path puts on `messages`, as `alias` names it
+ * in the query: delivered and not pending deletion (ADR 0018). Keeps
+ * `state = 'delivered'` literally, so the partial indexes still apply.
+ */
+const visible = (alias: "" | "m." = "") => `${alias}state = 'delivered' AND ${alias}pending_deletion_at IS NULL`;
+const VISIBLE = visible();
+const VISIBLE_M = visible("m.");
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
 const latestMigration = (): number =>
@@ -390,6 +419,8 @@ export interface MaintenancePolicy {
   readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActingUser">;
   /** At most this many rows pruned per table. */
   readonly rowsPerRun: number;
+  /** How long an agent's deletion stays pending before it is erased (ADR 0018). */
+  readonly pendingDeletionHours: number;
 }
 
 export interface MaintenanceResult {
@@ -397,7 +428,20 @@ export interface MaintenanceResult {
   readonly quarantineExpiry: number;
   readonly retention: RetentionCounts;
   readonly pruning: InboxPruningCounts;
+  readonly agentDeletions: AgentDeletionErasure;
   readonly quota: QuotaState;
+}
+
+/**
+ * The messages agents deleted (ADR 0018) that this maintenance call erased,
+ * every such erasure not yet confirmed in the erasure ledger, this call's
+ * included, for the caller to record (`erasuresRecorded`), and whether
+ * deletions past their pending period were left for a later run.
+ */
+export interface AgentDeletionErasure {
+  readonly erasedIds: ReadonlyArray<string>;
+  readonly unrecorded: ReadonlyArray<UnrecordedAgentDeletion>;
+  readonly more: boolean;
 }
 
 /**
@@ -410,6 +454,12 @@ const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
 const UNRECORDED_READERS_KEY = "erasure.unrecorded-readers";
 /** Allowlist-history entries erased but not yet confirmed in the erasure ledger. */
 const UNRECORDED_POLICY_ENTRIES_KEY = "erasure.unrecorded-allowlist";
+/**
+ * Agent deletions erased but not yet confirmed in the erasure ledger, with
+ * their readers: apart from an organization's erasures, whose next call
+ * returns its unrecorded readers to Banquinha.
+ */
+const UNRECORDED_AGENT_DELETIONS_KEY = "erasure.unrecorded-agent-deletions";
 
 export interface ErasureResult {
   readonly erased: number;
@@ -1092,6 +1142,51 @@ const deleteMessages = Effect.fnUntraced(function* (ids: ReadonlyArray<string>, 
   return deleted.length;
 });
 
+/**
+ * Erasure by ids (ADR 0010), inside the caller's transaction: captures the
+ * messages' readers before their access records go, clears label names in
+ * their act-audit rows, deletes them through `deleteMessages` and schedules
+ * the cleanup alarm, which deletes their R2 content.
+ */
+const eraseByIds = Effect.fnUntraced(function* (storage: DurableObjectStorage, ids: ReadonlyArray<string>, recheckAt: number) {
+  const readers = yield* readersOf(ids);
+  yield* clearAuditLabels(ids);
+  const erased = yield* deleteMessages(ids, recheckAt);
+  if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+  return { erased, readers };
+});
+
+/**
+ * Erases the messages pending deletion since before `cutoff`, oldest
+ * deletion first (ADR 0018), and keeps each with its deleting principal and
+ * readers until the erasure ledger holds it. At most `limit` wait unrecorded,
+ * this call's included, so while the ledger cannot be written the backlog
+ * stays one batch and the rest stay pending, hidden and counted in the quota.
+ */
+const eraseDueAgentDeletions = Effect.fnUntraced(function* (
+  storage: DurableObjectStorage, cutoff: number, limit: number, recheckAt: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const held = storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [];
+  const room = Math.max(0, limit - held.length);
+  const due = yield* sql<{ id: string; deleted_by: string }>`SELECT id, pending_deletion_by AS deleted_by FROM messages
+    WHERE pending_deletion_at IS NOT NULL AND pending_deletion_at < ${cutoff}
+    ORDER BY pending_deletion_at, id LIMIT ${room + 1}`;
+  const erasing = due.slice(0, room);
+  const ids = erasing.map(({ id }) => id);
+  const { readers } = yield* eraseByIds(storage, ids, recheckAt);
+  const unrecorded = [
+    ...held,
+    ...erasing.map(({ id, deleted_by }): UnrecordedAgentDeletion => ({
+      messageId: id,
+      deletedBy: deleted_by,
+      readers: readers.filter(({ messageId }) => messageId === id).map(({ messageId: _id, ...reader }) => reader),
+    })),
+  ];
+  if (ids.length > 0) storage.kv.put(UNRECORDED_AGENT_DELETIONS_KEY, unrecorded);
+  return { erasedIds: ids, unrecorded, more: due.length > room };
+});
+
 /** Stubs one batch of expired quarantine, oldest first; returns how many. */
 const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, recheckAt: number) {
   const sql = yield* SqlClient.SqlClient;
@@ -1269,7 +1364,7 @@ const readDeliveryCounter = Effect.gen(function* () {
 /**
  * Agent summaries (`DeliveredSummary`) of the messages matching
  * `conditions`, in delivery (or version) order. The conditions must include
- * `m.state = 'delivered'` literally for the partial indexes to apply.
+ * `VISIBLE_M` (which holds `m.state = 'delivered'` literally, for the partial indexes).
  */
 const selectSummaries = Effect.fnUntraced(function* (
   conditions: ReadonlyArray<Statement.Fragment>, order: "ASC" | "DESC", limit: number,
@@ -1285,7 +1380,7 @@ const selectSummaries = Effect.fnUntraced(function* (
 /** The attachment at `index` of a delivered message (never of a quarantined one), with its storage key. */
 const deliveredAttachment = Effect.fnUntraced(function* (messageId: string, index: number) {
   const sql = yield* SqlClient.SqlClient;
-  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND ${sql.literal(VISIBLE)}`;
   if (!visible) return null;
   return (yield* readAttachments(messageId)).find((attachment) => attachment.attachment_index === index) ?? null;
 });
@@ -1535,10 +1630,13 @@ export class InboxDO extends DurableObject<Env> {
    * The scheduled run's one call per active or paused inbox (ADR 0010), in
    * one transaction: stubs one batch of expired quarantine, then deletes the
    * oldest messages past the retention period, delivered mail and stubs
-   * together, at most `messagesPerRun`, then prunes the inbox's own records
+   * together, at most `messagesPerRun`, then erases the messages agents
+   * deleted more than `pendingDeletionHours` ago (ADR 0018), at most
+   * `messagesPerRun`, through the erasure by ids, then prunes the inbox's own records
    * past their service-wide periods (act audit, read counters, idempotency
    * keys, policy-change acting users), at most `rowsPerRun` each. Returns the
-   * counts and the quota state for the caller to publish (ADR 0005).
+   * counts and the quota state for the caller to publish (ADR 0005), and
+   * the erased agent deletions for the caller to write to the erasure ledger.
    *
    * R2 content is deleted by this object's cleanup alarm, through the same
    * cleanup records as eviction (#12), not by the scheduled run: usage drops
@@ -1558,11 +1656,16 @@ export class InboxDO extends DurableObject<Env> {
         const deleted = yield* deleteMessages(pastRetention.map(({ id }) => id), recheckAt);
         if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
         const delivered = pastRetention.filter((message) => message.delivered).length;
+        // After retention: a pending message past its retention period is already gone.
+        const agentDeletions = yield* eraseDueAgentDeletions(
+          storage, now - policy.pendingDeletionHours * HOUR_MS, policy.messagesPerRun, recheckAt,
+        );
         const pruning = yield* pruneInboxRecords(now, policy);
         return {
           quarantineExpiry,
           retention: { delivered, stubs: deleted - delivered },
           pruning,
+          agentDeletions,
           quota: yield* refreshQuotaState(policy.storageQuota),
         };
       }));
@@ -2009,7 +2112,7 @@ export class InboxDO extends DurableObject<Env> {
                  raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
                  auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version,
                  source, feed_subscription_id, feed_url, feed_item_url, feed_author, feed_enclosures
-          FROM messages WHERE id = ${id} AND state = 'delivered'`;
+          FROM messages WHERE id = ${id} AND ${sql.literal(VISIBLE)}`;
         if (!row) return null;
         const { feed_subscription_id, feed_url, feed_item_url, ...fields } = row;
         const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
@@ -2040,7 +2143,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const conditions = [sql`m.state = 'delivered'`];
+        const conditions = [sql.literal(VISIBLE_M)];
         if (query.beforeSequence !== undefined) conditions.push(sql`m.delivery_sequence < ${query.beforeSequence}`);
         if (query.agentState !== undefined) conditions.push(sql`m.agent_state = ${query.agentState}`);
         if (query.authorMailbox !== undefined) conditions.push(sql`m.author_mailbox = ${query.authorMailbox}`);
@@ -2086,7 +2189,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const conditions = [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`];
+        const conditions = [sql.literal(VISIBLE_M), sql`m.delivery_sequence > ${query.afterSequence}`];
         if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
         const rows = yield* selectSummaries(conditions, "ASC", query.limit + 1);
         const counter = yield* readDeliveryCounter;
@@ -2194,11 +2297,27 @@ export class InboxDO extends DurableObject<Env> {
    * Appends a decision to a delivered message, with its state and label
    * edits: one act through the pipeline, in one transaction.
    */
-  recordDecision(request: ActRequest, input: DecisionInput): Promise<ActOutcome<DecisionBody, PlanRefusal>> {
+  recordDecision(request: ActRequest, input: DecisionInput): Promise<ActOutcome<DecisionBody, DecisionRefusal>> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(runAct(request, decisionMutation(request.messageId, input, request)));
     }));
+  }
+
+  /**
+   * Agent deletion (ADR 0018): marks a finished message pending deletion, one
+   * act through the pipeline, in one transaction. Logs the deletion once it
+   * is committed; a replay or a repeated deletion logs nothing.
+   */
+  async deleteMessage(request: ActRequest, inboxId: string): Promise<ActOutcome<DeletedMessageBody, InvalidStateRefusal>> {
+    const outcome = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(runAct(request, deleteMessageMutation(request.messageId, request)));
+    }));
+    if (outcome.ok && outcome.applied) {
+      log("info", "agent_message_deleted", { inboxId, messageId: request.messageId, principalId: request.principalId, keyId: request.keyId });
+    }
+    return outcome;
   }
 
   /**
@@ -2210,7 +2329,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND ${sql.literal(VISIBLE)}`;
         if (visible === undefined) return null;
         const rows = yield* readDecisions(messageId, page.afterVersion, page.limit + 1);
         yield* countRead(reader, Date.now());
@@ -2277,10 +2396,7 @@ export class InboxDO extends DurableObject<Env> {
       return yield* sql.withTransaction(Effect.gen(function* () {
         const recheckAt = Date.now();
         const { ids, skipped, more } = yield* erasableMessages(target, batch);
-        const newReaders = yield* readersOf(ids);
-        yield* clearAuditLabels(ids);
-        const erased = yield* deleteMessages(ids, recheckAt);
-        if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const { erased, readers: newReaders } = yield* eraseByIds(storage, ids, recheckAt);
         const policyEntries = "sender" in target ? yield* redactPolicyHistory(target.sender) : [];
         const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
         const readers = [...storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [], ...newReaders];
@@ -2296,6 +2412,19 @@ export class InboxDO extends DurableObject<Env> {
           quota: yield* refreshQuotaState(quota),
         };
       }));
+    }));
+  }
+
+  /**
+   * Restores messages pending deletion (ADR 0018) in one transaction. The
+   * maintenance call's erasure runs in its own transaction in this object, so
+   * the two never interleave: a message is either restored before the
+   * erasure selects it, or erased first and skipped here.
+   */
+  restoreMessages(messageIds: ReadonlyArray<string>): Promise<{ readonly restored: ReadonlyArray<string>; readonly skipped: number }> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(restorePending(messageIds));
     }));
   }
 
@@ -2315,6 +2444,7 @@ export class InboxDO extends DurableObject<Env> {
     keepUnrecorded<string>(UNRECORDED_ERASURES_KEY, (id) => !recorded.has(id));
     keepUnrecorded<MessageReader>(UNRECORDED_READERS_KEY, ({ messageId }) => !recorded.has(messageId));
     keepUnrecorded<PolicyEntryRef>(UNRECORDED_POLICY_ENTRIES_KEY, (ref) => !recordedEntries.has(pairKey(ref)));
+    keepUnrecorded<UnrecordedAgentDeletion>(UNRECORDED_AGENT_DELETIONS_KEY, ({ messageId }) => !recorded.has(messageId));
   }
 
   /**
@@ -2349,6 +2479,7 @@ export class InboxDO extends DurableObject<Env> {
         const quarantine = yield* readQuarantineUsage;
         const [last] = yield* sql<{ delivered_at: number }>`
           SELECT delivered_at FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 1`;
+        // Never a message pending deletion: only `processed` and `ignored` ones can be deleted, and no act reaches them after.
         const [needsHuman] = yield* sql<{ count: number }>`
           SELECT count(*) AS count FROM messages WHERE state = 'delivered' AND agent_state = 'needs_human'`;
         return {
@@ -2368,7 +2499,7 @@ export class InboxDO extends DurableObject<Env> {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<MessageSummary>`
           SELECT id, subject, from_header, envelope_to, received_at, duplicate_of
-          FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 50`;
+          FROM messages WHERE ${sql.literal(VISIBLE)} ORDER BY delivery_sequence DESC LIMIT 50`;
       }),
     );
   }
@@ -2389,7 +2520,7 @@ export class InboxDO extends DurableObject<Env> {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const join = sql`messages_fts JOIN messages m ON m.delivery_sequence = messages_fts.rowid`;
-        const match = sql`messages_fts MATCH ${query.match} AND m.state = 'delivered'`;
+        const match = sql`messages_fts MATCH ${query.match} AND ${sql.literal(VISIBLE_M)}`;
         const now = Date.now();
         let page: SearchPage;
         if (query.sort === "newest") {
@@ -2426,7 +2557,7 @@ export class InboxDO extends DurableObject<Env> {
           const offset = query.offset ?? 0;
           const wanted = ranking.slice(offset, offset + query.limit);
           const rows = wanted.length === 0 ? [] : yield* selectSummaries(
-            [sql`m.state = 'delivered'`, sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
+            [sql.literal(VISIBLE_M), sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
             "ASC", wanted.length);
           const bySequence = new Map(rows.map((row) => [row.delivery_sequence, row]));
           const end = offset + wanted.length;

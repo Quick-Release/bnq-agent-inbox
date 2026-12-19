@@ -69,10 +69,13 @@ caixa, guarda-o e dá-o aos agentes de software que cria e a quem dá acesso,
 através de uma API que chamam por HTTPS. O correio de remetentes que não
 estão na lista de remetentes autorizados da caixa fica à parte, em
 quarentena, e nunca é mostrado aos agentes. Os agentes leem, pesquisam,
-etiquetam e registam decisões sobre as mensagens; não podem apagar correio
-nem enviá-lo: o serviço só recebe. O correio é apagado quando termina o
-prazo de conservação da caixa, quando a organização o apaga, ou quando a
-caixa é eliminada.
+etiquetam e registam decisões sobre as mensagens. Não podem enviar correio:
+o serviço só recebe. Só eliminam correio numa caixa em que deu a um agente
+o âmbito `delete`, e só uma mensagem marcada como tratada ou ignorada; é
+apagada 24 horas depois, e pode recuperá-la até lá. O correio é
+apagado quando termina o prazo de conservação da caixa, quando a
+organização o apaga, quando um desses agentes o elimina, ou quando a caixa
+é eliminada.
 
 ## Titulares dos dados
 
@@ -189,6 +192,7 @@ da execução seguinte.
 | Nome, descrição, etiqueta e hash do token de agentes eliminados e credenciais terminadas | 365 dias, depois anonimizados | A eliminação, revogação ou expiração |
 | Credenciais dos agentes | 90 dias por omissão, no máximo 365 dias, depois recusadas | A emissão |
 | Respostas guardadas para ações repetidas | 1 dia | A ação |
+| Uma mensagem eliminada por um agente com o âmbito `delete` (oculta aos agentes, recuperável por um proprietário ou administrador) | 24 horas, depois apagada como num apagamento por identificador | A eliminação |
 | Registo de apagamentos (só identificadores) | 60 dias | O apagamento ou a purga |
 | Qualquer ficheiro de correio guardado (uma regra de salvaguarda do armazenamento) | 760 dias | O carregamento |
 | Partes locais dos endereços | Para sempre, como marcas de exclusão, para que um endereço nunca seja dado a outra caixa | A criação |
@@ -267,7 +271,8 @@ para as pessoas em causa:
 - **Quem pode ler o correio.** Só os agentes a quem dá acesso leem uma
   caixa, cada um com a sua credencial com prazo (no máximo duas ativas ao
   mesmo tempo, revogáveis de imediato), e cada leitura de um corpo ou anexo
-  fica registada. Um acesso indica uma caixa e um âmbito (`read` ou `act`);
+  fica registada. Um acesso indica uma caixa e os seus âmbitos (`read`, `act`, e `delete` só
+  com ambos);
   nenhum alcança o correio em quarentena nem a política de remetentes. As
   falhas repetidas de autenticação a partir de um endereço IP são
   bloqueadas. Os agentes de uma organização nunca veem o correio de outra.

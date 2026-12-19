@@ -41,6 +41,7 @@ which is still open.
 | 2026-12-10 | 1.1 | Co-founders | Sources (balancing test linked), 4 (T05 and T06 added, as DPA Clause S6(f) decided), 5, 6 |
 | 2026-12-10 | 1.2 | Co-founders | 6 (M04 links the breach-notice runbook) |
 | 2026-12-16 | 1.3 | Co-founders | 4 (feed items and feed subscriptions excluded as processed for organizations, #203) |
+| 2026-12-19 | 1.4 | Co-founders | 4 (agent deletion and its records excluded as processed for organizations, ADR 0018, #217) |
 
 ## 1. Controller (responsável)
 
@@ -89,6 +90,14 @@ the [processor record](art30-processor-record.md):
   Cloudflare services. Feed hosts receive no personal data from the Provider.
   After termination, the control-audit rows of feed adds and removes (which
   hold the feed URL without its query string) are part of T06.
+- **Agent deletion** ([ADR 0018](../adr/0018-agent-deletion-scope.md)):
+  messages an organization's agents delete, held until erased 24 hours
+  later so that the organization can restore them through `restoreMessages`,
+  and the erasure ledger entries that name the deleting agent principal.
+  They are processed on the organization's instruction (it grants the
+  `delete` scope), as P2 and P4 in the processor record. After termination,
+  the control-audit rows of those erasures and of `restoreMessages` calls
+  are part of T06.
 - **The control audit, address tombstones** and the acting user's id in
   allowlist changes, **while the organization's agreement runs.** After
   termination, the tombstones and the control audit rows still within their

@@ -119,7 +119,8 @@ ADR 0010 marks still need a lawyer's or DPO's confirmation.
   and expired ones included. A
   principal has at most two live credentials. Grants join a principal and an
   active or paused inbox of the same organization: `setGrant` (`read`, or
-  `read` and `act`; it replaces any earlier scopes), `removeGrant` and
+  `read` and `act`, or both with `delete`, ADR 0018; it replaces any earlier
+  scopes), `removeGrant` and
   `listGrants` by principal or by inbox. The three listings page like
   `listInboxes` (oldest first, `limit` 1–100, default 50, with a `nextCursor`;
   a grant's cursor is its creation time and its principal and inbox ids). The numbers are config in

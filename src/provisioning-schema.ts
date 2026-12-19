@@ -160,7 +160,7 @@ export const ListCredentialsInputV1 = Schema.Struct({
   cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, keyId: KeyId })),
 });
 
-/** One or two scopes; that each appears once and `act` comes with `read` is checked by `setGrant`. */
+/** One to three scopes; that each appears once, `act` comes with `read` and `delete` with both is checked by `setGrant`. */
 export const SetGrantInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   principalId: SafeId,
@@ -234,17 +234,26 @@ export const FindMessagesInputV1 = Schema.Struct({
   cursor: Schema.optionalKey(Schema.Struct({ receivedAt: Timestamp, messageId: MessageId })),
 });
 
-/** At most this many messages per `eraseMessages` call (ADR 0010). */
+/** At most this many messages per `eraseMessages` call (ADR 0010), and per `restoreMessages` call. */
 export const ERASE_BATCH = 500;
+
+/** 1 to `ERASE_BATCH` message ids. */
+const MessageIds = Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH));
 
 export const EraseMessagesInputV1 = Schema.Union([
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
     inboxId: SafeId,
-    messageIds: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH)),
+    messageIds: MessageIds,
   }),
   Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, sender: Sender }),
 ]);
+
+export const RestoreMessagesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  messageIds: MessageIds,
+});
 
 /**
  * A raw feed URL; the rules (ADR 0016) are checked by `addFeedSubscription`.

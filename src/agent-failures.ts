@@ -133,3 +133,15 @@ export class InvalidSupersedes extends Schema.Error<InvalidSupersedes>("bnq/agen
   _tag: Schema.tag("InvalidSupersedes"),
   code: Schema.tag("invalid_supersedes"),
 }, { description: "Bad Request", httpApiStatus: 400 }) {}
+
+/**
+ * `409 invalid_state`: the message's agent state does not allow the act. An
+ * agent deletes only a finished message, `processed` or `ignored` (ADR 0018):
+ * mark it first. Carries the current state and version. Nothing changed.
+ */
+export class InvalidState extends Schema.Error<InvalidState>("bnq/agent/InvalidState")({
+  _tag: Schema.tag("InvalidState"),
+  code: Schema.tag("invalid_state"),
+  agent_state: AgentState,
+  version: Schema.Int,
+}, { description: "Conflict", httpApiStatus: 409 }) {}

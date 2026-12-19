@@ -9,6 +9,7 @@ import {
   DailyBudgetExhausted,
   IdempotencyKeyReused,
   InsufficientScope,
+  InvalidState,
   InvalidSupersedes,
   LabelLimitExceeded,
   NotFound,
@@ -18,6 +19,7 @@ import {
 import { chargePrincipal, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
+import type { GrantScopeV1 } from "./contract/provisioning.ts";
 import type { Env } from "./env.ts";
 import type { ActOutcome, PlanRefusal } from "./inbox-acts.ts";
 
@@ -70,26 +72,29 @@ export const fingerprint = async (operation: string, messageId: string, input: u
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 
+/** The scope an act needs: `act`, or `delete` for an agent deletion (which a grant holds only with `act`, ADR 0018). */
+export type ActScope = Exclude<GrantScopeV1, "read">;
+
 /**
  * What every act checks in the Worker, in order, before touching the inbox:
  * the act burst binding (counts every act request, replays and no-ops too),
- * then the grant: no read grant is `not_found`, read without act is
+ * then the grant: no read grant is `not_found`, read without `scope` is
  * `insufficient_scope`.
  */
-export const authorizeAct = (principal: AgentPrincipal, env: Env, inboxId: string) =>
+export const authorizeAct = (principal: AgentPrincipal, env: Env, inboxId: string, scope: ActScope = "act") =>
   Effect.gen(function* () {
     if (!(yield* Effect.promise(() => chargePrincipal(env.AGENT_ACT_LIMIT, principal, "act_rate")))) {
       return yield* new RateLimited({ retry_after_seconds: RETRY_AFTER_SECONDS });
     }
-    yield* requireActGrant(principal, inboxId);
+    yield* requireActGrant(principal, inboxId, scope);
   });
 
-/** The grant check alone: no read grant is `not_found`, read without act is `insufficient_scope`. */
-export const requireActGrant = (principal: AgentPrincipal, inboxId: string) =>
+/** The grant check alone: no read grant is `not_found`, read without `scope` (or without `act`) is `insufficient_scope`. */
+export const requireActGrant = (principal: AgentPrincipal, inboxId: string, scope: ActScope = "act") =>
   Effect.gen(function* () {
     const grant = principal.grants.find((candidate) => candidate.inboxId === inboxId);
     if (grant === undefined || !grant.scopes.includes("read")) return yield* new NotFound();
-    if (!grant.scopes.includes("act")) return yield* new InsufficientScope();
+    if (!grant.scopes.includes("act") || !grant.scopes.includes(scope)) return yield* new InsufficientScope();
   });
 
 /** Failures any act can return, for an operation's `E` and an endpoint's `error`. */
@@ -99,6 +104,7 @@ export const ACT_FAILURES = [NotFound, InsufficientScope, RateLimited, VersionMi
 /** The failure a mutation's refusal (`PlanRefusal`) becomes. */
 export type RefusalFailure<R extends PlanRefusal> = R extends { failure: "label_limit_exceeded" } ? LabelLimitExceeded
   : R extends { failure: "invalid_supersedes" } ? InvalidSupersedes
+  : R extends { failure: "invalid_state" } ? InvalidState
   : never;
 
 /** The inbox's outcome as the operation's success (`replayed` added) or failure. */
@@ -111,6 +117,10 @@ export const settleAct = <A extends object, R extends PlanRefusal = never>(
       return Effect.fail(new LabelLimitExceeded({ limit: outcome.limit }) as RefusalFailure<R>);
     case "invalid_supersedes":
       return Effect.fail(new InvalidSupersedes() as RefusalFailure<R>);
+    case "invalid_state":
+      return Effect.fail(
+        new InvalidState({ agent_state: outcome.current.agent_state, version: outcome.current.version }) as RefusalFailure<R>,
+      );
     case "not_found":
       return Effect.fail(new NotFound());
     case "idempotency_key_reused":

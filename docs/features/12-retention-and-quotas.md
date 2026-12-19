@@ -57,6 +57,43 @@ marked (lawyer/DPO) there need that confirmation.
 - **Still open:** spike 0008; the lawyer/DPO review of roles, transfer
   wording and audit periods; an organization-level offboarding purge.
 
+## Agent deletion (ADR 0018; implemented, not deployed)
+
+Spec [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211),
+built on `feat/agent-deletion` (PR #218). An agent with the `delete` scope
+deletes a finished message (feature 06); this is what happens to it after.
+
+- **Pending deletion.** The message keeps its row, marked with
+  `pending_deletion_at` and `pending_deletion_by` (the deleting principal).
+  It stays `delivered`, so it still counts toward the storage quota and
+  keeps its search row until it is erased; only agents stop seeing it.
+- **Erasure after 24 hours.** The per-inbox maintenance call of the `*/15`
+  run, after retention, erases messages pending longer than
+  `retentionLimits.pendingDeletionHours` (24), oldest deletion first, at most
+  `messagesPerRun` per run (`more` in the log when some are left). It uses
+  the erasure-by-ids step shared with `eraseMessages`: readers captured,
+  act-audit label names cleared, rows and everything that cascades deleted,
+  R2 content removed by the cleanup alarm, quota released in the same
+  transaction.
+- **Records.** The scheduled run then writes, in one D1 batch, one
+  erasure-ledger `message` entry per deleting principal (column
+  `principal_id`, control migration `0017`) and one control-audit row
+  (`caller` `scheduled`, method `eraseAgentDeletions`, details `{ erased,
+  readers, principals }`). Readers are kept as a count only. A failed write
+  logs `agent-deletions.record-failed`; the inbox keeps the erased ids for
+  the next run, at most one batch, and while the ledger stays unwritable
+  further due deletions stay pending.
+- **Deletion restore.** `restoreMessages` (owner or admin, never while
+  impersonating, audited with the acting user) returns pending messages to
+  agents unchanged, until the erasure has actually run, even past 24 hours
+  if it is behind. Erased, unknown and not-pending ids are `skipped`.
+  `findMessages` lists pending messages with the kind `pending_deletion`.
+- **Retention still applies.** A pending message whose retention period
+  ends first is deleted by retention; its later erasure is a no-op with no
+  ledger entry.
+- **Logs:** `agent-deletions.erased`, `agent-deletions.restored` (ADR 0011).
+- Tests: `test/agent-deletion-erasure.test.ts`, `test/provisioning-restore.test.ts`.
+
 ## Start from
 
 - Cron Triggers: https://developers.cloudflare.com/workers/configuration/cron-triggers/

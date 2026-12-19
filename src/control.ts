@@ -441,8 +441,8 @@ export const finishCatchUp = (inboxId: string, catchUpFrom: number, audit: Audit
  */
 export const maintainedInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  return yield* sql<{ id: string; retention_days: number; quota_revision: number }>`
-    SELECT id, retention_days, quota_revision FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
+  return yield* sql<{ id: string; organization_id: string; retention_days: number; quota_revision: number }>`
+    SELECT id, organization_id, retention_days, quota_revision FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
 });
 
 export const overQuotaInboxes = Effect.gen(function* () {

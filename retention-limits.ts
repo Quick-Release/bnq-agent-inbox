@@ -23,6 +23,8 @@ export const retentionLimits = {
   rowsPerRun: 1000,
   orphansPerRun: 20,
   erasureLedgerDays: 60,
+  // ADR 0018: an agent's deletion can be restored this long, then is erased.
+  pendingDeletionHours: 24,
   // ADR 0005: purged within 2 days; an alert long before that.
   purgeOverdueHours: 6,
 } satisfies RetentionLimits;

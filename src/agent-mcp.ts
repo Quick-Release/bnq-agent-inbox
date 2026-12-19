@@ -131,8 +131,8 @@ const takeHandler = (server: McpServer, method: "tools/call" | "tools/list") => 
  * Every operation is registered, act tools too, so a known act tool called
  * without an act grant answers what HTTP does (`insufficient_scope`, or
  * `not_found` without a read grant). Two wraps around the SDK's handlers:
- * - `tools/list` shows only `listed` (act tools only to a principal with an
- *   act grant somewhere);
+ * - `tools/list` shows only `listed` (act and delete tools only to a
+ *   principal with a grant of that scope somewhere);
  * - `tools/call` answers a name that is no tool at all with one fixed error:
  *   the SDK's `Tool <name> not found` would echo the caller's text.
  */
@@ -164,10 +164,10 @@ const makeHandler = (env: Env, oauth: boolean) =>
     ({ authInfo }) => {
       const principal = principalOf(authInfo);
       const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
-      const canAct = principal.grants.some((grant) => grant.scopes.includes("act"));
+      const holds = (scope: AnyAgentOperation["scope"]) => principal.grants.some((grant) => grant.scopes.includes(scope));
       const operations = oauth ? AGENT_OPERATIONS.filter(op => op.scope === "read" && dotTools.has(op.name)) : AGENT_OPERATIONS;
       for (const operation of operations) registerOperation(server, operation, principal, env, oauth);
-      const listed = operations.filter((operation) => operation.scope !== "act" || canAct);
+      const listed = operations.filter((operation) => operation.scope === "read" || holds(operation.scope));
       wrapToolHandlers(server, new Set(operations.map(({ name }) => name)), new Set(listed.map(({ name }) => name)));
       return server;
     },

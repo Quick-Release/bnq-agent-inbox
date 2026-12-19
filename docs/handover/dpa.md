@@ -476,7 +476,8 @@ Routing; checking its authentication and the inbox's sender policy; storing
 delivered mail and quarantining the rest; indexing it for search; giving the
 organization's agent principals access to it through an API, within their
 grants; recording the agents' labels, decisions and reads; deleting mail when
-its retention period ends and when the organization erases it; and, on the
+its retention period ends, when the organization erases it and when an
+agent it granted the `delete` scope deletes it; and, on the
 organization's instruction, making access copies and returning mail. The
 service sends no mail.
 
@@ -563,7 +564,8 @@ by Banquinha; the service checks their role for every change, allows the
 data-subject tools to owners and admins only, and refuses changes made while
 Banquinha support is signed in as a user. Agents authenticate with their own
 expiring credentials (at most two live at a time, revocable at once). Each
-grant names one inbox and one scope (`read` or `act`); no scope reaches
+grant names one inbox and its scopes (`read`, `act`, and `delete` only with
+both); no scope reaches
 quarantined mail or the sender policy. Repeated failed authentication from an
 IP address is blocked. Access to the Provider's Cloudflare account is limited
 to the Provider's co-founders; operator tasks use API tokens limited to the
