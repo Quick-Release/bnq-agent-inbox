@@ -20,8 +20,9 @@ project's `newsroom@`. [ADR 0018](../adr/0018-agent-deletion-scope.md)
 (opt-in `delete` scope with `read` and `act`, only `processed`/`ignored`
 messages, hidden at once and erased after 24 hours, restorable by an owner or
 admin). Spec [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211)
-is `ready-for-agent`; next: `/to-tickets` (the owner starts it). Needs the
-`contract-change` label.
+is ticketed: #213 (scope, startable now) → #214 (tracer bullet) → #215
+(erasure after 24 hours) and #216 (restore) in parallel → #217 (docs). Next:
+`/implement` (the owner starts it). #213 and #216 need the `contract-change` label.
 
 **Dot pilot (2026-12-16)** — [ADR 0014](../adr/0014-private-dot-oauth.md)
 and [runbook](../runbooks/private-dot.md). Provisioned one dedicated read-only principal
@@ -169,7 +170,7 @@ implemented (built on a branch, not merged or deployed) → shipped.
 | Agent API | 06, 07, 08, 10 | 4 ✓, 5 ✓, 7 ✓, 8 ✓, 9 ✓ | **shipped** | 2026-12-08 | [#36](https://github.com/Quick-Release/bnq-agent-inbox/issues/36) | 2026-12-08 (PR #48; deployed to test in PR #50) |
 | Operations | 12, 13, 14 | 6 ✓, 10 ✓ | **shipped** | 2026-12-08 | [#60](https://github.com/Quick-Release/bnq-agent-inbox/issues/60) | 2026-12-09 (PR #75, fixes in #76; deployed to `skeleton`; state store #64, DNS-read rotation #65, deletion check #70, alerts proof #72) |
 | Feed subscriptions | 16 (with 01, 03, 06, 12) | 11 ✓ | **implemented** (on `research/rss-feeds-as-inbox-messages`; not merged or deployed) | 2026-12-16 | [#195](https://github.com/Quick-Release/bnq-agent-inbox/issues/195) | — |
-| Agent deletion | 06, 12 | — (decided in chat) ✓ | **spec filed** | 2026-12-19 ([ADR 0018](../adr/0018-agent-deletion-scope.md)) | [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211) | — |
+| Agent deletion | 06, 12 | — (decided in chat) ✓ | **ticketed** (#213–#217) | 2026-12-19 ([ADR 0018](../adr/0018-agent-deletion-scope.md)) | [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211) | — |
 | Mail-domain listing | 01 | [mail-domain-listing.md](mail-domain-listing.md) ✓ | **deployed** (both stages, 2026-12-16) | — (owner's open questions taken as defaults, listed in the PR) | [#191](https://github.com/Quick-Release/bnq-agent-inbox/issues/191) | — (not deployed; Banquinha syncs the contract after the deploy) |
 
 The skeleton code on `main` (spike 0002) is the starting point for every unit;
@@ -547,6 +548,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-16 | Review of PR #206 (GPT 6.3 Astra, 8 findings; 7 fixed): the stored URL is re-checked before each fetch (new reason `url_refused`, contract hash and D1 0014 updated); the consumer re-reads the subscription after the fetch, so a removal mid-fetch delivers nothing; new feed objects get a cleanup record before the R2 write and dropped held items one in the same transaction; reconciliation skips held items; held items keep their fetch-time feed URL; the contract and handover now say new entries count from the first successful fetch. Not fixed: duplicate queue deliveries (bounded by seen keys and the daily cap; ADR 0016). Full suite 76 files, 1,201 tests | (this commit) |
 | 2026-12-19 | Newsletter test on the internal project's `newsroom@` inbox (production), owner-directed, official vendors only. Hisense Portugal: signed up, double opt-in confirmation delivered (`dmarc_pass`, sender on Hisense's group domain) within seconds under `any_authenticated`, confirmed; Sony press centre and Dreame stopped at CAPTCHAs (left to the owner). On the owner's instruction erased the two Hisense confirmation messages by id (`eraseMessages`: erased 2, skipped 0; one reader, the pilot reader) through a temporary probe-key caller Worker allowing only `getInbox`/`eraseMessages`, uploaded by API; Worker deleted and the 2-hour token revoked. | (this commit) |
 | 2026-12-19 | Owner decided agents may delete finished messages (agent-owned inboxes; `newsroom@` evaluates PR mail for blog posts, then deletes). Chose a 24-hour restore window and the `processed`/`ignored` guard. [ADR 0018](../adr/0018-agent-deletion-scope.md); ADR 0006 and 0010 amended; glossary gains **Agent deletion** and **Pending deletion**. Defaults taken without asking, listed in the PR: `delete` only with `read` and `act`, one id per call, an act (budget, idempotency, audit), `restoreMessages` for owner/admin, `findMessages` kind `pending_deletion`, Dot stays read-only. Spec [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211) | (this commit) |
+| 2026-12-19 | Agent deletion ticketed: five sub-issues of #211, all `ready-for-agent`. Startable now: #213 (`delete` scope; contract and a D1 migration of the grants' closed scope values). #214 (tracer bullet: delete a finished message, pending-deletion state, HTTP and MCP) is blocked by #213; #215 (erasure after 24 hours) and #216 (`restoreMessages`, `findMessages` kind) by #214; #217 (docs) by both | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 
