@@ -43,12 +43,14 @@ deploy token needs **Notifications Write** for the policies and Monitors and
 **One Monitor, `health` (2026-12-16, #205).** The account's five Monitors
 are shared by every project in it, so this one moves to a single Monitor:
 `health`, a threshold `> 0` over 45 minutes whose query sums every
-condition (ADR 0011). It is being introduced in two steps: first `health`
+condition (ADR 0011). It was introduced in two steps: first `health`
 beside `email-failures`, `ingest-trouble`, `heartbeat` and
 `provisioning-failures` (`auth-failures` deleted to make room), with the
 auth threshold at 1 (`HEALTH_AUTH_FAILURE_LIMIT`) so one request with a
-made-up credential proves it end to end; then a second PR removes the four
-and sets the threshold to 50.
+made-up credential could prove it end to end (deployed to production
+2026-12-19; the proof is #207 step 4); then a second PR removed the four and set the threshold to 50. The sections
+below on the old Monitors stay as the record of what each condition counts
+and how it was proven; `health` counts the same rows.
 
 - **A value type Monitors accept.** The summed failure term is
   `SUM(if(…, 1, 0))`, not `countIf`: `countIf(…) + if(…)` is a

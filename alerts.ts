@@ -8,7 +8,6 @@
  * Only type imports, so the tests read it without Alchemy's runtime.
  */
 import type { CustomAlertTrigger } from "@alchemy.run/cloudflare/Alerting/CustomAlert";
-import type { LogEvent } from "./src/log.ts";
 import type { StageConfig } from "./stages.ts";
 
 /**
@@ -69,10 +68,6 @@ const literal = (targets: MonitorTargets, name: keyof MonitorTargets): string =>
 /** The stage's Worker in the account: its `logs.workersLogs` rows. */
 const worker = (targets: MonitorTargets) => `accountTag = ${literal(targets, "accountTag")} AND scriptName = ${literal(targets, "scriptName")}`;
 
-/** Our log event by name (ADR 0011): `attributes['event']` (spike 0007, question 2). */
-const logEvent = (targets: MonitorTargets, event: LogEvent) =>
-  `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND attributes['event'] = '${event}'`;
-
 const INGEST_LAG_LIMIT_MS = 30 * 60 * 1000;
 
 // The conditions, as `WHERE` fragments. Two read the platform's invocation
@@ -101,17 +96,13 @@ const PROVISIONING_FAILURE =
  */
 export const ACCOUNT_MONITOR_LIMIT = 5;
 
-/** Any event at all in 15 minutes. */
-const ANY_IN_15_MINUTES: CustomAlertTrigger = { type: "threshold", operator: ">", value: perMinute(0, 15), window: "15m" };
-
 /**
- * Failed agent authentications in 15 minutes that make `health` fire. The
- * target is 50, the minimum the `auth-failures` anomaly Monitor had. It is
- * 1 while `health` runs beside the old Monitors (#205): one request with a
- * made-up credential then proves the Monitor end to end. The follow-up PR
- * that removes the old Monitors sets it to 50.
+ * Failed agent authentications in 15 minutes that make `health` fire: 50,
+ * the minimum the `auth-failures` anomaly Monitor had. It was 1 while
+ * `health` ran beside the old Monitors (#205), so one request with a
+ * made-up credential proved the Monitor end to end (#207).
  */
-export const HEALTH_AUTH_FAILURE_LIMIT = 1;
+export const HEALTH_AUTH_FAILURE_LIMIT = 50;
 
 /**
  * The rows `health` sorts, told apart by plain columns, because the SQL API
@@ -160,57 +151,12 @@ const health: Monitor = {
 };
 
 /**
- * The Monitors of ADR 0011. `health` (#205) covers what the other four do;
- * they stay until it is proven live, and the follow-up PR removes them.
- * `auth-failures` is already gone, to free the account's fifth slot for
- * `health`. Thresholds are per-minute rates from `perMinute`; an ungrouped
- * `COUNT` over an empty window reads `0` (spike 0007), so `> 0` and `<`
- * triggers both work.
+ * The Monitors of ADR 0011: `health` alone (#205, #207). It replaced
+ * `email-failures`, `ingest-trouble`, `heartbeat`, `provisioning-failures`
+ * and `auth-failures`, so the project uses one of the account's five.
+ * Thresholds are per-minute rates from `perMinute`.
  */
-export const MONITORS: ReadonlyArray<Monitor> = [
-  health,
-  {
-    key: "email-failures",
-    description:
-      "An email() invocation failed in 15 minutes (mail turned away at the edge with a retry), a rate-limit deferral included",
-    // Was an `slo` trigger (99 % over 15 m and 6 h). On 2026-12-09 Cloudflare
-    // reported an incident on that policy and then refused to create any `slo`
-    // custom alert ("invalid field: selectors"), while the same query with a
-    // threshold was accepted. A failed invocation's log has level `error`; a
-    // rate-limit deferral is one too, so a burst over the inbox limit fires
-    // this, read as "an inbox is flooded or something failed" (#93).
-    trigger: ANY_IN_15_MINUTES,
-    query: (targets) => `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND ${EMAIL_FAILURE}`,
-  },
-  {
-    key: "ingest-trouble",
-    description:
-      "Accepted mail or a feed fetch went to a dead-letter queue, or a message was stored more than 30 minutes after it was accepted",
-    // Three signals in one Monitor: the account allows 5 Monitors (first
-    // deploy, 2026-12-09). Our own events, because the queue dataset never
-    // drove a Monitor: the dead-letter consumers' `dlq.recorded` and
-    // `feed.dlq-recorded` (ADR 0016), and the lag `consume.stored` carries. A consumer that reads nothing logs neither;
-    // see feature 13, "Known limit".
-    trigger: ANY_IN_15_MINUTES,
-    query: (targets) =>
-      `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND (${DEAD_LETTER} OR ${LATE_STORE})`,
-  },
-  {
-    key: "heartbeat",
-    description: "No scheduled run completed in 45 minutes (the cron runs every 15)",
-    trigger: { type: "threshold", operator: "<", value: perMinute(1, 45), window: "45m" },
-    query: (targets) => logEvent(targets, "scheduled.completed"),
-  },
-  {
-    key: "provisioning-failures",
-    description: "A provisioning call failed, even one that never reached our code (#57)",
-    // The invocation logs name the entrypoint, so Durable Object calls (whose
-    // client aborts are routine) are not counted. Any outcome but `ok`
-    // counts, a caller's cancel included.
-    trigger: ANY_IN_15_MINUTES,
-    query: (targets) => `SELECT COUNT(*) AS value FROM logs.workersLogs WHERE ${worker(targets)} AND ${PROVISIONING_FAILURE}`,
-  },
-];
+export const MONITORS: ReadonlyArray<Monitor> = [health];
 
 /** The Monitors a stage deploys: all of them with `monitors` on, none otherwise. */
 export const stageMonitors = (config: Pick<StageConfig, "monitors">): ReadonlyArray<Monitor> => (config.monitors ? MONITORS : []);

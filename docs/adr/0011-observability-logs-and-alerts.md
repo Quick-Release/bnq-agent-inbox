@@ -135,6 +135,8 @@ datasets for invocations, queues and Durable Objects.
     (feature 13 has the triage query). It replaces the five in two deploys:
     `auth-failures` is deleted first to free a slot, `health` runs beside
     the other four until it is proven live, then a second PR removes them.
+    Done: `health` deployed to production on 2026-12-19 (#207), and the
+    four removed with the auth threshold set to 50 (amended 2026-12-19).
 - **Every Monitor reads Workers Logs (`logs.workersLogs`).** Amended (#72,
   2026-12-09). The first design preferred platform datasets to our own
   events, so that failures outside our code would be seen too: the `email()` and

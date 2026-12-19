@@ -21,7 +21,7 @@ on or off, never an agent. On `skeleton`, anyone may, for a rehearsal.
 
 ## While the hold is on
 
-- **`email-failures` fires.** Each held mail is a failed `email()`
+- **`health` fires.** Each held mail is a failed `email()`
   invocation, so the Monitor counts it. This is expected; the Monitor's query
   is not changed for it. Tell held mail from real failures by the log event:
   a held mail logs `email.held` (warn) with the inbox id when the recipient
