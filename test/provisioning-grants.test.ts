@@ -65,13 +65,42 @@ describe("grants", () => {
     const inboxId = await newInbox(org);
     expect(await org.setGrant(principalId, inboxId, ["act"])).toEqual(failure("invalid_input", "act requires read"));
     expect(await org.setGrant(principalId, inboxId, ["read", "read"])).toEqual(failure("invalid_input", "each scope may appear once"));
+    expect(await org.setGrant(principalId, inboxId, ["read", "act", "read"])).toEqual(failure("invalid_input", "each scope may appear once"));
     expect(await org.setGrant(principalId, inboxId, [])).toEqual(invalidInput);
-    for (const scopes of [["write"], ["read", "act", "read"]]) {
+    for (const scopes of [["write"], ["read", "act", "delete", "read"]]) {
       expect(await env.PROVISIONING.setGrant(contextFor(org.organizationId), { schemaVersion: 1, principalId, inboxId, scopes } as never))
         .toEqual(invalidInput);
     }
     expect(await grantRows("principal_id", principalId)).toEqual([]);
-    expect((await auditRows(org.organizationId, "setGrant")).map((row) => row.outcome)).toEqual(Array(5).fill("invalid_input"));
+    expect((await auditRows(org.organizationId, "setGrant")).map((row) => row.outcome)).toEqual(Array(6).fill("invalid_input"));
+  });
+
+  it("sets and lists delete only together with read and act (ADR 0018)", async () => {
+    const org = freshOrganization();
+    const principalId = await newPrincipal(org);
+    const inboxId = await newInbox(org);
+    const deleteNeeds = failure("invalid_input", "delete requires read and act");
+    for (const scopes of [["delete"], ["read", "delete"], ["act", "delete"], ["delete", "read"]] as const) {
+      expect(await org.setGrant(principalId, inboxId, scopes)).toEqual(deleteNeeds);
+    }
+    expect(await org.setGrant(principalId, inboxId, ["read", "delete", "delete"])).toEqual(failure("invalid_input", "each scope may appear once"));
+    expect(await grantRows("principal_id", principalId)).toEqual([]);
+
+    // Order in the input does not matter; the answer lists read, act, delete.
+    const granted = ok(await org.setGrant(principalId, inboxId, ["delete", "read", "act"])).grant;
+    expect(granted).toEqual({ principalId, inboxId, scopes: ["read", "act", "delete"], createdAt: expect.any(Number), updatedAt: granted.createdAt });
+    expect(await grantRows("principal_id", principalId)).toEqual([{ principal_id: principalId, inbox_id: inboxId, scopes: "read act delete" }]);
+    expect(await org.listGrants({ principalId })).toEqual({ ok: true, grants: [granted], nextCursor: null });
+    expect(await org.listGrants({ inboxId })).toEqual({ ok: true, grants: [granted], nextCursor: null });
+
+    // Narrowing takes delete away again.
+    const narrowed = ok(await org.setGrant(principalId, inboxId, ["read", "act"])).grant;
+    expect(narrowed.scopes).toEqual(["read", "act"]);
+    const target = { target_type: "grant", target_id: `${principalId}/${inboxId}`, outcome: "ok" };
+    expect((await auditRows(org.organizationId, "setGrant")).filter((row) => row.outcome === "ok")).toEqual([
+      { ...target, details: JSON.stringify({ principalId, inboxId, previousScopes: null, scopes: ["read", "act", "delete"] }) },
+      { ...target, details: JSON.stringify({ principalId, inboxId, previousScopes: ["read", "act", "delete"], scopes: ["read", "act"] }) },
+    ]);
   });
 
   it("answers not_found when the principal and the inbox are of different organizations", async () => {

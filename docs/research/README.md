@@ -21,8 +21,9 @@ project's `newsroom@`. [ADR 0018](../adr/0018-agent-deletion-scope.md)
 messages, hidden at once and erased after 24 hours, restorable by an owner or
 admin). Spec [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211)
 is ticketed: #213 (scope, startable now) → #214 (tracer bullet) → #215
-(erasure after 24 hours) and #216 (restore) in parallel → #217 (docs). Next:
-`/implement` (the owner starts it). #213 and #216 need the `contract-change` label.
+(erasure after 24 hours) and #216 (restore) in parallel → #217 (docs). #213
+is built on the integration branch `feat/agent-deletion` (draft PR #218). Next:
+#214. #218 needs the `contract-change` label (#213 and #216 change the contract).
 
 **Dot pilot (2026-12-16)** — [ADR 0014](../adr/0014-private-dot-oauth.md)
 and [runbook](../runbooks/private-dot.md). Provisioned one dedicated read-only principal
@@ -549,6 +550,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-19 | Newsletter test on the internal project's `newsroom@` inbox (production), owner-directed, official vendors only. Hisense Portugal: signed up, double opt-in confirmation delivered (`dmarc_pass`, sender on Hisense's group domain) within seconds under `any_authenticated`, confirmed; Sony press centre and Dreame stopped at CAPTCHAs (left to the owner). On the owner's instruction erased the two Hisense confirmation messages by id (`eraseMessages`: erased 2, skipped 0; one reader, the pilot reader) through a temporary probe-key caller Worker allowing only `getInbox`/`eraseMessages`, uploaded by API; Worker deleted and the 2-hour token revoked. | (this commit) |
 | 2026-12-19 | Owner decided agents may delete finished messages (agent-owned inboxes; `newsroom@` evaluates PR mail for blog posts, then deletes). Chose a 24-hour restore window and the `processed`/`ignored` guard. [ADR 0018](../adr/0018-agent-deletion-scope.md); ADR 0006 and 0010 amended; glossary gains **Agent deletion** and **Pending deletion**. Defaults taken without asking, listed in the PR: `delete` only with `read` and `act`, one id per call, an act (budget, idempotency, audit), `restoreMessages` for owner/admin, `findMessages` kind `pending_deletion`, Dot stays read-only. Spec [#211](https://github.com/Quick-Release/bnq-agent-inbox/issues/211) | (this commit) |
 | 2026-12-19 | Agent deletion ticketed: five sub-issues of #211, all `ready-for-agent`. Startable now: #213 (`delete` scope; contract and a D1 migration of the grants' closed scope values). #214 (tracer bullet: delete a finished message, pending-deletion state, HTTP and MCP) is blocked by #213; #215 (erasure after 24 hours) and #216 (`restoreMessages`, `findMessages` kind) by #214; #217 (docs) by both | (this commit) |
+| 2026-12-19 | #213 (the `delete` grant scope) built on `feat/agent-deletion` (draft PR #218): `GRANT_SCOPES` gains `delete` (contract hash `64f1aa89…`, needs `contract-change`); `setGrant` takes it only with `read` and `act` (`invalid_input` "delete requires read and act"); stored value `read act delete`; control migration 0016 rebuilds `grants` to widen its CHECK (a child table, nothing references it, rows kept; `test/grant-scopes-migration.test.ts`); `listGrants`, `GET /v1/inboxes` and MCP `list_inboxes` show it. Nothing can be deleted yet. Next: #214 | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

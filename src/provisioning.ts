@@ -1027,6 +1027,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       note.details = { principalId, inboxId, scopes: input.scopes };
       const scopes = new Set(input.scopes);
       if (scopes.size !== input.scopes.length) return fail("invalid_input", "each scope may appear once");
+      if (scopes.has("delete") && !(scopes.has("read") && scopes.has("act"))) return fail("invalid_input", "delete requires read and act");
       if (scopes.has("act") && !scopes.has("read")) return fail("invalid_input", "act requires read");
       const stored = Grants.storedScopes(scopes);
 

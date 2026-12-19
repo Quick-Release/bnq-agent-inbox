@@ -226,13 +226,18 @@ export interface ListCredentialsInputV1 {
   readonly cursor?: CredentialCursorV1;
 }
 
-export const GRANT_SCOPES = ["read", "act"] as const;
-/** `read`: list, search and read mail. `act`: change state, labels, decisions; needs `read` too (ADR 0006). */
+export const GRANT_SCOPES = ["read", "act", "delete"] as const;
+/**
+ * `read`: list, search and read mail. `act`: change state, labels, decisions;
+ * needs `read` too (ADR 0006). `delete`: delete finished messages (agent
+ * deletion); needs both `read` and `act` (ADR 0018).
+ */
 export type GrantScopeV1 = (typeof GRANT_SCOPES)[number];
 
 /**
- * Sets the principal's scopes on the inbox, replacing any it had: `["read"]`
- * or `["read", "act"]`, each scope once. `act` alone is `invalid_input`.
+ * Sets the principal's scopes on the inbox, replacing any it had: `["read"]`,
+ * `["read", "act"]` or `["read", "act", "delete"]`, in any order, each scope
+ * once. `act` without `read`, or `delete` without both, is `invalid_input`.
  */
 export interface SetGrantInputV1 {
   readonly schemaVersion: 1;
@@ -569,7 +574,7 @@ export interface CredentialListV1 {
   readonly nextCursor: CredentialCursorV1 | null;
 }
 
-/** One principal's scopes on one inbox, `read` first. */
+/** One principal's scopes on one inbox, in `read`, `act`, `delete` order. */
 export interface GrantV1 {
   readonly principalId: string;
   readonly inboxId: string;
