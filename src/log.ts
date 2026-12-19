@@ -243,6 +243,8 @@ export interface LogEvents {
   /** A client IP went over the failed-authentication limit; the IP itself is not logged. */
   "agent_auth_blocked": Warn<{ readonly retryAfterSeconds: number }>;
   "agent_refused": Warn<{ readonly principalId: string; readonly kind: AgentRefusalKind }>;
+  /** An agent deleted a finished message (ADR 0018): ids only. Logged once, when it became pending deletion. */
+  "agent_message_deleted": Info<InboxField & { readonly messageId: string; readonly principalId: string; readonly keyId: string }>;
   /** A defect the agent API answered with a server error. */
   "api.defect": Caught<{ readonly surface: "http" | "mcp" }>;
   /** The MCP transport's own errors; their messages can quote the request, so only the name. */

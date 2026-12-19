@@ -284,6 +284,7 @@ export const ACT_OUTCOMES = [
   "daily_budget_exhausted",
   "label_limit_exceeded",
   "invalid_supersedes",
+  "invalid_state",
 ] as const;
 /** What became of one agent act: `applied` changed the message; every other outcome changed nothing. */
 export type ActOutcomeV1 = (typeof ACT_OUTCOMES)[number];
@@ -608,6 +609,11 @@ export interface LabelDetailsV1 {
   readonly labelsRemoved: ReadonlyArray<string>;
 }
 
+/** The message state an agent deleted a message in (`processed` or `ignored`, ADR 0018). */
+export interface DeleteMessageDetailsV1 {
+  readonly state: AgentStateV1;
+}
+
 /** A decision's ids and its edits; never its summary or data (ADR 0009). */
 export interface DecisionDetailsV1 extends LabelDetailsV1 {
   readonly decisionId: string;
@@ -636,6 +642,7 @@ export type InboxActivityV1 = InboxActivityFieldsV1 & (
   | { readonly operation: "set_state"; readonly details: SetStateDetailsV1 | null }
   | { readonly operation: "labels"; readonly details: LabelDetailsV1 | null }
   | { readonly operation: "record_decision"; readonly details: DecisionDetailsV1 | null }
+  | { readonly operation: "delete_message"; readonly details: DeleteMessageDetailsV1 | null }
 );
 
 export interface InboxActivityPageV1 {

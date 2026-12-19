@@ -9,7 +9,7 @@ import { callTool, type Lane, readRpc } from "./mcp-test-helpers.ts";
 
 export { SENDER } from "./agent-mail-helpers.ts";
 
-export type Scopes = ReadonlyArray<"read" | "act">;
+export type Scopes = ReadonlyArray<"read" | "act" | "delete">;
 
 /** An inbox delivering mail from `SENDER`, one delivered message, and a principal with `scopes` on the inbox. */
 export const actableInbox = async (scopes: Scopes = ["read", "act"]) => {
@@ -163,3 +163,42 @@ export const historyHttp = (token: string, inboxId: string, messageId: string, q
   const search = new URLSearchParams(query).toString();
   return getHttp(token, `/v1/inboxes/${inboxId}/messages/${messageId}/decisions${search === "" ? "" : `?${search}`}`);
 };
+
+export interface DeleteCall {
+  readonly token: string;
+  readonly inboxId: string;
+  readonly messageId: string;
+  /** Sent as `expected_version`; `undefined` sends none. */
+  readonly expectedVersion?: number;
+  /** The `Idempotency-Key` header as sent; `null` sends none. Default: a fresh UUID. */
+  readonly key?: string | null;
+}
+
+/** `DELETE /v1/inboxes/:inboxId/messages/:messageId?expected_version=…` (agent deletion, ADR 0018). */
+export const deleteRequest = (call: DeleteCall) =>
+  new Request(
+    `https://${HOST}/v1/inboxes/${call.inboxId}/messages/${call.messageId}` +
+      (call.expectedVersion === undefined ? "" : `?expected_version=${call.expectedVersion}`),
+    {
+      method: "DELETE",
+      headers: {
+        authorization: `Bearer ${call.token}`,
+        "cf-connecting-ip": freshIp(),
+        ...(call.key === null ? {} : { "idempotency-key": call.key ?? crypto.randomUUID() }),
+      },
+    },
+  );
+
+/** `DELETE …/messages/:messageId` through the Worker's `fetch`. */
+export const deleteHttp = (call: DeleteCall) => exports.default.fetch(deleteRequest(call));
+
+/** The MCP `delete_message` call; `key` is the decoded `idempotencyKey` (default a fresh UUID). */
+export const deleteMcpRequest = (call: Omit<DeleteCall, "key"> & { readonly key?: string; readonly lane?: Lane }) =>
+  callTool("delete_message", {
+    inboxId: call.inboxId,
+    messageId: call.messageId,
+    ...(call.expectedVersion === undefined ? {} : { expectedVersion: call.expectedVersion }),
+    idempotencyKey: call.key ?? crypto.randomUUID(),
+  }, { token: call.token, lane: call.lane ?? "modern" });
+
+export const deleteMcp = (call: Parameters<typeof deleteMcpRequest>[0]) => exports.default.fetch(deleteMcpRequest(call));

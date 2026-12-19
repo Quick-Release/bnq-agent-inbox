@@ -23,23 +23,27 @@ import type { TextSource } from "./parse.ts";
 import {
   createActTables,
   decisionMutation,
+  deleteMessageMutation,
   labelsMutation,
   pruneActBudget,
   readDecisions,
   readLabels,
   runAct,
   setStateMutation,
+  widenActAuditOutcomes,
   type ActOutcome,
   type ActRequest,
   type DecisionBody,
   type DecisionInput,
+  type DecisionRefusal,
+  type DeletedMessageBody,
+  type InvalidStateRefusal,
   type DecisionRecord,
   type LabelEdit,
   type LabelLimitRefusal,
   type LabelRecord,
   type MessageLabelsBody,
   type MessageStateBody,
-  type PlanRefusal,
 } from "./inbox-acts.ts";
 import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
@@ -353,7 +357,30 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     )`;
     yield* sql`CREATE INDEX feed_held_items_order ON feed_held_items(subscription_id, seq)`;
   }),
+  // Agent deletion (ADR 0018): a delivered message an agent deleted is pending deletion, with who deleted it and
+  // when, until the maintenance call erases it (#215) or an owner restores it (#216). A marker beside `state`, not a
+  // third state: widening `state`'s CHECK means rebuilding `messages`, whose drop would cascade to its attachments,
+  // labels and decisions. So the row stays `delivered` for the usage counters (it keeps counting toward the storage
+  // quota), the retention floor and the search index; every agent read path filters on `VISIBLE` instead.
+  "5_agent_deletion": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN pending_deletion_at INTEGER CHECK (pending_deletion_at IS NULL OR state = 'delivered')`;
+    // The deleting principal; set exactly when `pending_deletion_at` is.
+    yield* sql`ALTER TABLE messages ADD COLUMN pending_deletion_by TEXT
+      CHECK ((pending_deletion_by IS NULL) = (pending_deletion_at IS NULL))`;
+    // The erasure 24 hours after deletion (#215) reads the oldest first.
+    yield* sql`CREATE INDEX messages_pending_deletion ON messages(pending_deletion_at, id) WHERE pending_deletion_at IS NOT NULL`;
+    yield* widenActAuditOutcomes;
+  }),
 };
+
+/**
+ * The condition every agent read path puts on `messages` (aliased `m` where
+ * the query joins): delivered and not pending deletion (ADR 0018). Keeps
+ * `state = 'delivered'` literally, so the partial indexes still apply.
+ */
+const VISIBLE = "state = 'delivered' AND pending_deletion_at IS NULL";
+const VISIBLE_M = "m.state = 'delivered' AND m.pending_deletion_at IS NULL";
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
 const latestMigration = (): number =>
@@ -1269,7 +1296,7 @@ const readDeliveryCounter = Effect.gen(function* () {
 /**
  * Agent summaries (`DeliveredSummary`) of the messages matching
  * `conditions`, in delivery (or version) order. The conditions must include
- * `m.state = 'delivered'` literally for the partial indexes to apply.
+ * `VISIBLE_M` (which holds `m.state = 'delivered'` literally, for the partial indexes).
  */
 const selectSummaries = Effect.fnUntraced(function* (
   conditions: ReadonlyArray<Statement.Fragment>, order: "ASC" | "DESC", limit: number,
@@ -1285,7 +1312,7 @@ const selectSummaries = Effect.fnUntraced(function* (
 /** The attachment at `index` of a delivered message (never of a quarantined one), with its storage key. */
 const deliveredAttachment = Effect.fnUntraced(function* (messageId: string, index: number) {
   const sql = yield* SqlClient.SqlClient;
-  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+  const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND ${sql.literal(VISIBLE)}`;
   if (!visible) return null;
   return (yield* readAttachments(messageId)).find((attachment) => attachment.attachment_index === index) ?? null;
 });
@@ -2009,7 +2036,7 @@ export class InboxDO extends DurableObject<Env> {
                  raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
                  auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version,
                  source, feed_subscription_id, feed_url, feed_item_url, feed_author, feed_enclosures
-          FROM messages WHERE id = ${id} AND state = 'delivered'`;
+          FROM messages WHERE id = ${id} AND ${sql.literal(VISIBLE)}`;
         if (!row) return null;
         const { feed_subscription_id, feed_url, feed_item_url, ...fields } = row;
         const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
@@ -2040,7 +2067,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const conditions = [sql`m.state = 'delivered'`];
+        const conditions = [sql.literal(VISIBLE_M)];
         if (query.beforeSequence !== undefined) conditions.push(sql`m.delivery_sequence < ${query.beforeSequence}`);
         if (query.agentState !== undefined) conditions.push(sql`m.agent_state = ${query.agentState}`);
         if (query.authorMailbox !== undefined) conditions.push(sql`m.author_mailbox = ${query.authorMailbox}`);
@@ -2086,7 +2113,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const conditions = [sql`m.state = 'delivered'`, sql`m.delivery_sequence > ${query.afterSequence}`];
+        const conditions = [sql.literal(VISIBLE_M), sql`m.delivery_sequence > ${query.afterSequence}`];
         if (query.source !== undefined) conditions.push(sql`m.source = ${query.source}`);
         const rows = yield* selectSummaries(conditions, "ASC", query.limit + 1);
         const counter = yield* readDeliveryCounter;
@@ -2194,11 +2221,27 @@ export class InboxDO extends DurableObject<Env> {
    * Appends a decision to a delivered message, with its state and label
    * edits: one act through the pipeline, in one transaction.
    */
-  recordDecision(request: ActRequest, input: DecisionInput): Promise<ActOutcome<DecisionBody, PlanRefusal>> {
+  recordDecision(request: ActRequest, input: DecisionInput): Promise<ActOutcome<DecisionBody, DecisionRefusal>> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(runAct(request, decisionMutation(request.messageId, input, request)));
     }));
+  }
+
+  /**
+   * Agent deletion (ADR 0018): marks a finished message pending deletion, one
+   * act through the pipeline, in one transaction. Logs the deletion once it
+   * is committed; a replay or a repeated deletion logs nothing.
+   */
+  async deleteMessage(request: ActRequest, inboxId: string): Promise<ActOutcome<DeletedMessageBody, InvalidStateRefusal>> {
+    const outcome = await this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(runAct(request, deleteMessageMutation(request.messageId, request)));
+    }));
+    if (outcome.ok && outcome.applied) {
+      log("info", "agent_message_deleted", { inboxId, messageId: request.messageId, principalId: request.principalId, keyId: request.keyId });
+    }
+    return outcome;
   }
 
   /**
@@ -2210,7 +2253,7 @@ export class InboxDO extends DurableObject<Env> {
     return this.#run(Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
-        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND state = 'delivered'`;
+        const [visible] = yield* sql`SELECT 1 FROM messages WHERE id = ${messageId} AND ${sql.literal(VISIBLE)}`;
         if (visible === undefined) return null;
         const rows = yield* readDecisions(messageId, page.afterVersion, page.limit + 1);
         yield* countRead(reader, Date.now());
@@ -2349,6 +2392,7 @@ export class InboxDO extends DurableObject<Env> {
         const quarantine = yield* readQuarantineUsage;
         const [last] = yield* sql<{ delivered_at: number }>`
           SELECT delivered_at FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 1`;
+        // Never a message pending deletion: only `processed` and `ignored` ones can be deleted, and no act reaches them after.
         const [needsHuman] = yield* sql<{ count: number }>`
           SELECT count(*) AS count FROM messages WHERE state = 'delivered' AND agent_state = 'needs_human'`;
         return {
@@ -2368,7 +2412,7 @@ export class InboxDO extends DurableObject<Env> {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<MessageSummary>`
           SELECT id, subject, from_header, envelope_to, received_at, duplicate_of
-          FROM messages WHERE state = 'delivered' ORDER BY delivery_sequence DESC LIMIT 50`;
+          FROM messages WHERE ${sql.literal(VISIBLE)} ORDER BY delivery_sequence DESC LIMIT 50`;
       }),
     );
   }
@@ -2389,7 +2433,7 @@ export class InboxDO extends DurableObject<Env> {
       const sql = yield* SqlClient.SqlClient;
       return yield* sql.withTransaction(Effect.gen(function* () {
         const join = sql`messages_fts JOIN messages m ON m.delivery_sequence = messages_fts.rowid`;
-        const match = sql`messages_fts MATCH ${query.match} AND m.state = 'delivered'`;
+        const match = sql`messages_fts MATCH ${query.match} AND ${sql.literal(VISIBLE_M)}`;
         const now = Date.now();
         let page: SearchPage;
         if (query.sort === "newest") {
@@ -2426,7 +2470,7 @@ export class InboxDO extends DurableObject<Env> {
           const offset = query.offset ?? 0;
           const wanted = ranking.slice(offset, offset + query.limit);
           const rows = wanted.length === 0 ? [] : yield* selectSummaries(
-            [sql`m.state = 'delivered'`, sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
+            [sql.literal(VISIBLE_M), sql`m.delivery_sequence IN (SELECT value FROM json_each(${JSON.stringify(wanted)}))`],
             "ASC", wanted.length);
           const bySequence = new Map(rows.map((row) => [row.delivery_sequence, row]));
           const end = offset + wanted.length;

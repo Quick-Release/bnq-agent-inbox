@@ -12,7 +12,7 @@
  */
 import { Effect, Option, Schema } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { type ActFailures, authorizeAct, fingerprint, IdempotencyKey, settleAct } from "./agent-acts.ts";
+import { type ActFailures, type ActScope, authorizeAct, fingerprint, IdempotencyKey, settleAct } from "./agent-acts.ts";
 import {
   encodeCursor,
   MAX_CURSOR_LENGTH,
@@ -21,7 +21,7 @@ import {
   type CursorFilters,
   type CursorScope,
 } from "./agent-cursor.ts";
-import { BadCursor, type InvalidSupersedes, type LabelLimitExceeded, NotFound } from "./agent-failures.ts";
+import { BadCursor, type InvalidState, type InvalidSupersedes, type LabelLimitExceeded, NotFound } from "./agent-failures.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
 import { FEED_SUBSCRIPTION_STATUSES, GRANT_SCOPES } from "./contract/provisioning.ts";
 import { ControlLayer } from "./control.ts";
@@ -33,6 +33,9 @@ import {
   type ActRequest,
   type DecisionBody,
   type DecisionInput,
+  type DecisionRefusal,
+  type DeletedMessageBody,
+  type InvalidStateRefusal,
   type LabelEdit,
   type LabelLimitRefusal,
   MAX_DATA_BYTES,
@@ -101,10 +104,11 @@ export interface AgentOperation<I extends Schema.Decoder<unknown>, O extends Sch
   /** Static: the same for every principal and inbox; never per-inbox text. */
   readonly description: string;
   /**
-   * `read`: MCP charges the read binding once per POST at the gate. `act`:
-   * listed by MCP only to a principal with an act grant somewhere (callable
-   * by any, answering `insufficient_scope` or `not_found` as HTTP does), and
-   * charged to the act binding inside the operation.
+   * `read`: MCP charges the read binding once per POST at the gate. `act`
+   * and `delete`: listed by MCP only to a principal with a grant of that
+   * scope somewhere (callable by any, answering `insufficient_scope` or
+   * `not_found` as HTTP does), and charged to the act binding inside the
+   * operation.
    */
   readonly scope: GrantScope;
   readonly input: I;
@@ -715,9 +719,10 @@ const submitAct = <A extends object, R extends PlanRefusal = never>(
   operation: string,
   normalised: unknown,
   call: (inbox: ReturnType<typeof inboxStub>, request: ActRequest) => Promise<unknown>,
+  scope: ActScope = "act",
 ) =>
   Effect.gen(function* () {
-    yield* authorizeAct(principal, env, target.inboxId);
+    yield* authorizeAct(principal, env, target.inboxId, scope);
     const request: ActRequest = {
       principalId: principal.principalId,
       keyId: principal.keyId,
@@ -973,7 +978,7 @@ export const recordDecision: AgentOperation<
         labels: decision.labels,
         expected_version: input.expectedVersion ?? null,
       };
-      const settled = yield* submitAct<DecisionBody, PlanRefusal>(ctx, input, "record_decision", normalised,
+      const settled = yield* submitAct<DecisionBody, DecisionRefusal>(ctx, input, "record_decision", normalised,
         (inbox, request) => inbox.recordDecision(request, decision));
       return {
         decision: toAgentDecision(settled.decision),
@@ -1028,6 +1033,54 @@ export const listDecisions: AgentOperation<typeof ListDecisionsInput, typeof Lis
     }),
 };
 
+// ---------------------------------------------------------------------------
+// Agent deletion (ADR 0018)
+
+/** MCP annotations of a deletion: destructive, though a retry under its key (or of a deleted id) changes nothing more. */
+export const DELETE_ANNOTATIONS: OperationAnnotations = { ...ACT_ANNOTATIONS, destructiveHint: true };
+
+export const DeleteMessageInput = Schema.Struct({
+  inboxId: InboxId,
+  messageId: MessageId,
+  /** The version the agent last read; required. A different current version is `version_mismatch`. */
+  expectedVersion: ExpectedVersion,
+  idempotencyKey: IdempotencyKey,
+});
+
+export const DeleteMessageOutput = Schema.Struct({
+  id: Schema.String,
+  /** The state the message was deleted in: `processed` or `ignored`. */
+  agent_state: AgentState,
+  /** The version the deletion took. */
+  version: Schema.Int,
+  /** When the message was deleted (ISO 8601); a repeated deletion reports the first. */
+  deleted_at: Schema.String,
+  /** The principal that deleted it. */
+  deleted_by: Schema.String,
+  /** True when this is the stored answer to an earlier request with the same idempotency key. */
+  replayed: Schema.Boolean,
+});
+
+export const deleteMessage: AgentOperation<typeof DeleteMessageInput, typeof DeleteMessageOutput, ActFailures | InvalidState> = {
+  name: "delete_message",
+  description: "Delete one finished message of an inbox: its shared state must be `processed` or `ignored` (otherwise " +
+    "`invalid_state`; record your outcome first), and `expectedVersion` must be the `version` you last read (otherwise " +
+    "`version_mismatch`). The message leaves every list, feed, search and read at once, for every agent; it is erased " +
+    "later. Deleting a message that is already deleted changes nothing. Send a fresh `idempotencyKey` (a UUID) per " +
+    "deletion and reuse it only to retry; a retry within 24 hours returns the stored result with `replayed: true`. Costs " +
+    "one daily act. Needs the delete scope on the inbox.",
+  scope: "delete",
+  input: DeleteMessageInput,
+  output: DeleteMessageOutput,
+  annotations: DELETE_ANNOTATIONS,
+  run: (input, ctx) =>
+    Effect.gen(function* () {
+      const settled = yield* submitAct<DeletedMessageBody, InvalidStateRefusal>(ctx, input, "delete_message",
+        { expected_version: input.expectedVersion }, (inbox, request) => inbox.deleteMessage(request, input.inboxId), "delete");
+      return { ...settled, deleted_at: new Date(settled.deleted_at).toISOString() };
+    }),
+};
+
 /** Every operation, in MCP registration order (fixed, as the MCP spec asks). */
 export const AGENT_OPERATIONS: ReadonlyArray<AnyAgentOperation> = [
   listInboxes,
@@ -1043,4 +1096,5 @@ export const AGENT_OPERATIONS: ReadonlyArray<AnyAgentOperation> = [
   addLabels,
   removeLabels,
   recordDecision,
+  deleteMessage,
 ];

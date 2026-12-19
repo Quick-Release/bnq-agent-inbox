@@ -22,7 +22,7 @@ type FreeText<T, Prefix extends string = ""> = T extends unknown ? {
 describe("the closed union of log events", () => {
   it("allows free text only in ids, codes and an error's name and message", () => {
     expectTypeOf<FreeText<AllFields>>().toEqualTypeOf<
-      | "inboxId" | "subscriptionId" | "r2Key" | "id" | "duplicateOf" | "principalId" | "keyId" | "prefix"
+      | "inboxId" | "subscriptionId" | "r2Key" | "id" | "duplicateOf" | "principalId" | "keyId" | "prefix" | "messageId"
       | "unparsed" | "outcome" | "name"
       | "error.name" | "error.message"
     >();

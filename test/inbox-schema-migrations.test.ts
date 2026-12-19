@@ -32,9 +32,14 @@ const tablesOf = (inboxId: string) =>
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
     ).toArray().map(({ name }) => name));
 
-/** An inbox created on the pre-feeds schema, holding one message with a state change, a label and a decision. */
-const inboxOnPreFeedsSchema = () => onPreFeedsSchema(async () => {
-  const setup = await actableInbox();
+/**
+ * An inbox created on the pre-feeds schema, holding one message with a state
+ * change, a label and a decision. The inbox and its mail are written on that
+ * schema; the acts come after (their first one migrates it), as act code
+ * reads columns of later migrations (agent deletion, ADR 0018).
+ */
+const inboxOnPreFeedsSchema = async () => {
+  const setup = await onPreFeedsSchema(() => actableInbox());
   const { token } = setup.actor;
   expect((await setStateHttp({ token, inboxId: setup.inbox.id, messageId: setup.messageId, state: "needs_human" })).status).toBe(200);
   expect((await decisionHttp({
@@ -42,7 +47,7 @@ const inboxOnPreFeedsSchema = () => onPreFeedsSchema(async () => {
     body: { summary: "Booked invoice 42.", labels: { add: ["booked"] } },
   })).status).toBe(201);
   return setup;
-});
+};
 
 type OldSchemaInbox = Awaited<ReturnType<typeof inboxOnPreFeedsSchema>>;
 

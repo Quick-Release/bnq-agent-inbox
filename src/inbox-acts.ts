@@ -6,11 +6,13 @@
  * (spike 0006, question 5):
  *
  * 1. sweep at most `SWEEP_BATCH` expired idempotency keys and old budget rows;
- * 2. the message must be delivered (`not_found`, whatever the key stood for);
+ * 2. the message must be delivered and, unless the mutation is a deletion,
+ *    not pending deletion (`not_found`, whatever the key stood for);
  * 3. idempotency lookup by (principal, key): a different fingerprint is
  *    `idempotency_key_reused`; the same one replays the stored success. Then
  *    the message must match `expectedVersion` when given (`version_mismatch`,
- *    with the current state and version);
+ *    with the current state and version), unless it is already pending
+ *    deletion: deleting it again is a no-op whatever the version;
  * 4. the operation's `ActMutation` plans the change. No change (a no-op)
  *    succeeds at the current version and spends no daily unit;
  * 5. an effective change checks the exact daily budget per (principal, inbox,
@@ -130,6 +132,35 @@ export const createActTables = Effect.gen(function* () {
     BEGIN SELECT RAISE(ABORT, 'decisions are append-only'); END`;
 });
 
+/**
+ * Rebuilds `act_audit` with `invalid_state` among its outcomes (ADR 0018), for
+ * the inbox's `5_agent_deletion` migration: a CHECK cannot be widened in
+ * place. Nothing references the table, so a copy keeps every row and id.
+ */
+export const widenActAuditOutcomes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE act_audit RENAME TO act_audit_before_deletion`;
+  yield* sql`CREATE TABLE act_audit (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    principal_id TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    -- NULL when no delivered message matched: the caller's text never lands here.
+    message_id TEXT,
+    outcome TEXT NOT NULL CHECK (outcome IN
+      ('applied', 'no_op', 'replayed', 'not_found', 'version_mismatch', 'idempotency_key_reused', 'daily_budget_exhausted',
+       'label_limit_exceeded', 'invalid_supersedes', 'invalid_state')),
+    change_sequence INTEGER,
+    details TEXT CHECK (details IS NULL OR json_valid(details))
+  )`;
+  yield* sql`INSERT INTO act_audit (id, at, principal_id, key_id, operation, message_id, outcome, change_sequence, details)
+    SELECT id, at, principal_id, key_id, operation, message_id, outcome, change_sequence, details FROM act_audit_before_deletion`;
+  // Dropping the old table drops its index, whose name the new one takes.
+  yield* sql`DROP TABLE act_audit_before_deletion`;
+  yield* sql`CREATE INDEX act_audit_at ON act_audit(at, id)`;
+});
+
 /** Who acts and under which key: from the credential and the request, checked by the Worker. */
 export interface ActRequest {
   readonly principalId: string;
@@ -147,6 +178,11 @@ export interface ActRequest {
 export interface CurrentMessage {
   readonly agent_state: AgentState;
   readonly version: number;
+}
+
+/** What the pipeline reads of the target: its shared state, and whether an agent already deleted it. */
+interface TargetMessage extends CurrentMessage {
+  readonly pending_deletion: boolean;
 }
 
 /** Small typed audit details: what changed, never free text. */
@@ -170,14 +206,23 @@ export interface ActMutation<A, R extends PlanRefusal = never> {
    * `add_labels`, `remove_labels`), as in its request fingerprint.
    */
   readonly operation: string;
+  /**
+   * Whether the act reaches a message pending deletion: only a deletion does
+   * (ADR 0018). For every other act such a message is `not_found`.
+   */
+  readonly reachesPendingDeletion?: boolean;
   /** Plans the change, or refuses it (a `PlanRefusal`): the request cannot apply to the message as it is. */
-  readonly plan: (current: CurrentMessage) => Effect.Effect<ActPlan<A> | R, SqlError, Sql>;
+  readonly plan: (current: TargetMessage) => Effect.Effect<ActPlan<A> | R, SqlError, Sql>;
 }
 
 /** A mutation's refusal from `plan`: audited, no key stored, no charge. */
-export type PlanRefusal = LabelLimitRefusal | SupersedesRefusal;
+export type PlanRefusal = LabelLimitRefusal | SupersedesRefusal | InvalidStateRefusal;
+/** What a decision's plan can refuse. */
+export type DecisionRefusal = LabelLimitRefusal | SupersedesRefusal;
 export type LabelLimitRefusal = { readonly ok: false; readonly failure: "label_limit_exceeded"; readonly limit: number };
 export type SupersedesRefusal = { readonly ok: false; readonly failure: "invalid_supersedes" };
+/** The message's state does not allow the act: a deletion of a message not `processed` or `ignored` (ADR 0018). */
+export type InvalidStateRefusal = { readonly ok: false; readonly failure: "invalid_state"; readonly current: CurrentMessage };
 
 export type ActFailure =
   | { readonly ok: false; readonly failure: "not_found" }
@@ -186,7 +231,16 @@ export type ActFailure =
   | { readonly ok: false; readonly failure: "daily_budget_exhausted"; readonly retryAfterSeconds: number };
 
 /** An act's result; `R` is the refusals its mutation's plan can return. */
-export type ActOutcome<A, R extends PlanRefusal = never> = { readonly ok: true; readonly replayed: boolean; readonly body: A } | ActFailure | R;
+export type ActOutcome<A, R extends PlanRefusal = never> =
+  | {
+    readonly ok: true;
+    readonly replayed: boolean;
+    /** This request changed the message (not a replay or a no-op). */
+    readonly applied: boolean;
+    readonly body: A;
+  }
+  | ActFailure
+  | R;
 
 /** The UTC day of a timestamp, `YYYY-MM-DD`. */
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -229,8 +283,12 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
     const sql = yield* SqlClient.SqlClient;
     const now = Date.now();
     yield* sweep(now);
-    const [message] = yield* sql<CurrentMessage>`
-      SELECT agent_state, version FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
+    const [row] = yield* sql<CurrentMessage & { pending_deletion: 0 | 1 }>`
+      SELECT agent_state, version, pending_deletion_at IS NOT NULL AS pending_deletion
+      FROM messages WHERE id = ${request.messageId} AND state = 'delivered'`;
+    const message: TargetMessage | undefined = row === undefined || (row.pending_deletion === 1 && mutation.reachesPendingDeletion !== true)
+      ? undefined
+      : { agent_state: row.agent_state, version: row.version, pending_deletion: row.pending_deletion === 1 };
     // The audit names only a message that exists: never the caller's text for one that does not.
     const target = message === undefined ? null : request.messageId;
     const audit = (outcome: string, changeSequence: number | null = null, details: AuditDetails | null = null) =>
@@ -248,9 +306,10 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
     if (stored !== undefined) {
       if (stored.fingerprint !== request.fingerprint) return yield* fail({ ok: false, failure: "idempotency_key_reused" } as const);
       yield* audit("replayed");
-      return { ok: true, replayed: true, body: JSON.parse(stored.response) as A } as ActOutcome<A, R>;
+      return { ok: true, replayed: true, applied: false, body: JSON.parse(stored.response) as A } as ActOutcome<A, R>;
     }
-    if (request.expectedVersion !== undefined && request.expectedVersion !== message.version) {
+    // A message already pending deletion has the outcome a deletion asks for, whatever version the caller saw.
+    if (request.expectedVersion !== undefined && request.expectedVersion !== message.version && !message.pending_deletion) {
       return yield* fail({ ok: false, failure: "version_mismatch", current: { agent_state: message.agent_state, version: message.version } } as const);
     }
 
@@ -280,7 +339,7 @@ export const runAct = <A, R extends PlanRefusal = never>(request: ActRequest, mu
         response = excluded.response, created_at = excluded.created_at, expires_at = excluded.expires_at
       WHERE idempotency_keys.expires_at <= ${now}`;
     yield* audit(changeSequence === null ? "no_op" : "applied", changeSequence, plan.details ?? null);
-    return { ok: true, replayed: false, body } as ActOutcome<A, R>;
+    return { ok: true, replayed: false, applied: changeSequence !== null, body } as ActOutcome<A, R>;
   });
 
 // ---------------------------------------------------------------------------
@@ -480,7 +539,7 @@ export interface DecisionBody {
  * and spends one daily unit. Refused when `supersedes` names no decision on
  * this message, or the labels would exceed the limit.
  */
-export const decisionMutation = (messageId: string, input: DecisionInput, actor: Actor): ActMutation<DecisionBody, PlanRefusal> => ({
+export const decisionMutation = (messageId: string, input: DecisionInput, actor: Actor): ActMutation<DecisionBody, DecisionRefusal> => ({
   operation: "record_decision",
   plan: (current) =>
     Effect.gen(function* () {
@@ -521,6 +580,49 @@ export const decisionMutation = (messageId: string, input: DecisionInput, actor:
           labels_added: labels.added,
           labels_removed: labels.removed,
         },
+      };
+    }),
+});
+
+// ---------------------------------------------------------------------------
+// Agent deletion (ADR 0018)
+
+/** A message's state and version after a deletion, and who deleted it when. */
+export interface DeletedMessageBody extends MessageStateBody {
+  readonly deleted_at: number;
+  readonly deleted_by: string;
+}
+
+/** The only message states an agent may delete from: the message was read and decided. */
+const DELETABLE_STATES: ReadonlyArray<AgentState> = ["processed", "ignored"];
+
+/**
+ * `delete_message`: marks a finished message pending deletion, with the
+ * deleting principal and the time. It leaves every agent view at once and is
+ * erased later (#215); its rows, R2 content and usage stay until then. A
+ * message already pending deletion is a no-op, answered with the first
+ * deletion. Any other state than `processed` or `ignored` is `invalid_state`.
+ */
+export const deleteMessageMutation = (messageId: string, actor: Actor): ActMutation<DeletedMessageBody, InvalidStateRefusal> => ({
+  operation: "delete_message",
+  reachesPendingDeletion: true,
+  plan: (current) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      if (!current.pending_deletion && !DELETABLE_STATES.includes(current.agent_state)) {
+        return { ok: false, failure: "invalid_state", current: { agent_state: current.agent_state, version: current.version } } as const;
+      }
+      return {
+        change: current.pending_deletion ? null : () =>
+          sql`UPDATE messages SET pending_deletion_at = ${Date.now()}, pending_deletion_by = ${actor.principalId}
+            WHERE id = ${messageId}`.pipe(Effect.asVoid),
+        respond: Effect.gen(function* () {
+          const [row] = yield* sql<DeletedMessageBody>`SELECT id, agent_state, version,
+              pending_deletion_at AS deleted_at, pending_deletion_by AS deleted_by
+            FROM messages WHERE id = ${messageId}`;
+          return row!;
+        }),
+        details: { state: current.agent_state },
       };
     }),
 });

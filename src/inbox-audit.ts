@@ -6,7 +6,8 @@
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
-  ActOutcomeV1, AgentStateV1, AuditCursorV1, InboxActivityPageV1, InboxActivityV1, InboxUsageV1, SetStateDetailsV1,
+  ActOutcomeV1, AgentStateV1, AuditCursorV1, DeleteMessageDetailsV1, InboxActivityPageV1, InboxActivityV1, InboxUsageV1,
+  SetStateDetailsV1,
 } from "./contract/provisioning.ts";
 import { DAY_MS } from "./time.ts";
 
@@ -96,6 +97,8 @@ const activityView = (row: ActAuditRow): InboxActivityV1 => {
         },
       };
     }
+    case "delete_message":
+      return { ...fields, operation: row.operation, details: parsed<DeleteMessageDetailsV1>(row.details) };
   }
 };
 

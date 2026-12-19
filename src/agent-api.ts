@@ -26,11 +26,12 @@ import * as HttpApiMiddleware from "effect/http-api/HttpApiMiddleware";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as HttpApiSecurity from "effect/http-api/HttpApiSecurity";
 import { authenticateRequest, chargePrincipal, CHALLENGE, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
-import { ACT_FAILURES, parseIdempotencyKeyHeader, requireActGrant } from "./agent-acts.ts";
+import { ACT_FAILURES, type ActScope, parseIdempotencyKeyHeader, requireActGrant } from "./agent-acts.ts";
 import {
   BadCursor,
   DailyBudgetExhausted,
   InvalidIdempotencyKey,
+  InvalidState,
   InvalidSupersedes,
   LabelLimitExceeded,
   NotFound,
@@ -44,6 +45,7 @@ import {
   DecisionId,
   DecisionLabels,
   DecisionSummary,
+  deleteMessage,
   ExpectedVersion,
   getInbox,
   getMessage,
@@ -216,6 +218,16 @@ class Inboxes extends HttpApiGroup.make("inboxes")
     }),
   )
   .add(
+    // Agent deletion (ADR 0018): the version is named in the query, as a DELETE carries no body.
+    HttpApiEndpoint.delete("deleteMessage", "/v1/inboxes/:inboxId/messages/:messageId", {
+      params: { inboxId: InboxId, messageId: MessageId },
+      headers: ACT_HEADERS,
+      query: { expected_version: ExpectedVersion },
+      success: deleteMessage.output,
+      error: [...ACT_FAILURES, InvalidState, InvalidIdempotencyKey],
+    }),
+  )
+  .add(
     HttpApiEndpoint.get("listDecisions", "/v1/inboxes/:inboxId/messages/:messageId/decisions", {
       params: { inboxId: InboxId, messageId: MessageId },
       query: { cursor: ListDecisionsInput.fields.cursor, limit: ListDecisionsInput.fields.limit },
@@ -244,9 +256,9 @@ const charge = (limiter: RateLimit, principal: AgentPrincipal) =>
  * endpoint's schema first, like any bad input.) The act operation repeats
  * the full check (charge, then scope).
  */
-const actKey = (principal: AgentPrincipal, inboxId: string, header: string) =>
+const actKey = (principal: AgentPrincipal, inboxId: string, header: string, scope: ActScope = "act") =>
   Effect.gen(function* () {
-    yield* requireActGrant(principal, inboxId);
+    yield* requireActGrant(principal, inboxId, scope);
     const key = parseIdempotencyKeyHeader(header);
     return key === undefined ? yield* new InvalidIdempotencyKey() : key;
   });
@@ -384,6 +396,18 @@ const InboxesLive = (env: Env) =>
             ...params,
             ...decision,
             ...present({ expectedVersion: expected_version }),
+            idempotencyKey,
+          }, { principal, env }).pipe(withActHeaders);
+          if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
+          return result;
+        }))
+      .handle("deleteMessage", ({ params, headers, query }) =>
+        Effect.gen(function* () {
+          const principal = yield* CurrentPrincipal;
+          const idempotencyKey = yield* actKey(principal, params.inboxId, headers["idempotency-key"], "delete");
+          const result = yield* deleteMessage.run({
+            ...params,
+            expectedVersion: query.expected_version,
             idempotencyKey,
           }, { principal, env }).pipe(withActHeaders);
           if (result.replayed) yield* setResponseHeader("idempotency-replayed", "true");
