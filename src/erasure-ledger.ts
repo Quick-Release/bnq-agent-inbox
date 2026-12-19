@@ -9,8 +9,9 @@
 import * as D1Client from "@effect/sql-d1/D1Client";
 import { Effect } from "effect";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ControlLayer } from "./control.ts";
+import { auditInsert, ControlLayer } from "./control.ts";
 import type { Env } from "./env.ts";
+import type { UnrecordedAgentDeletion } from "./inbox-do.ts";
 import type { PolicyEntryRef } from "./inbox-erasure.ts";
 import { DAY_MS } from "./time.ts";
 
@@ -21,7 +22,8 @@ interface ErasureEntryBase {
 }
 
 export type ErasureEntry = ErasureEntryBase & (
-  | { readonly kind: "message"; readonly messageIds: ReadonlyArray<string> }
+  /** `principalId`: the agent that deleted the ids (ADR 0018); absent for an organization's erasure. */
+  | { readonly kind: "message"; readonly messageIds: ReadonlyArray<string>; readonly principalId?: string }
   | { readonly kind: "inbox" }
   /** Allowlist-history entries as `[changeId, position]` pairs (`redactPolicyEntries`). */
   | { readonly kind: "allowlist"; readonly entries: ReadonlyArray<PolicyEntryRef> }
@@ -32,9 +34,10 @@ export type ErasureEntry = ErasureEntryBase & (
  * `onlyIfChanged`, only when the batch's previous statement changed one row.
  */
 export const erasureInsert = (sql: SqlClient.SqlClient, entry: ErasureEntry, onlyIfChanged = false) => sql`
-  INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries)
+  INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries, principal_id)
   SELECT ${entry.at}, ${entry.organizationId}, ${entry.inboxId}, ${entry.kind},
-    ${JSON.stringify(entry.kind === "message" ? entry.messageIds : [])}, ${JSON.stringify(entry.kind === "allowlist" ? entry.entries : [])}
+    ${JSON.stringify(entry.kind === "message" ? entry.messageIds : [])}, ${JSON.stringify(entry.kind === "allowlist" ? entry.entries : [])},
+    ${entry.kind === "message" ? entry.principalId ?? null : null}
   ${sql.literal(onlyIfChanged ? "WHERE changes() = 1" : "")}`;
 
 /**
@@ -46,6 +49,37 @@ export const recordErasures = (entries: ReadonlyArray<ErasureEntry>) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
     if (entries.length > 0) yield* d1.batch(entries.map((entry) => erasureInsert(d1, entry)));
+  });
+
+/**
+ * Records agent deletions the maintenance call erased (ADR 0018) in one
+ * atomic batch: one `message` entry per deleting principal, and one control
+ * audit row with the counts an organization's erasure records (erased,
+ * readers), so the organization sees it in `listControlAudit`. A failure is
+ * the caller's to log; the inbox keeps the deletions for the next run.
+ */
+export const recordAgentDeletionErasures = (
+  at: number, organizationId: string, inboxId: string, deletions: ReadonlyArray<UnrecordedAgentDeletion>,
+) =>
+  Effect.gen(function* () {
+    const d1 = yield* D1Client.D1Client;
+    if (deletions.length === 0) return;
+    const byPrincipal = new Map<string, Array<string>>();
+    for (const { messageId, deletedBy } of deletions) byPrincipal.set(deletedBy, [...byPrincipal.get(deletedBy) ?? [], messageId]);
+    yield* d1.batch([
+      ...[...byPrincipal].map(([principalId, messageIds]) =>
+        erasureInsert(d1, { at, organizationId, inboxId, kind: "message", messageIds, principalId })),
+      auditInsert(d1, {
+        at, organizationId, actorUserId: null, actorRole: null, impersonating: null, caller: "scheduled",
+        requestId: null, traceId: null, correlationId: null, method: "eraseAgentDeletions",
+        targetType: "inbox", targetId: inboxId, outcome: "ok",
+        details: {
+          erased: deletions.length,
+          readers: deletions.reduce((sum, { readers }) => sum + readers.length, 0),
+          principals: [...byPrincipal.keys()],
+        },
+      }),
+    ]);
   });
 
 /** Deletes the oldest entries before `cutoff`, at most `limit`; returns how many. */

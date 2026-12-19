@@ -15,7 +15,7 @@ const DELETING = /inbox is being deleted/;
 
 const maintenancePolicy = () => ({
   retentionDays: 90, messagesPerRun: 200, quarantineExpirySeconds: 1, storageQuota: env.INGESTION_LIMITS.storageQuota,
-  periodsDays: env.RETENTION_LIMITS.servicePeriodsDays, rowsPerRun: 1000,
+  periodsDays: env.RETENTION_LIMITS.servicePeriodsDays, rowsPerRun: 1000, pendingDeletionHours: 24,
 });
 
 /** The probe migration's runs, as its table recorded them; null when it never ran. */

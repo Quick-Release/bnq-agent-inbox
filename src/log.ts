@@ -113,6 +113,8 @@ export interface ScheduledJobCounts {
   readonly deletionResume: number | null;
   /** Erasure-ledger entries pruned past their period. */
   readonly erasureLedger: number | null;
+  /** Messages agents deleted, erased once pending past `pendingDeletionHours`, by the maintenance call (ADR 0018). */
+  readonly agentDeletions: number | null;
   /** Due feed subscriptions sent to the feed-fetch queue. */
   readonly feedFetches: number | null;
 }
@@ -182,6 +184,15 @@ export interface LogEvents {
   "inbox.abandon-run-failed": Caught<{}>;
   "inbox.deletion-resume-run-failed": Caught<{}>;
   "erasure-ledger.prune-failed": Caught<{}>;
+  /**
+   * The maintenance call erased messages agents deleted (ADR 0018): ids, how
+   * many, and how many reader records went with them.
+   */
+  "agent-deletions.erased": Info<InboxField & {
+    readonly erased: number; readonly readers: number; readonly messageIds: ReadonlyArray<string>;
+  }>;
+  /** Erased agent deletions could not be written to the erasure ledger; the inbox keeps them for the next run. */
+  "agent-deletions.record-failed": Caught<InboxField & { readonly unrecorded: number }>;
   "feed.enqueue-failed": Caught<{}>;
   /** Once per scheduled run: the heartbeat Monitor counts it. */
   "scheduled.completed": Info<{ readonly jobs: ScheduledJobCounts; readonly durationMs: number }>;

@@ -189,6 +189,7 @@ da execução seguinte.
 | Nome, descrição, etiqueta e hash do token de agentes eliminados e credenciais terminadas | 365 dias, depois anonimizados | A eliminação, revogação ou expiração |
 | Credenciais dos agentes | 90 dias por omissão, no máximo 365 dias, depois recusadas | A emissão |
 | Respostas guardadas para ações repetidas | 1 dia | A ação |
+| Uma mensagem eliminada por um agente com o âmbito `delete` (oculta aos agentes, recuperável por um proprietário ou administrador) | 24 horas, depois apagada como num apagamento por identificador | A eliminação |
 | Registo de apagamentos (só identificadores) | 60 dias | O apagamento ou a purga |
 | Qualquer ficheiro de correio guardado (uma regra de salvaguarda do armazenamento) | 760 dias | O carregamento |
 | Partes locais dos endereços | Para sempre, como marcas de exclusão, para que um endereço nunca seja dado a outra caixa | A criação |

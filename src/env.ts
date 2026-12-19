@@ -29,6 +29,11 @@ export interface RetentionLimits {
   readonly storageBackstopDays: number;
   /** Erasure-ledger entries are kept this long: past the platform's 30-day recovery window. */
   readonly erasureLedgerDays: number;
+  /**
+   * A message an agent deleted stays pending deletion this long, restorable,
+   * then the maintenance call erases it (ADR 0018), `messagesPerRun` at most.
+   */
+  readonly pendingDeletionHours: number;
   /** A deleted inbox still unpurged this long after its delete logs `inbox.deletion-overdue` on every scheduled run. */
   readonly purgeOverdueHours: number;
   /** Service-wide periods, in days (ADR 0010); each is enforced by the scheduled run. */

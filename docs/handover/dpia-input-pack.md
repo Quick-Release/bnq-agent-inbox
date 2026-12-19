@@ -184,6 +184,7 @@ already stored, from the next run.
 | Name, description, label and token hash of deleted agents and ended credentials | 365 days, then anonymised | Deletion, revocation or expiry |
 | Agent credentials | 90 days by default, at most 365 days, then refused | Issue |
 | Stored replies for retried actions | 1 day | The action |
+| A message an agent with the `delete` scope deleted (hidden from agents, restorable by an owner or admin) | 24 hours, then erased like an erasure by id | The deletion |
 | Erasure ledger (ids only) | 60 days | The erasure or purge |
 | Any stored mail file (a backstop rule on the store) | 760 days | Upload |
 | Address local parts | Forever, as tombstones, so an address is never given to another inbox | Creation |

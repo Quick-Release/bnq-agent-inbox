@@ -49,11 +49,11 @@ import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import {
   clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory,
-  type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
+  type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessageReader, type FoundMessagesPage, type MessageReader,
 } from "./inbox-erasure.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
-import { DAY_MS } from "./time.ts";
+import { DAY_MS, HOUR_MS } from "./time.ts";
 
 const MAX_INDEXED_BODY_BYTES = 256 * 1024;
 const QUARANTINE_EXPIRY_BATCH_SIZE = 50;
@@ -418,6 +418,8 @@ export interface MaintenancePolicy {
   readonly periodsDays: Pick<ServicePeriodsDays, "actAudit" | "readCounters" | "policyChangeActingUser">;
   /** At most this many rows pruned per table. */
   readonly rowsPerRun: number;
+  /** How long an agent's deletion stays pending before it is erased (ADR 0018). */
+  readonly pendingDeletionHours: number;
 }
 
 export interface MaintenanceResult {
@@ -425,7 +427,25 @@ export interface MaintenanceResult {
   readonly quarantineExpiry: number;
   readonly retention: RetentionCounts;
   readonly pruning: InboxPruningCounts;
+  readonly agentDeletions: AgentDeletionErasure;
   readonly quota: QuotaState;
+}
+
+/**
+ * The messages agents deleted (ADR 0018) that this maintenance call erased,
+ * and every such erasure not yet confirmed in the erasure ledger, this
+ * call's included, for the caller to record (`erasuresRecorded`).
+ */
+export interface AgentDeletionErasure {
+  readonly erased: ReadonlyArray<string>;
+  readonly unrecorded: ReadonlyArray<UnrecordedAgentDeletion>;
+}
+
+/** One erased agent deletion awaiting the erasure ledger: who deleted it, and who had read it. */
+export interface UnrecordedAgentDeletion {
+  readonly messageId: string;
+  readonly deletedBy: string;
+  readonly readers: ReadonlyArray<FoundMessageReader>;
 }
 
 /**
@@ -438,6 +458,12 @@ const UNRECORDED_ERASURES_KEY = "erasure.unrecorded";
 const UNRECORDED_READERS_KEY = "erasure.unrecorded-readers";
 /** Allowlist-history entries erased but not yet confirmed in the erasure ledger. */
 const UNRECORDED_POLICY_ENTRIES_KEY = "erasure.unrecorded-allowlist";
+/**
+ * Agent deletions erased but not yet confirmed in the erasure ledger, with
+ * their readers: apart from an organization's erasures, whose next call
+ * returns its unrecorded readers to Banquinha.
+ */
+const UNRECORDED_AGENT_DELETIONS_KEY = "erasure.unrecorded-agent-deletions";
 
 export interface ErasureResult {
   readonly erased: number;
@@ -1120,6 +1146,46 @@ const deleteMessages = Effect.fnUntraced(function* (ids: ReadonlyArray<string>, 
   return deleted.length;
 });
 
+/**
+ * Erasure by ids (ADR 0010), inside the caller's transaction: captures the
+ * messages' readers before their access records go, clears label names in
+ * their act-audit rows, deletes them through `deleteMessages` and schedules
+ * the cleanup alarm, which deletes their R2 content.
+ */
+const eraseByIds = Effect.fnUntraced(function* (storage: DurableObjectStorage, ids: ReadonlyArray<string>, recheckAt: number) {
+  const readers = yield* readersOf(ids);
+  yield* clearAuditLabels(ids);
+  const erased = yield* deleteMessages(ids, recheckAt);
+  if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+  return { erased, readers };
+});
+
+/**
+ * Erases the messages pending deletion since before `cutoff`, oldest
+ * deletion first, at most `limit` (ADR 0018), and keeps each with its
+ * deleting principal and readers until the erasure ledger holds it.
+ */
+const eraseDueAgentDeletions = Effect.fnUntraced(function* (
+  storage: DurableObjectStorage, cutoff: number, limit: number, recheckAt: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const due = yield* sql<{ id: string; deleted_by: string }>`SELECT id, pending_deletion_by AS deleted_by FROM messages
+    WHERE pending_deletion_at IS NOT NULL AND pending_deletion_at < ${cutoff}
+    ORDER BY pending_deletion_at, id LIMIT ${limit}`;
+  const ids = due.map(({ id }) => id);
+  const { readers } = yield* eraseByIds(storage, ids, recheckAt);
+  const unrecorded = [
+    ...storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [],
+    ...due.map(({ id, deleted_by }): UnrecordedAgentDeletion => ({
+      messageId: id,
+      deletedBy: deleted_by,
+      readers: readers.filter(({ messageId }) => messageId === id).map(({ messageId: _id, ...reader }) => reader),
+    })),
+  ];
+  if (ids.length > 0) storage.kv.put(UNRECORDED_AGENT_DELETIONS_KEY, unrecorded);
+  return { erased: ids, unrecorded };
+});
+
 /** Stubs one batch of expired quarantine, oldest first; returns how many. */
 const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, recheckAt: number) {
   const sql = yield* SqlClient.SqlClient;
@@ -1563,10 +1629,13 @@ export class InboxDO extends DurableObject<Env> {
    * The scheduled run's one call per active or paused inbox (ADR 0010), in
    * one transaction: stubs one batch of expired quarantine, then deletes the
    * oldest messages past the retention period, delivered mail and stubs
-   * together, at most `messagesPerRun`, then prunes the inbox's own records
+   * together, at most `messagesPerRun`, then erases the messages agents
+   * deleted more than `pendingDeletionHours` ago (ADR 0018), at most
+   * `messagesPerRun`, through the erasure by ids, then prunes the inbox's own records
    * past their service-wide periods (act audit, read counters, idempotency
    * keys, policy-change acting users), at most `rowsPerRun` each. Returns the
-   * counts and the quota state for the caller to publish (ADR 0005).
+   * counts and the quota state for the caller to publish (ADR 0005), and
+   * the erased agent deletions for the caller to write to the erasure ledger.
    *
    * R2 content is deleted by this object's cleanup alarm, through the same
    * cleanup records as eviction (#12), not by the scheduled run: usage drops
@@ -1586,11 +1655,16 @@ export class InboxDO extends DurableObject<Env> {
         const deleted = yield* deleteMessages(pastRetention.map(({ id }) => id), recheckAt);
         if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
         const delivered = pastRetention.filter((message) => message.delivered).length;
+        // After retention: a pending message past its retention period is already gone.
+        const agentDeletions = yield* eraseDueAgentDeletions(
+          storage, now - policy.pendingDeletionHours * HOUR_MS, policy.messagesPerRun, recheckAt,
+        );
         const pruning = yield* pruneInboxRecords(now, policy);
         return {
           quarantineExpiry,
           retention: { delivered, stubs: deleted - delivered },
           pruning,
+          agentDeletions,
           quota: yield* refreshQuotaState(policy.storageQuota),
         };
       }));
@@ -2321,10 +2395,7 @@ export class InboxDO extends DurableObject<Env> {
       return yield* sql.withTransaction(Effect.gen(function* () {
         const recheckAt = Date.now();
         const { ids, skipped, more } = yield* erasableMessages(target, batch);
-        const newReaders = yield* readersOf(ids);
-        yield* clearAuditLabels(ids);
-        const erased = yield* deleteMessages(ids, recheckAt);
-        if (erased > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
+        const { erased, readers: newReaders } = yield* eraseByIds(storage, ids, recheckAt);
         const policyEntries = "sender" in target ? yield* redactPolicyHistory(target.sender) : [];
         const unrecorded = [...storage.kv.get<ReadonlyArray<string>>(UNRECORDED_ERASURES_KEY) ?? [], ...ids];
         const readers = [...storage.kv.get<ReadonlyArray<MessageReader>>(UNRECORDED_READERS_KEY) ?? [], ...newReaders];
@@ -2359,6 +2430,7 @@ export class InboxDO extends DurableObject<Env> {
     keepUnrecorded<string>(UNRECORDED_ERASURES_KEY, (id) => !recorded.has(id));
     keepUnrecorded<MessageReader>(UNRECORDED_READERS_KEY, ({ messageId }) => !recorded.has(messageId));
     keepUnrecorded<PolicyEntryRef>(UNRECORDED_POLICY_ENTRIES_KEY, (ref) => !recordedEntries.has(pairKey(ref)));
+    keepUnrecorded<UnrecordedAgentDeletion>(UNRECORDED_AGENT_DELETIONS_KEY, ({ messageId }) => !recorded.has(messageId));
   }
 
   /**
