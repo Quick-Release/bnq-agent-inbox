@@ -39,6 +39,7 @@ which is still open. They are filled, or confirmed, when that DPA is decided.
 | 2026-12-10 | 1.1 | Co-founders | 6 (M10 links the breach-notice runbook) |
 | 2026-12-11 | 1.2 | Co-founders | 4 (what survives deletion and in which role, as DPA S6(e) and S6(f) decided; controller record T05 and T06 linked, #179) |
 | 2026-12-16 | 1.3 | Co-founders | 3, 4, 5 (feed subscriptions: P6, feed items and feed URLs as categories, their retention; no new recipient, #203) |
+| 2026-12-19 | 1.4 | Co-founders | 4, 6 (agent deletion: agents granted `delete` delete finished messages, erased 24 hours later unless restored; P2, P3, P4, its retention, M01, M07; no new recipient, ADR 0018, #217) |
 
 ## 1. Processor (subcontratante)
 
@@ -76,9 +77,9 @@ activities. In the filled copy, the controller column lists every `E` row.
 | # | Purpose (on behalf of the organization) |
 | --- | --- |
 | P1 | **Receive and store mail** sent to the organization's inbox addresses: accept it at the mail edge, check sender policy and DMARC, deliver or quarantine it, store the raw message and attachments, index delivered mail for search. |
-| P2 | **Make mail available to the organization's agents**: list, search and read messages and attachments for principals the organization granted; record their labels, decisions and message state; record who read what (`message_access`), the act audit and read counters. |
-| P3 | **Carry out the organization's provisioning instructions** from its Banquinha users: inboxes, addresses, purpose, retention period, agent principals, credentials, grants, sender allowlist and its history, quarantine release; record each call in the control audit. |
-| P4 | **Assist with data-subject requests**: find and erase one sender's messages, give readers for Art. 19, operator access copies within 5 working days, and the erasure ledger that re-applies an erasure after a restore. |
+| P2 | **Make mail available to the organization's agents**: list, search and read messages and attachments for principals the organization granted; record their labels, decisions and message state; record who read what (`message_access`), the act audit and read counters. Where the organization granted the `delete` scope, let an agent delete a message it finished with, hidden from agents at once and erased 24 hours later as in P4 ([ADR 0018](../adr/0018-agent-deletion-scope.md)). |
+| P3 | **Carry out the organization's provisioning instructions** from its Banquinha users: inboxes, addresses, purpose, retention period, agent principals, credentials, grants, sender allowlist and its history, quarantine release, restoring messages its agents deleted; record each call in the control audit. |
+| P4 | **Assist with data-subject requests**: find and erase one sender's messages, give readers for Art. 19, operator access copies within 5 working days, and the erasure ledger that re-applies an erasure after a restore. The erasure of messages agents deleted (P2) takes the same path and is recorded in the same ledger, with the deleting agent principal. |
 | P5 | **Run and secure the service** under the organization's instruction (Art. 32): the platform's invocation logs, analytics and error records, dead letters, and Cloudflare's point-in-time recovery copies. These are the organization's data, not the Provider's (decision E1 in [Decide transfers and the log position](https://github.com/Quick-Release/bnq-agent-inbox/issues/114)). |
 | P6 | **Follow the feeds the organization subscribes its inboxes to** ([ADR 0016](../adr/0016-feed-items-as-a-second-message-source.md)): only its Banquinha users add or remove a feed subscription (a feed URL); fetch each feed on a schedule, store every entry that appears after the subscription was added as a **feed item** in the inbox, and make it available to the organization's agents as in P2. Feed items are kept, searched and erased by message id as mail is. |
 
@@ -129,6 +130,7 @@ win if this list drifts.
 | Ended principals and credentials | 1 year, then anonymised | Attribute audit rows while the audit lives |
 | Dead letters, orphaned raw mail | 14 days | Time to repair a failed ingestion |
 | Removed feed subscriptions (feed URL, the user who added it) | 1 day, then deleted with the inbox's record of the entries it had seen | Only answers a late retry of the add, so it is not added back. A live subscription is kept until it is removed or its inbox is deleted |
+| Messages an agent deleted (pending deletion) | 24 hours, then erased as in P4; an owner or admin can restore them until then | Time to undo a buggy or injected agent's deletions. The organization chose to let that agent delete |
 | Erasure ledger | 60 days | The 30-day recovery window with a margin |
 | Address local parts | Kept forever as tombstones | Misdelivery prevention, which protects the data subjects. The organization notice advises role names |
 | Point-in-time recovery copies | 30 days | Cloudflare; kept beyond use: never read or queried, used only for a restore, and every restore re-applies the erasure ledger first |
@@ -195,13 +197,13 @@ Stated as built. The Annex III wording is ⟨DPA⟩; these are its facts.
 
 | # | Type | Concrete measures | Retention | Processing |
 | --- | --- | --- | --- | --- |
-| M01 | Logical access control | Agents use opaque random tokens of at least 256 bits; only a SHA-256 hash is stored. Every credential expires (90 days by default, 1 year at most). Grants per inbox and scope separate read from act. No agent scope can change sender policy, allowlists, quarantine or purpose (ADR 0006) | Ended credentials anonymised after 1 year | P2, P3 |
+| M01 | Logical access control | Agents use opaque random tokens of at least 256 bits; only a SHA-256 hash is stored. Every credential expires (90 days by default, 1 year at most). Grants per inbox and scope separate read from act; deleting needs a third scope, `delete`, granted only with both, and only finished messages can be deleted (ADR 0018). No agent scope can change sender policy, allowlists, quarantine or purpose (ADR 0006) | Ended credentials anonymised after 1 year | P2, P3 |
 | M02 | Separation of untrusted content | Allowlist on by default with DMARC; quarantine for mail that fails it; agents never see quarantine; attacker-controlled fields marked untrusted (ADR 0007) | Quarantine 30 days | P1, P2 |
 | M03 | Provisioning control | Only the organization's Banquinha users provision, through a service binding; data-subject methods for owners and admins only, never while impersonating; every call in the control audit (ADR 0004) | 1 year | P3, P4 |
 | M04 | Event logging | Act audit and `message_access` per inbox; control audit in D1. Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by a test); the query string is never logged; Traces off | See section 4 | All |
 | M05 | Encryption | Cloudflare-managed AES-256 at rest for D1, Durable Objects and R2; TLS in transit. This protects physical media, not reads through our account, a token or our Worker. No application-level key | — | All |
 | M06 | Data location | D1, R2, Queues, the Workflow and Durable Objects created in the EU jurisdiction; each Durable Object checks it runs there | — | All |
-| M07 | Retention and erasure | Scheduled run every 15 minutes enforces the periods; erasure by message or by sender, live at once; erasure ledger re-applied after any restore; inbox purge confirmed by `purgedAt` | Ledger 60 days | All |
+| M07 | Retention and erasure | Scheduled run every 15 minutes enforces the periods; erasure by message or by sender, live at once; a message an agent deleted hidden at once and erased 24 hours later; erasure ledger re-applied after any restore; inbox purge confirmed by `purgedAt` | Ledger 60 days | All |
 | M08 | Backup and restore | Cloudflare point-in-time recovery for D1 and Durable Objects; a rehearsed [restore runbook](../runbooks/point-in-time-restore.md) | 30 days | All |
 | M09 | Secrets and deployment | Secrets in Cloudflare Secrets Store, sourced from Sigillo, never in the repository (ADR 0008). CI checks but never deploys; operators deploy production from a clean `main` with a short-lived token; no DNS write in production tokens; deploy state encrypted in our account (ADR 0012) | — | All |
 | M10 | Monitoring and incident response | Alert Monitors to an address outside `bnq.pt`, read every day; a [breach-notice runbook](../runbooks/breach-notice.md) with a 48-hour notice to each affected organization and a tabletop rehearsal before go-live ([Decide the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)) | Breach log: see the [controller record](art30-controller-record.md) | All |

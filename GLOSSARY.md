@@ -69,15 +69,19 @@ Removing chosen messages of one **inbox**, by id or by sender, at the **organiza
 _Avoid_: Delete, redaction
 
 **Agent deletion**:
-An agent with the `delete` **scope** removing one finished (`processed` or `ignored`) message of its **inbox**. The message leaves every agent view at once and is **pending deletion** for 24 hours, then erased like an **erasure** by id.
+An agent with the `delete` **scope** removing one finished (`processed` or `ignored`) message of its **inbox**. The message leaves every agent view at once and is **pending deletion**; the scheduled run erases it like an **erasure** by id once it has been pending 24 hours.
 _Avoid_: Erasure (that is the organization's request), archive
 
 **Pending deletion**:
-A message removed by **agent deletion** that is not yet erased: invisible to agents, still counted in the storage quota, restorable by an owner or admin until erased.
+A message removed by **agent deletion** that is not yet erased: invisible to agents, still **delivered** and counted in the storage quota, and open to a **deletion restore** until it is actually erased, even past 24 hours if the erasure is behind. A mark on the message beside its delivery and **message state**, never a state of its own.
 _Avoid_: Trash, soft-deleted
 
+**Deletion restore**:
+An owner or admin undoing **agent deletions** through Banquinha (`restoreMessages`): each message still **pending deletion** returns to agents as it was, with its **message state**, **version**, labels, decisions and **delivery sequence**. Ids already erased are skipped, never brought back.
+_Avoid_: Restore alone (that is a point-in-time restore from recovery copies), undelete, release
+
 **Erasure ledger**:
-The list of what each **erasure** and **purge** removed, ids only, kept so that a restore from recovery copies removes it again.
+The list of what each **erasure**, **purge** and erased **agent deletion** removed, ids only (an agent deletion's with the deleting **agent principal**), kept so that a point-in-time restore from recovery copies removes it again.
 _Avoid_: Deletion log
 
 **Purpose**:

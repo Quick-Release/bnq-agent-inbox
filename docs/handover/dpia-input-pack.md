@@ -74,9 +74,12 @@ checks the mail's authentication and the inbox's sender policy, stores it,
 and gives it to the software agents you create and grant access to, through
 an API they call over HTTPS. Mail from senders not on the inbox's allowlist
 is kept aside in quarantine and never shown to agents. Agents read, search,
-label and record decisions on messages; they cannot delete mail and cannot
-send any: the service only receives. Mail is deleted when the inbox's
-retention period ends, when you erase it, or when the inbox is deleted.
+label and record decisions on messages. They cannot send mail: the service
+only receives. They delete mail only on an inbox where you granted an agent
+the `delete` scope, and then only a message it has marked processed or
+ignored; you can restore it for 24 hours, then it is erased. Mail is
+deleted when the inbox's retention period ends, when you erase it, when
+such an agent deletes it, or when the inbox is deleted.
 
 ## Data subjects
 

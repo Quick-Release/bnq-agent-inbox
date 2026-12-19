@@ -46,6 +46,20 @@ datasets for invocations, queues and Durable Objects.
     `feed-fetch-dlq`), `retention.feed-records-failed` (an inbox could not
     forget a removed subscription's records). They reach Workers Issues; no
     Monitor counts them (the five are taken).
+- **Agent-deletion events** (amended 2026-12-19, ADR 0018, #214–#216). Ids
+  and counts only; never a subject, sender or label name.
+  - `info`: `agent_message_deleted` (one effective deletion: inbox, message,
+    principal and key ids; not logged for a replay or a no-op),
+    `agent-deletions.erased` (the maintenance call erased due deletions:
+    inbox id, how many, their readers as a count, `more` when due deletions
+    are left for a later run, and the erased message ids),
+    `agent-deletions.restored` (a `restoreMessages` call restored at least
+    one: inbox id, restored and skipped counts, the restored message ids).
+  - `error`: `agent-deletions.record-failed` (the erased deletions could not
+    be written to the erasure ledger; the next run writes them again). It
+    reaches Workers Issues; no Monitor counts it.
+  - `scheduled.completed` gains `agentDeletions`, the number erased in the
+    run.
 - **Platform invocation logs stay on** (step 10, decision 5). The client IP
   and the envelope sender and recipient they record are Quick-Release's
   operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).

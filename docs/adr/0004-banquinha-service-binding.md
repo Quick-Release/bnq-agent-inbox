@@ -161,3 +161,20 @@ The closed method list grows (ADRs 0010, 0011):
   `InboxStatusV1.storageQuotaBytes` and `retentionDays`) are not optional, so
   they are compatible only while this Worker deploys before any Banquinha
   build that reads them. Open: keep that ordering, or mark them optional.
+
+## Agent deletion (2026-12-19)
+
+The closed method list grows with ADR 0018 (agent deletion):
+
+- **`restoreMessages`** (by message ids, 1 to 500) undoes agent deletions
+  that are not yet erased. It is a `write`: owner or admin, refused while
+  impersonating, like `eraseMessages`, and audited with the acting user.
+- `findMessages` gains the kind `pending_deletion` with who deleted the
+  message and when; `GRANT_SCOPES` gains `delete`; the act outcomes gain
+  `invalid_state` and the inbox activity the operation `delete_message`.
+- The scheduled run writes a control-audit row of its own for the erasure
+  that follows an agent deletion (`caller` `scheduled`, method
+  `eraseAgentDeletions`, no acting user), as it already does for
+  `abandonCreate`. `eraseAgentDeletions` is not a method of the entrypoint.
+- All are additions, compatible under the rule above; the contract file's
+  hash moves, so the change carries the `contract-change` label.

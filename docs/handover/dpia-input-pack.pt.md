@@ -69,10 +69,13 @@ caixa, guarda-o e dá-o aos agentes de software que cria e a quem dá acesso,
 através de uma API que chamam por HTTPS. O correio de remetentes que não
 estão na lista de remetentes autorizados da caixa fica à parte, em
 quarentena, e nunca é mostrado aos agentes. Os agentes leem, pesquisam,
-etiquetam e registam decisões sobre as mensagens; não podem apagar correio
-nem enviá-lo: o serviço só recebe. O correio é apagado quando termina o
-prazo de conservação da caixa, quando a organização o apaga, ou quando a
-caixa é eliminada.
+etiquetam e registam decisões sobre as mensagens. Não podem enviar correio:
+o serviço só recebe. Só eliminam correio numa caixa em que deu a um agente
+o âmbito `delete`, e só uma mensagem que esse agente marcou como tratada ou
+ignorada; pode recuperá-la durante 24 horas, depois é apagada. O correio é
+apagado quando termina o prazo de conservação da caixa, quando a
+organização o apaga, quando um desses agentes o elimina, ou quando a caixa
+é eliminada.
 
 ## Titulares dos dados
 

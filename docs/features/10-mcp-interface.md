@@ -50,6 +50,8 @@ as the HTTP API (ADR 0006). Do not use Effect's MCP HTTP transport on Workers
   `Schema.optionalKey`, not `optional` (ADR 0003).
 - **Tools** mirror the HTTP API; a per-principal tool list is allowed by the
   spec, so act tools are registered only for principals with an `act` grant.
+  (Amended 2026-12-19, ADR 0018: `delete_message`, `destructiveHint: true`,
+  only for principals with a `delete` grant; never on the Dot resource.)
   Annotations are set explicitly (the spec defaults `destructiveHint` and
   `openWorldHint` to true). Not-found and no-grant give the same tool error.
   No resources or prompts in v1; `/mcp` on the agent API's hostname.

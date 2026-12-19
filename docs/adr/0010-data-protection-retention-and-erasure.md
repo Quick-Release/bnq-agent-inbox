@@ -78,7 +78,11 @@ and returns the message's readers (`message_access`) for Art. 19 before they
 go. Mentions of a person inside other messages cannot be found and are not
 promised. (Amended 2026-12-19, ADR 0018: an agent holding the `delete`
 scope may delete a finished message by id; it is hidden at once and erased
-by this same path 24 hours later, restorable by an owner or admin until then.) (Amended 2026-12-09, #122; built in #135.) Erasure by sender also replaces that exact address,
+by this same path 24 hours later, restorable by an owner or admin until then.
+As built: the scheduled run's maintenance call erases it, and it stays
+restorable through `restoreMessages` until that erasure has actually run;
+no data-subject request is involved, so its readers are recorded as a count
+in the control audit, never returned.) (Amended 2026-12-09, #122; built in #135.) Erasure by sender also replaces that exact address,
 normalised as the allowlist normalises it, with `<erased>` in the **allowlist
 history** (`sender_policy_changes`), in the same transaction as its batch, on
 every by-sender call even when no message matches, and returns how many
@@ -98,6 +102,12 @@ still never the address; pairs not yet in the ledger wait in the Durable
 Object like erased ids. After a Durable Object restore, the reviewed change
 that the restore needs anyway carries a method (`redactPolicyEntries`) that
 applies the inbox's `allowlist` pairs again; Banquinha gets no method for it.
+(Amended 2026-12-19, ADR 0018.) An erased agent deletion writes `message`
+entries like an erasure by ids, one per deleting principal, which a new
+nullable column `principal_id` names; it stays null for erasures and purges.
+The same D1 batch writes one control-audit row (`caller` `scheduled`, method
+`eraseAgentDeletions`, no acting user). A failed write is retried by the
+next run, as erased ids wait for the ledger today.
 
 **Inbox deletion must prove it finished.** The purge also deletes the inbox's
 dead letters and clears its purpose, finishes within 2 days of `deleteInbox`,

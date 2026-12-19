@@ -104,6 +104,70 @@ first fetches fail) is not delivered. Three methods, each with `schemaVersion: 1
   `http://` URL (`invalid_input`). Remove it; it is gone from the list, and
   `listControlAudit` shows the add and the remove with the acting user.
 
+### Agent deletion (can follow after go-live)
+
+An organization can let an agent delete the messages it has finished with
+([ADR 0018](../adr/0018-agent-deletion-scope.md)), for inboxes the agent
+owns end to end. The contract hash with this change is
+`b4cf4570dff0bc640910c685f4a2a413e5d67ab2b7119a8e359969523506551a`; copy
+the file again before building any of it.
+
+- **Granting.** `setGrant` takes a third scope, `delete`, and only together
+  with both others: `["read", "act", "delete"]`, in any order. `delete`
+  with only one of them, or alone, is `invalid_input` ("delete requires read
+  and act"). Offer it as a separate, opt-in choice per inbox, never as a
+  default: existing grants never gain it. `listGrants` shows it.
+- **What the agent can do.** Delete one message at a time, by id, and only
+  a message whose agent state is `processed` or `ignored`. A `new` or
+  `needs_human` message is refused, so a message a person was asked to look
+  at is never deleted by an agent. Each deletion is an act: it spends the
+  agent's daily act budget and appears in `listInboxActivity` as operation
+  `delete_message` (details `{ state }`), with the outcome `invalid_state`
+  for a refusal by state.
+- **The 24-hour window.** A deleted message disappears from every agent view
+  at once and is **pending deletion**. The scheduled run erases it once it
+  has been pending 24 hours, normally within 15 minutes after that, as an
+  erasure by id would. Until that erasure has run, even if it runs late, an
+  owner or admin can undo the deletion. Pending messages still count in
+  `getInboxStatus`'s storage use, and retention still deletes one whose
+  retention period ends first.
+- **`findMessages`** lists a pending message with `kind:
+  "pending_deletion"` and `pendingDeletion: { principalId, deletedAt }`
+  (the agent that deleted it and when; set only for that kind); its state,
+  labels, readers and decisions are reported as for a delivered message. A
+  `switch` over `kind` must handle the new value. It still searches by
+  sender only, so a pending feed item (which has no sender) is not listed.
+- **`restoreMessages`** (`schemaVersion: 1`, the inbox id and 1 to 500
+  message ids): owners and admins, never while impersonating, like
+  `eraseMessages`. It returns `{ restored, skipped }`. A restored message
+  comes back to agents exactly as it was (state, labels, decisions,
+  position in the feed: agents that already read past it are not shown it
+  as new mail), and the agent can delete it again. Ids already erased,
+  unknown, or not pending deletion are counted in `skipped`, never an error:
+  show "N restored, M could not be restored (already erased or not
+  deleted)". Repeating the call is safe. Another organization's inbox is
+  `not_found`; a deleted inbox is `invalid_state`.
+- **Audit.** Each `restoreMessages` call is in `listControlAudit` with the
+  acting user (details `{ requested, restored, skipped }`). Each erasure of
+  pending messages appears there as a row with no acting user, caller
+  `scheduled` and method `eraseAgentDeletions`, details `{ erased,
+  readers, principals }` (readers as a count; `principals`, the deleting
+  agents' ids). The erasure ledger records the ids with the deleting
+  principal. No reader list is returned for these erasures: no data-subject
+  request is involved.
+- **Acceptance check on `skeleton`:** grant an agent `read`, `act` and
+  `delete` on an inbox (and see `delete` alone refused). With the agent,
+  mark a delivered message `processed` and delete it
+  (`DELETE /v1/inboxes/:inboxId/messages/:messageId?expected_version=N`
+  with an `Idempotency-Key`, or the MCP tool `delete_message`): it is gone
+  from the agent's list, and `findMessages` for its sender shows it as
+  `pending_deletion` with the agent's principal. `restoreMessages` with its
+  id returns `restored: 1`; the agent sees it again with its state. Delete
+  it again and leave it: after 24 hours and the next scheduled run,
+  `findMessages` no longer lists it, `restoreMessages` skips it, and
+  `listControlAudit` shows the restore with the acting user and an
+  `eraseAgentDeletions` row.
+
 ## 3. Rules every caller follows
 
 - **One caller per organization context.** Never call with an

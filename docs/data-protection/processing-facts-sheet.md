@@ -81,11 +81,12 @@ the Worker, logs); see [Transfers](#transfers).
 | Quarantined mail | The same. After expiry it becomes a **stub**: body, attachments and R2 objects are deleted; headers, addresses, the verdict and the sending IP stay. |
 | Agents' work on a message | Labels (agent-chosen names), decisions (agent-written summary and data, which may quote the mail), message state, `message_access` (which principal read the body or an attachment, first and last time). |
 | Inbox records | Act audit (time, principal, key id, operation, message id, outcome, label names added or removed, decision ids); read counters (UTC day, principal, operation, count); sender allowlist (addresses or domains) and its change history (the entries, the acting user's id); stored act responses for idempotent retries. |
-| Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only); feed subscriptions (inbox, feed URL, status, fetch times and last error, the feed's `ETag` and `Last-Modified`, the URL it moved to, and the acting user who added it); the control audit of their adds and removes holds the feed URL without its query string. |
+| Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only, with the deleting agent principal's id for an agent deletion); feed subscriptions (inbox, feed URL, status, fetch times and last error, the feed's `ETag` and `Last-Modified`, the URL it moved to, and the acting user who added it); the control audit of their adds and removes holds the feed URL without its query string. |
 | Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). Feed events carry inbox and subscription ids; the few that name a URL (a move, a refused redirect) give it without its query string, fragment or user name, and none carries an item's title, author or text. |
 
 **Not processed:** Banquinha never sees delivered mail content (ADR 0007);
-`findMessages` returns metadata only. Agents cannot delete mail (ADR 0009).
+`findMessages` returns metadata only. Agents cannot erase mail, and delete
+it only where the organization granted the `delete` scope (below).
 There is no Analytics Engine dataset. There is no application-level
 encryption key; Cloudflare encrypts at rest.
 
@@ -332,6 +333,21 @@ DPA's.
   until the ledger has them. The ledger is kept 60 days, longer than the recovery lag,
   and is re-applied after any restore:
   [point-in-time restore runbook](../runbooks/point-in-time-restore.md).
+- **Agent deletion** (ADR 0018). Where the organization granted an agent
+  principal the `delete` scope (only with `read` and `act`), that agent may
+  delete a message it finished with (message state `processed` or
+  `ignored`), one id per call. The message leaves every agent view at once
+  and is **pending deletion**: its row stays, marked with the deleting
+  principal and the time, still counted in the storage quota and listed by
+  `findMessages` as `pending_deletion`. An owner or admin can undo it with
+  `restoreMessages` until it is erased. The scheduled run erases it once
+  it has been pending for the period in the table above, by the same step
+  as an erasure by ids (readers captured, act-audit label names cleared,
+  R2 content removed), and records it in the erasure ledger with the
+  deleting principal's id, and in the control audit as `eraseAgentDeletions`
+  with no acting user and its readers as a count. No reader list is
+  returned: no data-subject request is involved. Retention still deletes a
+  pending message whose retention period ends first.
 - **Access requests:** `findMessages` tells the organization what is held.
   Decision text comes from the organization's own agent (`list_decisions`).
   Raw copies of named messages come from an operator within 5 working
