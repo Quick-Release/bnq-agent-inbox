@@ -716,7 +716,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   restoreMessages(ctx: ProvisioningContextV1, input: RestoreMessagesInputV1): Promise<ProvisioningResult<RestoredMessagesV1>> {
     return this.#call("restoreMessages", ctx, input, decodeStrict(RestoreMessagesInput), async ({ ctx, input, note }) => {
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
-      const requested = input.messageIds.length;
+      const requested = new Set(input.messageIds).size;
       note.details = { requested };
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;

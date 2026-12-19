@@ -777,7 +777,8 @@ export interface FoundMessagesPageV1 {
 /**
  * What one `restoreMessages` call returned to agents. `skipped` counts given
  * ids (each once) that named no message pending deletion: erased, unknown,
- * or not deleted.
+ * never deleted, or already restored (a repeated call skips what the first
+ * one restored).
  */
 export interface RestoredMessagesV1 {
   readonly restored: number;
@@ -997,7 +998,8 @@ export interface ProvisioningMethodsV1 {
    */
   eraseMessages(ctx: ProvisioningContextV1, input: EraseMessagesInputV1): Promise<ProvisioningResult<ErasedMessagesV1>>;
   /**
-   * Undoes agent deletions (ADR 0018): each message pending deletion returns
+   * Undoes agent deletions (ADR 0018) until they are erased, normally 24
+   * hours after the deletion: each message pending deletion returns
    * to agents as it was, with its message state, version, labels, decisions
    * and delivery sequence, so a feed position already past it does not
    * deliver it again. An agent may delete it again as before. Ids erased

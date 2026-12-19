@@ -234,14 +234,17 @@ export const FindMessagesInputV1 = Schema.Struct({
   cursor: Schema.optionalKey(Schema.Struct({ receivedAt: Timestamp, messageId: MessageId })),
 });
 
-/** At most this many messages per `eraseMessages` call (ADR 0010). */
+/** At most this many messages per `eraseMessages` call (ADR 0010), and per `restoreMessages` call. */
 export const ERASE_BATCH = 500;
+
+/** 1 to `ERASE_BATCH` message ids. */
+const MessageIds = Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH));
 
 export const EraseMessagesInputV1 = Schema.Union([
   Schema.Struct({
     schemaVersion: Schema.Literal(1),
     inboxId: SafeId,
-    messageIds: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH)),
+    messageIds: MessageIds,
   }),
   Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, sender: Sender }),
 ]);
@@ -249,7 +252,7 @@ export const EraseMessagesInputV1 = Schema.Union([
 export const RestoreMessagesInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
-  messageIds: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH)),
+  messageIds: MessageIds,
 });
 
 /**

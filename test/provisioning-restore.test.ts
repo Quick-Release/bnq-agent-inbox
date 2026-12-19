@@ -85,17 +85,20 @@ describe("restoring a message an agent deleted", () => {
     expect(idsOf(await json(actor.token, `${base}/feed`))).toEqual([messageId, other]);
   });
 
-  it("is not delivered again to a feed position already past it", async () => {
+  it("is not delivered again to a feed position already past it, nor listed as a change past its deletion", async () => {
     const { inbox, actor, messageId, version, other, restore } = await deletableInbox();
     const base = `/v1/inboxes/${inbox.id}`;
     const first = await json(actor.token, `${base}/feed`);
     expect(idsOf(first)).toEqual([messageId, other]);
-    await deleteAs(actor.token, inbox.id, messageId, version);
+    const deleted = await deleteAs(actor.token, inbox.id, messageId, version);
 
     ok(await restore.restoreMessages(inbox.id, [messageId]));
 
     const next = await json(actor.token, `${base}/feed?cursor=${first["cursor"] as string}`);
     expect(idsOf(next)).toEqual([]);
+    // Its version is still the deletion's: a change for a position before it, none after.
+    expect(idsOf(await json(actor.token, `${base}/messages?changed_since=${deleted.version - 1}`))).toEqual([messageId]);
+    expect(idsOf(await json(actor.token, `${base}/messages?changed_since=${deleted.version}`))).toEqual([]);
   });
 
   it("is not erased by the maintenance call after it", async () => {
@@ -148,6 +151,8 @@ describe("restoring a message an agent deleted", () => {
     const stored = await runInDurableObject(env.INBOX.getByName(inbox.id), (_instance, state) =>
       state.storage.sql.exec("SELECT count(*) AS n FROM messages WHERE id = ?", messageId).one()["n"]);
     expect(stored).toBe(restored);
+    const ledger = await env.CONTROL.prepare("SELECT count(*) AS n FROM erasure_ledger WHERE inbox_id = ?").bind(inbox.id).first<{ n: number }>();
+    expect(ledger?.n).toBe(1 - restored);
   });
 });
 
