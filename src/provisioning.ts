@@ -710,8 +710,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
   /**
    * Undoes agent deletions by ids (ADR 0018): the messages still pending
    * deletion return to agents as they were; the rest are skipped. Nothing
-   * moves in storage, so the quota is unchanged. The audit holds counts; the
-   * log event, the restored ids.
+   * moves in storage, so the quota is unchanged. The audit holds the counts
+   * and the restored ids, which a Durable Object restore re-applies (the
+   * point-in-time runbook); the log event holds the ids too.
    */
   restoreMessages(ctx: ProvisioningContextV1, input: RestoreMessagesInputV1): Promise<ProvisioningResult<RestoredMessagesV1>> {
     return this.#call("restoreMessages", ctx, input, decodeStrict(RestoreMessagesInput), async ({ ctx, input, note }) => {
@@ -721,7 +722,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!inbox) return NOT_FOUND;
       if (inbox.deleted) return INBOX_DELETED;
       const { restored, skipped } = await inbox.stub.restoreMessages(input.messageIds);
-      note.details = { requested, restored: restored.length, skipped };
+      note.details = { requested, restored: restored.length, skipped, restoredIds: [...restored] };
       if (restored.length > 0) {
         log("info", "agent-deletions.restored", { inboxId: input.inboxId, restored: restored.length, skipped, messageIds: [...restored] });
       }

@@ -9,6 +9,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { Effect } from "effect";
 import { ControlLayer, inboxOrganization, markInboxPurged, type AuditRow } from "./control.ts";
 import type { Env } from "./env.ts";
+import { recordAgentDeletionErasures } from "./erasure-ledger.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log } from "./log.ts";
 import { inboxPrefix } from "./mail-keys.ts";
@@ -57,6 +58,19 @@ export class InboxDeletionWorkflow extends WorkflowEntrypoint<Env, InboxDeletion
     await step.sleep("wait for in-flight mail", IN_FLIGHT_GRACE);
 
     const objectsDeleted = await this.#deletePrefix(step, "delete mail page", prefix);
+
+    // Agent deletions erased by a scheduled run whose ledger write failed
+    // wait in the object for the next run, which leaves deleted inboxes out:
+    // record them before the purge takes them. A retried step may write them
+    // twice, as a retried scheduled run may (ADR 0018).
+    await step.do("record agent deletions", async () => {
+      const unrecorded = await inboxStub(this.env, inboxId).unrecordedAgentDeletions();
+      if (unrecorded.length === 0) return;
+      const control = ControlLayer(this.env.CONTROL);
+      const inbox = await Effect.runPromise(inboxOrganization(inboxId).pipe(Effect.provide(control)));
+      if (!inbox) return;
+      await Effect.runPromise(recordAgentDeletionErasures(Date.now(), inbox.organization_id, inboxId, unrecorded).pipe(Effect.provide(control)));
+    });
 
     await step.do("purge durable object", () => purgeInboxObject(this.env, inboxId));
 

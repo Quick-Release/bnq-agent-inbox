@@ -384,6 +384,17 @@ const visible = (alias: "" | "m." = "") => `${alias}state = 'delivered' AND ${al
 const VISIBLE = visible();
 const VISIBLE_M = visible("m.");
 
+/**
+ * `duplicate_of` as agents see it, as `alias` names `messages` in the query
+ * (an alias is needed: the subquery's own `messages` would take a bare name):
+ * a reference to a message pending deletion reads as null, so a visible copy
+ * never reveals a hidden message's id (ADR 0005, ADR 0018). The stored
+ * reference stays, so a restore brings it back.
+ */
+const visibleDuplicateOf = (alias: "m.") =>
+  `CASE WHEN EXISTS (SELECT 1 FROM messages d WHERE d.id = ${alias}duplicate_of AND d.pending_deletion_at IS NOT NULL)
+    THEN NULL ELSE ${alias}duplicate_of END AS duplicate_of`;
+
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
 const latestMigration = (): number =>
   Math.max(0, ...Object.keys(inboxMigrations).map((key) => Number(/^(\d+)_/.exec(key)?.[1] ?? 0)));
@@ -1332,7 +1343,7 @@ const feedProvenance = ({ feed_subscription_id, feed_url, feed_item_url }: FeedC
 
 /** The columns of a `DeliveredSummary`, selected from `messages m`; shared by list and search. */
 const summaryColumns = (sql: SqlClient.SqlClient) =>
-  sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, m.duplicate_of, m.raw_size,
+  sql`m.id, m.delivery_sequence, m.delivered_at, m.agent_state, m.version, ${sql.literal(visibleDuplicateOf("m."))}, m.raw_size,
     m.unparsed_code, m.author_mailbox, m.authentication_verdict, m.auth_record,
     m.source, m.feed_subscription_id, m.feed_url, m.feed_item_url, m.feed_author,
     substr(m.subject, 1, ${SUMMARY_PREVIEW_CHARS}) AS subject, length(m.subject) > ${SUMMARY_PREVIEW_CHARS} AS subject_cut,
@@ -1543,6 +1554,18 @@ export class InboxDO extends DurableObject<Env> {
         if (marked.length === 1 && policyMode !== undefined) yield* sql`UPDATE sender_policy SET mode = ${policyMode} WHERE id = 1`;
       }));
     })));
+  }
+
+  /**
+   * The agent deletions erased but not yet in the erasure ledger (ADR 0018).
+   * The scheduled run leaves deleted inboxes out, so the deletion Workflow
+   * records these itself before the purge removes them. Read-only; answers
+   * in any state, as the inbox is marked deleting by then.
+   */
+  unrecordedAgentDeletions(): ReadonlyArray<UnrecordedAgentDeletion> {
+    this.#assertEu();
+    if (this.#state() === "not_provisioned") return [];
+    return this.ctx.storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [];
   }
 
   /** First step of a deletion (ADR 0005): from here on the inbox refuses ingestion and policy writes. */
@@ -2109,10 +2132,10 @@ export class InboxDO extends DurableObject<Env> {
           SELECT id, envelope_from, envelope_to,
                  from_header, to_header, cc_header, reply_to, subject, date_header, message_id, in_reply_to,
                  references_header, auto_submitted, list_id, content_type,
-                 raw_size, delivery_sequence, delivered_at, duplicate_of, author_mailbox, authentication_verdict,
+                 raw_size, delivery_sequence, delivered_at, ${sql.literal(visibleDuplicateOf("m."))}, author_mailbox, authentication_verdict,
                  auth_record, body_text, text_source, text_truncated, unparsed_code, headers_truncated, agent_state, version,
                  source, feed_subscription_id, feed_url, feed_item_url, feed_author, feed_enclosures
-          FROM messages WHERE id = ${id} AND ${sql.literal(VISIBLE)}`;
+          FROM messages m WHERE id = ${id} AND ${sql.literal(VISIBLE)}`;
         if (!row) return null;
         const { feed_subscription_id, feed_url, feed_item_url, ...fields } = row;
         const attachments = (yield* readAttachments(id)).map(({ r2_key: _key, ...attachment }) => attachment);
@@ -2498,8 +2521,8 @@ export class InboxDO extends DurableObject<Env> {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return yield* sql<MessageSummary>`
-          SELECT id, subject, from_header, envelope_to, received_at, duplicate_of
-          FROM messages WHERE ${sql.literal(VISIBLE)} ORDER BY delivery_sequence DESC LIMIT 50`;
+          SELECT id, subject, from_header, envelope_to, received_at, ${sql.literal(visibleDuplicateOf("m."))}
+          FROM messages m WHERE ${sql.literal(VISIBLE)} ORDER BY delivery_sequence DESC LIMIT 50`;
       }),
     );
   }
