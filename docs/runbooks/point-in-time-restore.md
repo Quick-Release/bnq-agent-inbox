@@ -59,7 +59,7 @@ purpose. Run every command on `skeleton` first.
 
    ```sh
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
-     --command "SELECT at, organization_id, inbox_id, kind, message_ids, entries FROM erasure_ledger ORDER BY id" \
+     --command "SELECT at, organization_id, inbox_id, kind, message_ids, entries, principal_id FROM erasure_ledger ORDER BY id" \
      > ledger-export.json
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
      --command "SELECT hash, created_at, name, applied_at FROM __alchemy_migrations ORDER BY id" \
@@ -105,11 +105,11 @@ purpose. Run every command on `skeleton` first.
    jq -r '.[0].results[].name' migrations-now.json > applied-now.txt
    comm -23 applied-before.txt applied-now.txt
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --json \
-     --command "SELECT name FROM pragma_table_info('erasure_ledger') WHERE name = 'entries'"
+     --command "SELECT name FROM pragma_table_info('erasure_ledger') WHERE name IN ('entries', 'principal_id')"
    ```
 
-   If `comm` prints nothing and the last command returns `entries`, the
-   schema is current: go to step 4. Otherwise, for each name `comm`
+   If `comm` prints nothing and the last command returns both `entries` and
+   `principal_id`, the schema is current: go to step 4. Otherwise, for each name `comm`
    printed, oldest first, a reviewed step: read the migration file of that
    name in `migrations/control/` (from a checkout of the deployed commit;
    the recorded name is the file name, `.sql` included),
@@ -131,23 +131,30 @@ purpose. Run every command on `skeleton` first.
    the commands above before going on.
 
 4. **Put the lost ledger entries back.** Every exported entry at or after the
-   restore point (`at` is in milliseconds) is missing now. Generate the
-   inserts and run them:
+   restore point (`at` is in milliseconds) is missing now. Go back one hour
+   from the restore point: the scheduled run dates an entry by its
+   scheduled time, and writes it later in the run (or a later run, after a
+   failed write), so an entry written after the restore point may carry an
+   earlier `at`. An entry the restore kept is then written twice, which is
+   harmless (ADR 0018 accepts duplicate entries). Generate the inserts and
+   run them:
 
    ```sh
-   SINCE=<restore point in epoch milliseconds>
+   SINCE=$(( <restore point in epoch milliseconds> - 3600000 ))
    jq -r --argjson since "$SINCE" '.[0].results[] | select(.at >= $since)
-     | if ([.organization_id, .inbox_id, .kind, .message_ids, .entries] | map(tostring) | join("") | test("\u0027"))
+     | if ([.organization_id, .inbox_id, .kind, .message_ids, .entries, .principal_id] | map(tostring) | join("") | test("\u0027"))
        then error("a value holds a quote: stop and write this insert by hand") else . end
      | .entries //= "[]"
-     | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027, \u0027\(.entries)\u0027);"' \
+     | (if .principal_id == null then "NULL" else "\u0027\(.principal_id)\u0027" end) as $principal
+     | "INSERT INTO erasure_ledger (at, organization_id, inbox_id, kind, message_ids, entries, principal_id) VALUES (\(.at), \u0027\(.organization_id)\u0027, \u0027\(.inbox_id)\u0027, \u0027\(.kind)\u0027, \u0027\(.message_ids)\u0027, \u0027\(.entries)\u0027, \($principal));"' \
      ledger-export.json > ledger-reapply.sql
    npx wrangler d1 execute bnq-agent-inbox-<stage>-control --remote --file ledger-reapply.sql
    ```
 
    (`\u0027` is a single quote, kept out of the shell's quoting.) The values
-   are ids, entry kinds, JSON arrays of UUIDs (`message`) and JSON arrays of
-   `[changeId, position]` number pairs (`allowlist`), so none holds a quote,
+   are ids, entry kinds, JSON arrays of UUIDs (`message`), JSON arrays of
+   `[changeId, position]` number pairs (`allowlist`) and the deleting
+   principal's id of an agent deletion (ADR 0018), so none holds a quote,
    and the generator stops if one does; read `ledger-reapply.sql` before
    running it anyway.
 
@@ -270,11 +277,13 @@ rules:
    recovery, so do not find out on production.
 
 2. **Re-apply the inbox's `message` entries** written at or after the
-   restore point (rule 2):
+   restore point (rule 2), going back one hour as in the D1 section's
+   step 4 (the scheduled run dates agent-deletion entries by its scheduled
+   time):
 
    ```sql
    SELECT at, message_ids FROM erasure_ledger
-     WHERE inbox_id = '<inboxId>' AND kind = 'message' AND at >= <restore point in epoch milliseconds>
+     WHERE inbox_id = '<inboxId>' AND kind = 'message' AND at >= <restore point in epoch milliseconds> - 3600000
      ORDER BY at;
    ```
 
@@ -292,7 +301,7 @@ rules:
 
    ```sql
    SELECT at, entries FROM erasure_ledger
-     WHERE inbox_id = '<inboxId>' AND kind = 'allowlist' AND at >= <restore point in epoch milliseconds>
+     WHERE inbox_id = '<inboxId>' AND kind = 'allowlist' AND at >= <restore point in epoch milliseconds> - 3600000
      ORDER BY at;
    ```
 
@@ -310,11 +319,32 @@ rules:
    with their `changed_at` before applying. The current allowlist is not touched, as
    the erasure never touched it.
 
-4. **R2 is not restored** (it has no versioning), so a restored message whose
+4. **Re-apply the restores of agent deletions** (ADR 0018). A message an
+   agent deleted and an owner or admin restored after the restore point is
+   pending deletion again, and the next maintenance call erases it once its
+   original deletion is 24 hours old, which may be at once. The restore
+   writes no ledger entry; its control-audit row holds the restored ids:
+
+   ```sql
+   SELECT at, details FROM control_audit
+     WHERE method = 'restoreMessages' AND target_id = '<inboxId>' AND outcome = 'ok'
+       AND at >= <restore point in epoch milliseconds> - 86400000
+     ORDER BY at;
+   ```
+
+   Compare each row's `restoredIds` with the restored object's pending
+   deletions (`findMessages` with `kind: "pending_deletion"`, through
+   Banquinha, gives each one's deletion time): restore an id again only
+   when the audit row is later than the id's pending deletion, as a later
+   deletion is the agent's own and stands. The reviewed change makes these
+   `restoreMessages` calls straight after the restore, before the object
+   serves a maintenance call.
+
+5. **R2 is not restored** (it has no versioning), so a restored message whose
    raw mail was deleted has a row and no content (what agents see for it is
    untested). Step 2 or retention removes the row.
 
-5. **Mail past its retention period comes back** too; the inbox's next
+6. **Mail past its retention period comes back** too; the inbox's next
    maintenance call deletes it again.
 
 If both D1 and a Durable Object are restored, do D1 first (all of the

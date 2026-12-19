@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProvisioningContextV1 } from "../src/contract/provisioning.ts";
 import worker from "../src/index.ts";
 import { actableInbox, decisionHttp, deleteHttp, deliver, labelsHttp, setStateHttp } from "./agent-act-helpers.ts";
-import { SENDER } from "./agent-mail-helpers.ts";
+import { deliverRaw, plainMail, SENDER } from "./agent-mail-helpers.ts";
 import { agent, freshIp, HOST, ok } from "./agent-test-helpers.ts";
 import { contextFor, notFound } from "./provisioning-test-helpers.ts";
 
@@ -112,6 +112,52 @@ describe("restoring a message an agent deleted", () => {
     expect((await get(actor.token, `/v1/inboxes/${inbox.id}/messages/${messageId}`)).status).toBe(200);
   });
 
+  it("hides it from its copies' duplicate_of while pending, copies before and after the deletion alike, and restores the reference", async () => {
+    const { org, inbox, actor } = await actableInbox(["read", "act", "delete"]);
+    const raw = plainMail(inbox.address, "Press release", "Body", { messageId: `<${crypto.randomUUID()}@example.com>` });
+    const original = await deliverRaw(inbox.address, raw);
+    const earlier = await deliverRaw(inbox.address, raw);
+    const finished = await setStateHttp({ token: actor.token, inboxId: inbox.id, messageId: original, state: "processed" });
+    const { version } = await finished.json() as { version: number };
+    const base = `/v1/inboxes/${inbox.id}`;
+    const duplicateOf = async (id: string) => {
+      const listed = (await json(actor.token, `${base}/messages`))["messages"] as ReadonlyArray<{ id: string; duplicate_of: string | null }>;
+      const found = (await json(actor.token, `${base}/search?q=Press&sort=newest`))["messages"] as ReadonlyArray<{ id: string; duplicate_of: string | null }>;
+      return [
+        (await json(actor.token, `${base}/messages/${id}`))["duplicate_of"],
+        listed.find((message) => message.id === id)?.duplicate_of,
+        found.find((message) => message.id === id)?.duplicate_of,
+      ];
+    };
+    expect(await duplicateOf(earlier)).toEqual([original, original, original]);
+
+    await deleteAs(actor.token, inbox.id, original, version);
+    const later = await deliverRaw(inbox.address, raw);
+
+    expect(await duplicateOf(earlier)).toEqual([null, null, null]);
+    expect(await duplicateOf(later)).toEqual([null, null, null]);
+    ok(await restoringAs(org.organizationId).restoreMessages(inbox.id, [original]));
+
+    expect(await duplicateOf(earlier)).toEqual([original, original, original]);
+    expect(await duplicateOf(later)).toEqual([original, original, original]);
+  });
+
+  it("stays restored when the deletion is retried under its first key, which replays the first result", async () => {
+    const { inbox, actor, messageId, version, restore } = await deletableInbox();
+    const call = { token: actor.token, inboxId: inbox.id, messageId, expectedVersion: version, key: crypto.randomUUID() };
+    const first = await deleteHttp(call);
+    expect(first.status).toBe(200);
+    const firstBody = await first.json() as Record<string, unknown>;
+    ok(await restore.restoreMessages(inbox.id, [messageId]));
+
+    const replay = await deleteHttp(call);
+
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("idempotency-replayed")).toBe("true");
+    expect(await replay.json()).toEqual({ ...firstBody, replayed: true });
+    expect((await get(actor.token, `/v1/inboxes/${inbox.id}/messages/${messageId}`)).status).toBe(200);
+  });
+
   it("lets the agent delete it again under the usual rules", async () => {
     const { inbox, actor, messageId, version, restore } = await deletableInbox();
     const deleted = await deleteAs(actor.token, inbox.id, messageId, version);
@@ -182,7 +228,7 @@ describe("who may restore", () => {
     expect((await get(actor.token, `/v1/inboxes/${inbox.id}/messages/${messageId}`)).status).toBe(404);
   });
 
-  it("is audited with the acting user and counts, and refusals are audited too", async () => {
+  it("is audited with the acting user, counts and restored ids, and refusals are audited too", async () => {
     const { org, inbox, actor, messageId, version } = await deletableInbox();
     await deleteAs(actor.token, inbox.id, messageId, version);
     await restoringAs(org.organizationId, { actorRole: "viewer" }).restoreMessages(inbox.id, [messageId]);
@@ -192,7 +238,7 @@ describe("who may restore", () => {
     const entries = ok(await env.PROVISIONING.listControlAudit(contextFor(org.organizationId), { schemaVersion: 1, method: "restoreMessages" }))
       .entries.map(({ actorUserId, actorRole, targetType, targetId, outcome, details }) => ({ actorUserId, actorRole, targetType, targetId, outcome, details }));
     expect(entries).toEqual([
-      { actorUserId: "user-restoring", actorRole: "admin", targetType: "inbox", targetId: inbox.id, outcome: "ok", details: { requested: 2, restored: 1, skipped: 1 } },
+      { actorUserId: "user-restoring", actorRole: "admin", targetType: "inbox", targetId: inbox.id, outcome: "ok", details: { requested: 2, restored: 1, skipped: 1, restoredIds: [messageId] } },
       { actorUserId: "user-a", actorRole: "viewer", targetType: null, targetId: null, outcome: "forbidden", details: null },
     ]);
   });

@@ -6,7 +6,7 @@
  * happens at real time. The scheduled run visits every inbox in this file's
  * storage, so these tests live apart from the other scheduled jobs.
  */
-import { createScheduledController, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { createScheduledController, env, introspectWorkflowInstance, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env.ts";
@@ -215,6 +215,32 @@ describe("a failed ledger write", () => {
     ]);
     await runScheduled(deletedAt + 26 * HOUR_MS);
     expect(await ledgerOf(inbox.id)).toHaveLength(1);
+  });
+});
+
+describe("an inbox deleted before a failed ledger write is retried", () => {
+  it("has its deletion Workflow record the held erasure before the purge", async () => {
+    const { org, inbox, actor, messageId } = await deletableInbox();
+    await read(actor.token, inbox.id, messageId);
+    const deletedAt = Date.now();
+    await finishAndDelete(actor.token, inbox.id, messageId);
+    await withLedgerAway(() => runScheduled(deletedAt + 25 * HOUR_MS));
+    expect(await ledgerOf(inbox.id)).toEqual([]);
+    await using deletion = await introspectWorkflowInstance(env.INBOX_DELETION, inbox.id);
+    await deletion.modify(async (m) => {
+      await m.disableSleeps();
+    });
+
+    ok(await org.deleteInbox(inbox.id));
+    await deletion.waitForStatus("complete");
+
+    expect(await ledgerOf(inbox.id)).toEqual([
+      { kind: "message", messageIds: [messageId], principalId: actor.principalId },
+      { kind: "inbox", messageIds: [], principalId: null },
+    ]);
+    expect(await agentDeletionAudit(org.organizationId)).toEqual([
+      expect.objectContaining({ details: { erased: 1, readers: 1, principals: [actor.principalId] } }),
+    ]);
   });
 });
 

@@ -147,13 +147,28 @@ applies.
   nothing else; the version stays the deletion's, so the agent can delete
   the message again at that version, and a feed cursor already past it does
   not deliver it again. Each call writes one control-audit row with the
-  acting user and `{ requested, restored, skipped }`.
+  acting user and `{ requested, restored, skipped, restoredIds }`
+  (amended after the #218 review): the ids, so a restore of the inbox object
+  from a recovery copy can re-apply restores the copy predates
+  (`docs/runbooks/point-in-time-restore.md`), as it re-applies the ledger.
 - **Retention first.** A pending message whose retention period ends first
   is deleted by retention; the later erasure is then a no-op with no ledger
   entry.
 - **Log events** (ADR 0011): `agent_message_deleted`,
   `agent-deletions.erased`, `agent-deletions.restored` and
   `agent-deletions.record-failed`, ids and counts only.
+- **Copies do not reveal a pending message** (amended after the #218 review).
+  A probable duplicate's `duplicate_of` (ADR 0005) that names a message
+  pending deletion reads as null in every agent view, for copies stored
+  before and after the deletion; the stored reference stays, so a deletion
+  restore brings it back.
+- **A deleted inbox records its held erasures** (amended after the #218
+  review). The scheduled run leaves deleted inboxes out, so the deletion
+  Workflow writes the agent deletions an inbox still holds unrecorded to
+  the ledger before its purge.
+- **Ledger time is the run's scheduled time,** so an entry written after a
+  recovery point may be dated before it; the point-in-time runbook goes
+  back one hour when re-applying the ledger and carries `principal_id`.
 - **Known gap.** If the D1 write succeeds and the inbox's confirmation
   fails, the next run writes the same deletions again, so the ledger and the
   control audit hold them twice, the same window a repeated `eraseMessages`
