@@ -160,7 +160,7 @@ export const ListCredentialsInputV1 = Schema.Struct({
   cursor: Schema.optionalKey(Schema.Struct({ createdAt: Timestamp, keyId: KeyId })),
 });
 
-/** One or two scopes; that each appears once and `act` comes with `read` is checked by `setGrant`. */
+/** One to three scopes; that each appears once, `act` comes with `read` and `delete` with both is checked by `setGrant`. */
 export const SetGrantInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   principalId: SafeId,
