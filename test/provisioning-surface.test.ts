@@ -42,6 +42,7 @@ describe("provisioning RPC surface", () => {
       "removeAllowlistEntries",
       "removeFeedSubscription",
       "removeGrant",
+      "restoreMessages",
       "resumeInbox",
       "revokeCredential",
       "rotateCredential",

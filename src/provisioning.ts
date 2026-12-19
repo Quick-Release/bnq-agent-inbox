@@ -71,6 +71,8 @@ import {
   type FoundMessagesPageV1,
   type EraseMessagesInputV1,
   type ErasedMessagesV1,
+  type RestoreMessagesInputV1,
+  type RestoredMessagesV1,
   type AddFeedSubscriptionInputV1,
   type FeedSubscriptionListV1,
   type FeedSubscriptionRefInputV1,
@@ -131,6 +133,7 @@ import {
   ListQuarantineInputV1 as ListQuarantineInput,
   FindMessagesInputV1 as FindMessagesInput,
   EraseMessagesInputV1 as EraseMessagesInput,
+  RestoreMessagesInputV1 as RestoreMessagesInput,
   AddFeedSubscriptionInputV1 as AddFeedSubscriptionInput,
   FeedSubscriptionRefInputV1 as FeedSubscriptionRefInput,
   ProvisioningContextV1 as ProvisioningContext,
@@ -701,6 +704,28 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       }
       await publishInboxQuota(this.env.CONTROL, input.inboxId, inbox.quotaRevision, quota);
       return { ok: true, erased, skipped, readers, more, allowlistEntriesErased };
+    });
+  }
+
+  /**
+   * Undoes agent deletions by ids (ADR 0018): the messages still pending
+   * deletion return to agents as they were; the rest are skipped. Nothing
+   * moves in storage, so the quota is unchanged. The audit holds counts; the
+   * log event, the restored ids.
+   */
+  restoreMessages(ctx: ProvisioningContextV1, input: RestoreMessagesInputV1): Promise<ProvisioningResult<RestoredMessagesV1>> {
+    return this.#call("restoreMessages", ctx, input, decodeStrict(RestoreMessagesInput), async ({ ctx, input, note }) => {
+      const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
+      const requested = input.messageIds.length;
+      note.details = { requested };
+      if (!inbox) return NOT_FOUND;
+      if (inbox.deleted) return INBOX_DELETED;
+      const { restored, skipped } = await inbox.stub.restoreMessages(input.messageIds);
+      note.details = { requested, restored: restored.length, skipped };
+      if (restored.length > 0) {
+        log("info", "agent-deletions.restored", { inboxId: input.inboxId, restored: restored.length, skipped, messageIds: [...restored] });
+      }
+      return { ok: true, restored: restored.length, skipped };
     });
   }
 

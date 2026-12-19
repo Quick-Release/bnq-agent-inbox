@@ -192,6 +192,13 @@ export interface LogEvents {
   "agent-deletions.erased": Info<InboxField & {
     readonly erased: number; readonly readers: number; readonly more: boolean; readonly messageIds: ReadonlyArray<string>;
   }>;
+  /**
+   * An owner or admin restored messages agents deleted (`restoreMessages`,
+   * ADR 0018): the restored ids, and how many given ids were not pending.
+   */
+  "agent-deletions.restored": Info<InboxField & {
+    readonly restored: number; readonly skipped: number; readonly messageIds: ReadonlyArray<string>;
+  }>;
   /** Erased agent deletions could not be written to the erasure ledger; the inbox keeps them for the next run. */
   "agent-deletions.record-failed": Caught<InboxField & { readonly unrecorded: number }>;
   "feed.enqueue-failed": Caught<{}>;

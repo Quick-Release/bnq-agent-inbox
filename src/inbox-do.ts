@@ -48,7 +48,7 @@ import {
 import { type AgentState, messageIdText } from "./message-view.ts";
 import { readActivity, readUsage, type ActivityQuery, type UsageRange } from "./inbox-audit.ts";
 import {
-  clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory,
+  clearAuditLabels, erasableMessages, findBySender, readersOf, redactPolicyEntries, redactPolicyHistory, restorePending,
   type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
   type UnrecordedAgentDeletion,
 } from "./inbox-erasure.ts";
@@ -2412,6 +2412,19 @@ export class InboxDO extends DurableObject<Env> {
           quota: yield* refreshQuotaState(quota),
         };
       }));
+    }));
+  }
+
+  /**
+   * Restores messages pending deletion (ADR 0018) in one transaction. The
+   * maintenance call's erasure runs in its own transaction in this object, so
+   * the two never interleave: a message is either restored before the
+   * erasure selects it, or erased first and skipped here.
+   */
+  restoreMessages(messageIds: ReadonlyArray<string>): Promise<{ readonly restored: ReadonlyArray<string>; readonly skipped: number }> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(restorePending(messageIds));
     }));
   }
 

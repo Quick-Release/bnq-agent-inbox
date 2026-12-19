@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "293c18f4764d0470367b5df8ff89d82f27fa7dd16b884c0d8474651c9355827b";
+const CONTRACT_SHA256 = "5dc13f7e8d3097c5bee017542ca2a874631b7acc87dabfdfe81c0e82120e8f72";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -47,6 +47,7 @@ const typeChecks: {
   listControlAudit: Same<typeof Schemas.ListControlAuditInputV1.Type, Contract.ListControlAuditInputV1>;
   findMessages: Same<typeof Schemas.FindMessagesInputV1.Type, Contract.FindMessagesInputV1>;
   eraseMessages: Same<typeof Schemas.EraseMessagesInputV1.Type, Contract.EraseMessagesInputV1>;
+  restoreMessages: Same<typeof Schemas.RestoreMessagesInputV1.Type, Contract.RestoreMessagesInputV1>;
   addFeedSubscription: Same<typeof Schemas.AddFeedSubscriptionInputV1.Type, Contract.AddFeedSubscriptionInputV1>;
   feedSubscriptionRef: Same<typeof Schemas.FeedSubscriptionRefInputV1.Type, Contract.FeedSubscriptionRefInputV1>;
   // The contract repeats these lists (it imports nothing); they must match the act pipeline's own.
@@ -56,7 +57,7 @@ const typeChecks: {
   context: true, createInbox: true, listInboxes: true, listMailDomains: true, updateInbox: true, isAddressAvailable: true, inboxRef: true, setPolicyMode: true, allowlist: true, listQuarantine: true,
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
-  findMessages: true, eraseMessages: true, addFeedSubscription: true, feedSubscriptionRef: true,
+  findMessages: true, eraseMessages: true, restoreMessages: true, addFeedSubscription: true, feedSubscriptionRef: true,
   actOutcomes: true, agentStates: true,
 };
 
@@ -176,6 +177,10 @@ const examples: ReadonlyArray<{
   {
     name: "eraseMessages by sender", schema: Schemas.EraseMessagesInputV1,
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), sender: "person@outside.test" }, optional: [],
+  },
+  {
+    name: "restoreMessages", schema: Schemas.RestoreMessagesInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageIds: [crypto.randomUUID()] }, optional: [],
   },
   {
     name: "addFeedSubscription", schema: Schemas.AddFeedSubscriptionInputV1,

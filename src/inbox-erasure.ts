@@ -17,7 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { AgentState } from "./message-view.ts";
 import { normaliseAllowlistEntry } from "./sender-policy.ts";
 
-export type FoundMessageKind = "delivered" | "quarantined" | "stub";
+export type FoundMessageKind = "delivered" | "quarantined" | "stub" | "pending_deletion";
 
 export interface FoundMessageCursor {
   readonly receivedAt: number;
@@ -32,12 +32,14 @@ export interface FoundMessage {
   readonly rawSize: number;
   readonly attachments: number;
   readonly state: AgentState | null;
-  /** Current labels, by name; empty unless delivered. */
+  /** Current labels, by name; empty unless delivered (pending deletion included). */
   readonly labels: ReadonlyArray<string>;
-  /** Who read the body or attachments; empty unless delivered. */
+  /** Who read the body or attachments; empty unless delivered (pending deletion included). */
   readonly readers: ReadonlyArray<FoundMessageReader>;
-  /** How many decisions agents recorded; 0 unless delivered. Never their text. */
+  /** How many decisions agents recorded; 0 unless delivered (pending deletion included). Never their text. */
   readonly decisions: number;
+  /** Who deleted it and when, only for `pending_deletion` (ADR 0018). */
+  readonly pendingDeletion?: { readonly principalId: string; readonly deletedAt: number };
 }
 
 export interface FoundMessageReader {
@@ -86,8 +88,8 @@ export const findBySender = Effect.fnUntraced(function* (sender: string, limit: 
   const after = cursor === undefined ? sql`1 = 1` : sql`(received_at, id) > (${cursor.receivedAt}, ${cursor.messageId})`;
   const rows = yield* sql<{
     id: string; received_at: number; delivered_at: number | null; state: "delivered" | "quarantined"; body_dropped: 0 | 1;
-    raw_size: number; attachments: number; agent_state: AgentState;
-  }>`SELECT id, received_at, delivered_at, state, body_dropped, raw_size, agent_state,
+    raw_size: number; attachments: number; agent_state: AgentState; pending_deletion_at: number | null; pending_deletion_by: string | null;
+  }>`SELECT id, received_at, delivered_at, state, body_dropped, raw_size, agent_state, pending_deletion_at, pending_deletion_by,
       (SELECT count(*) FROM attachments WHERE message_id = messages.id) AS attachments
     FROM messages WHERE ${senderMatch(sql, sender)} AND ${after}
     ORDER BY received_at, id LIMIT ${limit + 1}`;
@@ -99,17 +101,22 @@ export const findBySender = Effect.fnUntraced(function* (sender: string, limit: 
   const decisions = yield* decisionCountsOf(delivered);
   const messages = page.map((row): FoundMessage => {
     const isDelivered = row.state === "delivered";
+    // Both pending-deletion columns are set together (a CHECK in `5_agent_deletion`).
+    const deletion = row.pending_deletion_at === null || row.pending_deletion_by === null
+      ? undefined
+      : { principalId: row.pending_deletion_by, deletedAt: row.pending_deletion_at };
     return {
       messageId: row.id,
       receivedAt: row.received_at,
       deliveredAt: row.delivered_at,
-      kind: isDelivered ? "delivered" : row.body_dropped === 1 ? "stub" : "quarantined",
+      kind: deletion ? "pending_deletion" : isDelivered ? "delivered" : row.body_dropped === 1 ? "stub" : "quarantined",
       rawSize: row.raw_size,
       attachments: row.attachments,
       state: isDelivered ? row.agent_state : null,
       labels: labels.get(row.id) ?? [],
       readers: readers.get(row.id) ?? [],
       decisions: decisions.get(row.id) ?? 0,
+      ...deletion && { pendingDeletion: deletion },
     };
   });
   const last = messages.at(-1);
@@ -134,6 +141,23 @@ const decisionCountsOf = Effect.fnUntraced(function* (ids: ReadonlyArray<string>
   const rows = yield* sql<{ message_id: string; decisions: number }>`SELECT message_id, count(*) AS decisions FROM decisions
     WHERE ${idIn(sql, "message_id", ids)} GROUP BY message_id`;
   return new Map(rows.map(({ message_id, decisions }) => [message_id, decisions]));
+});
+
+/**
+ * Undoes agent deletions (ADR 0018), inside the caller's transaction: clears
+ * both pending-deletion columns of the given ids that are still pending, so
+ * the maintenance call's erasure no longer selects them. Nothing else
+ * changes: state, version, labels, decisions and the delivery sequence stay
+ * as they were. Returns the restored ids and how many distinct given ids were
+ * not pending (erased, unknown or never deleted).
+ */
+export const restorePending = Effect.fnUntraced(function* (messageIds: ReadonlyArray<string>) {
+  const sql = yield* SqlClient.SqlClient;
+  const requested = [...new Set(messageIds)];
+  const rows = yield* sql<{ id: string }>`UPDATE messages SET pending_deletion_at = NULL, pending_deletion_by = NULL
+    WHERE ${idIn(sql, "id", requested)} AND pending_deletion_at IS NOT NULL RETURNING id`;
+  const restored = rows.map(({ id }) => id).sort();
+  return { restored, skipped: requested.length - restored.length };
 });
 
 /**

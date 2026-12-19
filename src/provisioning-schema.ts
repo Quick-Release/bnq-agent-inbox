@@ -246,6 +246,12 @@ export const EraseMessagesInputV1 = Schema.Union([
   Schema.Struct({ schemaVersion: Schema.Literal(1), inboxId: SafeId, sender: Sender }),
 ]);
 
+export const RestoreMessagesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  messageIds: Schema.Array(MessageId).check(Schema.isMinLength(1), Schema.isMaxLength(ERASE_BATCH)),
+});
+
 /**
  * A raw feed URL; the rules (ADR 0016) are checked by `addFeedSubscription`.
  * This bound is above the URL cap (a config value) and only keeps the check
