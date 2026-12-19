@@ -164,7 +164,7 @@ const makeHandler = (env: Env, oauth: boolean) =>
     ({ authInfo }) => {
       const principal = principalOf(authInfo);
       const server = new McpServer(SERVER_INFO, { capabilities: { tools: { listChanged: false } } });
-      const holds = (scope: string) => principal.grants.some((grant) => (grant.scopes as ReadonlyArray<string>).includes(scope));
+      const holds = (scope: AnyAgentOperation["scope"]) => principal.grants.some((grant) => grant.scopes.includes(scope));
       const operations = oauth ? AGENT_OPERATIONS.filter(op => op.scope === "read" && dotTools.has(op.name)) : AGENT_OPERATIONS;
       for (const operation of operations) registerOperation(server, operation, principal, env, oauth);
       const listed = operations.filter((operation) => operation.scope === "read" || holds(operation.scope));

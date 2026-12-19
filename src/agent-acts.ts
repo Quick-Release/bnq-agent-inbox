@@ -19,6 +19,7 @@ import {
 import { chargePrincipal, RETRY_AFTER_SECONDS } from "./agent-gate.ts";
 import { canonicalJson } from "./canonical-json.ts";
 import type { AgentPrincipal } from "./authenticate.ts";
+import type { GrantScopeV1 } from "./contract/provisioning.ts";
 import type { Env } from "./env.ts";
 import type { ActOutcome, PlanRefusal } from "./inbox-acts.ts";
 
@@ -72,7 +73,7 @@ export const fingerprint = async (operation: string, messageId: string, input: u
 };
 
 /** The scope an act needs: `act`, or `delete` for an agent deletion (which a grant holds only with `act`, ADR 0018). */
-export type ActScope = "act" | "delete";
+export type ActScope = Exclude<GrantScopeV1, "read">;
 
 /**
  * What every act checks in the Worker, in order, before touching the inbox:

@@ -375,12 +375,13 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
 };
 
 /**
- * The condition every agent read path puts on `messages` (aliased `m` where
- * the query joins): delivered and not pending deletion (ADR 0018). Keeps
+ * The condition every agent read path puts on `messages`, as `alias` names it
+ * in the query: delivered and not pending deletion (ADR 0018). Keeps
  * `state = 'delivered'` literally, so the partial indexes still apply.
  */
-const VISIBLE = "state = 'delivered' AND pending_deletion_at IS NULL";
-const VISIBLE_M = "m.state = 'delivered' AND m.pending_deletion_at IS NULL";
+const visible = (alias: "" | "m." = "") => `${alias}state = 'delivered' AND ${alias}pending_deletion_at IS NULL`;
+const VISIBLE = visible();
+const VISIBLE_M = visible("m.");
 
 /** The number of the newest migration in `inboxMigrations`; read on each call, as tests may change the record. */
 const latestMigration = (): number =>

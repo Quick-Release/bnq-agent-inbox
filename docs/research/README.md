@@ -553,3 +553,27 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-19 | Agent deletion ticketed: five sub-issues of #211, all `ready-for-agent`. Startable now: #213 (`delete` scope; contract and a D1 migration of the grants' closed scope values). #214 (tracer bullet: delete a finished message, pending-deletion state, HTTP and MCP) is blocked by #213; #215 (erasure after 24 hours) and #216 (`restoreMessages`, `findMessages` kind) by #214; #217 (docs) by both | (this commit) |
 | 2026-12-19 | #213 (the `delete` grant scope) built on `feat/agent-deletion` (draft PR #218): `GRANT_SCOPES` gains `delete` (contract hash `64f1aa89…`, needs `contract-change`); `setGrant` takes it only with `read` and `act` (`invalid_input` "delete requires read and act"); stored value `read act delete`; control migration 0016 rebuilds `grants` to widen its CHECK (a child table, nothing references it, rows kept; `test/grant-scopes-migration.test.ts`); `listGrants`, `GET /v1/inboxes` and MCP `list_inboxes` show it. Nothing can be deleted yet. Next: #214 | (this commit) |
 | 2026-12-19 | #214 (tracer bullet) built on `feat/agent-deletion` (draft PR #218): `DELETE /v1/inboxes/:inboxId/messages/:messageId?expected_version=` and MCP `delete_message` (destructive, listed only with the `delete` scope; Dot unchanged). An act: idempotency key, required version, daily budget, act audit (`delete_message`, details `{ state }`). `processed`/`ignored` only, else `409 invalid_state`; without `delete` `403 insufficient_scope`; an already-pending id is a free no-op. Inbox migration `5_agent_deletion`: `pending_deletion_at`/`pending_deletion_by` on `messages` (a marker, not a third `state`: widening that CHECK would rebuild `messages`, whose drop cascades), index for #215, and `act_audit` rebuilt to add the `invalid_state` outcome. Every agent read path filters on it; the row stays `delivered`, so quota, retention floor and search index are unchanged until erasure. Log `agent_message_deleted` (ids). Contract `invalid_state` + `delete_message` activity (hash `293c18f4…`). The older-schema test seam now writes only inbox and mail on the old schema, acts after. Next: #215, #216 | (this commit) |
+
+## Owner-authorized internal pilot rollout — 2026-12-11
+
+The owner explicitly asked the Banquinha coordinator to apply migrations,
+deploy and set up its owner-operated internal pilot. That authorization covers
+these production operations; the earlier person-only default does not require
+a second approval for this run. Separate external-customer DPA/notice gates
+remain in force; the internal-project identity stays private in Banquinha.
+
+The first production deployment ran from clean CI-passed main `9040b88`, with
+catch-all off. It created the Worker, EU data resources, five Monitors and Issues
+policy. Version `7f666ee0-9b26-4e01-904d-6391cd1a8ff7` serves 100%; `/v1/inboxes`
+returned 401 without a credential. The contract digest matches the Banquinha pin.
+Cloudflare rejected the Secrets Store binding with a read-only Secrets Store
+permission; the same deployment succeeded after adding Secrets Store Write to
+the expiring deploy token. Production deploy tokens still never carry DNS Write.
+
+This change records that empirically required permission and turns `catchAll`
+on for the separately authorized cutover. The DNS/Email Routing prerequisite
+runs with a separate, short-lived, zone-scoped token after a private snapshot;
+it must not overwrite existing records. Reverting `catchAll` to false and
+redeploying removes only this stack's rule and restores the prior catch-all.
+Banquinha enables only its approved internal organization after staging and
+own-mail checks; this source change alone is not evidence that the pilot is live.
