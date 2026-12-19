@@ -107,10 +107,12 @@ applies.
   Without `read` the inbox is `404`, as always. A wrong state is
   `409 invalid_state` with the current state and version; a stale version
   is `409 version_mismatch`. `expected_version` is required.
+- **Repeats.** On HTTP and MCP alike, an id already pending deletion is a
+  no-op success under a new key whatever version it names, and spends no
+  budget.
 - **MCP.** `delete_message` (`destructiveHint: true`) is listed only to a
   principal holding `delete` on some inbox; the Dot OAuth resource (ADR
-  0014) does not offer it. An id already pending deletion is a no-op success
-  under a new key whatever version it names, and spends no budget.
+  0014) does not offer it.
 - **Provisioning contract.** Besides `GRANT_SCOPES`, the act outcomes gain
   `invalid_state` and the inbox activity gains `delete_message` (details
   `{ state }`); `restoreMessages` (access class `write`, 1 to 500 ids,
@@ -137,10 +139,11 @@ applies.
   no data-subject request and no caller to return them to for Art. 19.
 - **Restorable until erased, not only for 24 hours.** A deletion past 24
   hours that the erasure has not reached yet (a backlog, or the ledger
-  unwritable) can still be restored. The restore and the erasure are
-  transactions of the same inbox object, so they never interleave: either
-  the restore wins and the erasure no longer selects the message, or the
-  erasure wins and the id is `skipped`. A restore clears both columns and
+  unwritable) can still be restored. The **deletion restore** and the
+  erasure are transactions of the same inbox object, so they never
+  interleave: either the deletion restore wins and the erasure no longer
+  selects the message, or the erasure wins and the id is `skipped`. A
+  deletion restore clears both columns and
   nothing else; the version stays the deletion's, so the agent can delete
   the message again at that version, and a feed cursor already past it does
   not deliver it again. Each call writes one control-audit row with the

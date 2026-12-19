@@ -165,7 +165,7 @@ the file again before building any of it.
   id returns `restored: 1`; the agent sees it again with its state. Delete
   it again and leave it: after 24 hours and the next scheduled run,
   `findMessages` no longer lists it, `restoreMessages` skips it, and
-  `listControlAudit` shows the restore with the acting user and an
+  `listControlAudit` shows the `restoreMessages` call with the acting user and an
   `eraseAgentDeletions` row.
 
 ## 3. Rules every caller follows

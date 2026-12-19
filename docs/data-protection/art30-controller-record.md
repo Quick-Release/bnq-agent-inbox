@@ -91,12 +91,13 @@ the [processor record](art30-processor-record.md):
   After termination, the control-audit rows of feed adds and removes (which
   hold the feed URL without its query string) are part of T06.
 - **Agent deletion** ([ADR 0018](../adr/0018-agent-deletion-scope.md)):
-  messages an organization's agents delete, held 24 hours for the
-  organization to restore, then erased, and the erasure ledger entries that
-  name the deleting agent principal. They are processed on the
-  organization's instruction (it grants the `delete` scope), as P2 and P4 in
-  the processor record. After termination, the control-audit rows of those
-  erasures and of restores are part of T06.
+  messages an organization's agents delete, held until erased 24 hours
+  later so that the organization can restore them through `restoreMessages`,
+  and the erasure ledger entries that name the deleting agent principal.
+  They are processed on the organization's instruction (it grants the
+  `delete` scope), as P2 and P4 in the processor record. After termination,
+  the control-audit rows of those erasures and of `restoreMessages` calls
+  are part of T06.
 - **The control audit, address tombstones** and the acting user's id in
   allowlist changes, **while the organization's agreement runs.** After
   termination, the tombstones and the control audit rows still within their

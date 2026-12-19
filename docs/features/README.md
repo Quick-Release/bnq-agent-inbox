@@ -33,7 +33,7 @@ feature's file (or a linked note), with every claim cited.
 - **Agents may delete messages they finished with** under an opt-in
   `delete` scope (only with `read` and `act`); a deleted message is hidden
   at once, erased 24 hours later, and restorable by an owner or admin until
-  then (features 06 and 12; implemented, not deployed).
+  it is erased (features 06 and 12; implemented, not deployed).
   [ADR 0018](../adr/0018-agent-deletion-scope.md).
 - **Plans:** Workers Paid; `bnq.pt` zone on Pro.
 - No UI and no human access. Agents use the API; Banquinha provisions inboxes.

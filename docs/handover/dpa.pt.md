@@ -499,7 +499,8 @@ caixa; guardar o correio entregue e pôr o resto em quarentena; indexá-lo para
 pesquisa; dar às identidades de agente da organização acesso a ele através de
 uma API, dentro das suas concessões; registar as etiquetas, decisões e
 leituras dos agentes; apagar o correio quando termina o seu prazo de
-conservação e quando a organização o apaga; e, por instrução da organização,
+conservação, quando a organização o apaga e quando um agente a quem deu o
+âmbito `delete` o elimina; e, por instrução da organização,
 fazer cópias de acesso e devolver correio. O serviço não envia correio.
 
 **Finalidade(s) para a(s) qual(ais) os dados pessoais são tratados por conta
@@ -592,8 +593,8 @@ alteração, só permite as ferramentas para pedidos dos titulares a
 proprietários e administradores, e recusa alterações feitas enquanto o apoio
 do Banquinha está a atuar como um utilizador. Os agentes autenticam-se com as
 suas próprias credenciais com prazo (no máximo duas válidas em simultâneo,
-revogáveis de imediato). Cada concessão de acesso indica uma caixa e um âmbito
-(`read` ou `act`); nenhum âmbito chega ao correio em quarentena nem à política
+revogáveis de imediato). Cada concessão de acesso indica uma caixa e os seus âmbitos
+(`read`, `act`, e `delete` só com ambos); nenhum âmbito chega ao correio em quarentena nem à política
 de remetentes. Tentativas repetidas de autenticação falhada a partir de um
 endereço IP são bloqueadas. O acesso à conta Cloudflare do Prestador está
 limitado aos cofundadores do Prestador; as tarefas de operação usam tokens de

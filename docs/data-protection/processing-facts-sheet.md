@@ -85,8 +85,8 @@ the Worker, logs); see [Transfers](#transfers).
 | Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). Feed events carry inbox and subscription ids; the few that name a URL (a move, a refused redirect) give it without its query string, fragment or user name, and none carries an item's title, author or text. |
 
 **Not processed:** Banquinha never sees delivered mail content (ADR 0007);
-`findMessages` returns metadata only. Agents cannot erase mail, and delete
-it only where the organization granted the `delete` scope (below).
+`findMessages` returns metadata only. Agents remove mail only by **agent
+deletion**, where the organization granted the `delete` scope (below).
 There is no Analytics Engine dataset. There is no application-level
 encryption key; Cloudflare encrypts at rest.
 

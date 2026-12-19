@@ -50,9 +50,9 @@ datasets for invocations, queues and Durable Objects.
   and counts only; never a subject, sender or label name.
   - `info`: `agent_message_deleted` (one effective deletion: inbox, message,
     principal and key ids; not logged for a replay or a no-op),
-    `agent-deletions.erased` (the maintenance call erased due deletions:
-    inbox id, how many, their readers as a count, `more` when due deletions
-    are left for a later run, and the erased message ids),
+    `agent-deletions.erased` (the maintenance call erased due deletions, or
+    left some for a later run: inbox id, how many, their readers as a count,
+    `more` when due deletions are left, and the erased message ids),
     `agent-deletions.restored` (a `restoreMessages` call restored at least
     one: inbox id, restored and skipped counts, the restored message ids).
   - `error`: `agent-deletions.record-failed` (the erased deletions could not

@@ -76,8 +76,8 @@ an API they call over HTTPS. Mail from senders not on the inbox's allowlist
 is kept aside in quarantine and never shown to agents. Agents read, search,
 label and record decisions on messages. They cannot send mail: the service
 only receives. They delete mail only on an inbox where you granted an agent
-the `delete` scope, and then only a message it has marked processed or
-ignored; you can restore it for 24 hours, then it is erased. Mail is
+the `delete` scope, and then only a message marked processed or ignored;
+it is erased 24 hours later, and you can restore it until then. Mail is
 deleted when the inbox's retention period ends, when you erase it, when
 such an agent deletes it, or when the inbox is deleted.
 
@@ -259,7 +259,8 @@ The measures that bear most on the risks to the people concerned:
 - **Who can read mail.** Only the agents you grant read an inbox, each with
   its own expiring credential (at most two live at a time, revocable at
   once), and every read of a body or attachment is recorded. A grant names
-  one inbox and one scope (`read` or `act`); none reaches quarantined mail or
+  one inbox and its scopes (`read`, `act`, and `delete` only with both);
+  none reaches quarantined mail or
   the sender policy. Repeated failed authentication from an IP address is
   blocked. One organization's agents never see another's mail.
 - **Who can reach your agents.** In the default policy mode, new mail is

@@ -71,8 +71,8 @@ estão na lista de remetentes autorizados da caixa fica à parte, em
 quarentena, e nunca é mostrado aos agentes. Os agentes leem, pesquisam,
 etiquetam e registam decisões sobre as mensagens. Não podem enviar correio:
 o serviço só recebe. Só eliminam correio numa caixa em que deu a um agente
-o âmbito `delete`, e só uma mensagem que esse agente marcou como tratada ou
-ignorada; pode recuperá-la durante 24 horas, depois é apagada. O correio é
+o âmbito `delete`, e só uma mensagem marcada como tratada ou ignorada; é
+apagada 24 horas depois, e pode recuperá-la até lá. O correio é
 apagado quando termina o prazo de conservação da caixa, quando a
 organização o apaga, quando um desses agentes o elimina, ou quando a caixa
 é eliminada.
@@ -271,7 +271,8 @@ para as pessoas em causa:
 - **Quem pode ler o correio.** Só os agentes a quem dá acesso leem uma
   caixa, cada um com a sua credencial com prazo (no máximo duas ativas ao
   mesmo tempo, revogáveis de imediato), e cada leitura de um corpo ou anexo
-  fica registada. Um acesso indica uma caixa e um âmbito (`read` ou `act`);
+  fica registada. Um acesso indica uma caixa e os seus âmbitos (`read`, `act`, e `delete` só
+  com ambos);
   nenhum alcança o correio em quarentena nem a política de remetentes. As
   falhas repetidas de autenticação a partir de um endereço IP são
   bloqueadas. Os agentes de uma organização nunca veem o correio de outra.
