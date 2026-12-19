@@ -68,6 +68,14 @@ _Avoid_: Delete (that is the request; the purge is the work)
 Removing chosen messages of one **inbox**, by id or by sender, at the **organization**'s request, with everything recorded about them except the audit trail. Erasure by sender also replaces that address in the **allowlist history**, keeping the history's changes, and leaves the **allowlist** itself alone.
 _Avoid_: Delete, redaction
 
+**Agent deletion**:
+An agent with the `delete` **scope** removing one finished (`processed` or `ignored`) message of its **inbox**. The message leaves every agent view at once and is **pending deletion** for 24 hours, then erased like an **erasure** by id.
+_Avoid_: Erasure (that is the organization's request), archive
+
+**Pending deletion**:
+A message removed by **agent deletion** that is not yet erased: invisible to agents, still counted in the storage quota, restorable by an owner or admin until erased.
+_Avoid_: Trash, soft-deleted
+
 **Erasure ledger**:
 The list of what each **erasure** and **purge** removed, ids only, kept so that a restore from recovery copies removes it again.
 _Avoid_: Deletion log
@@ -184,7 +192,7 @@ _Avoid_: API key, password
 One (**inbox**, **scope**) permission held by an **agent principal**.
 
 **Scope**:
-What a **grant** allows: `read` (list, search, read) or `act` (change state, labels, decisions). No scope reaches **quarantined** mail or the **sender policy**.
+What a **grant** allows: `read` (list, search, read), `act` (change state, labels, decisions) or `delete` (**agent deletion**, only with both others; ADR 0018). No scope reaches **quarantined** mail or the **sender policy**.
 
 **Risky attachment**:
 An attachment whose type can run or hide content (executable, macro document, archive, HTML, SVG); labelled, never blocked, never opened by us.

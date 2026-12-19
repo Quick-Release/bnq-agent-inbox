@@ -76,7 +76,9 @@ most 500 per call). Erasure deletes the message with everything that
 cascades from it, clears label names in those messages' act-audit details,
 and returns the message's readers (`message_access`) for Art. 19 before they
 go. Mentions of a person inside other messages cannot be found and are not
-promised. (Amended 2026-12-09, #122; built in #135.) Erasure by sender also replaces that exact address,
+promised. (Amended 2026-12-19, ADR 0018: an agent holding the `delete`
+scope may delete a finished message by id; it is hidden at once and erased
+by this same path 24 hours later, restorable by an owner or admin until then.) (Amended 2026-12-09, #122; built in #135.) Erasure by sender also replaces that exact address,
 normalised as the allowlist normalises it, with `<erased>` in the **allowlist
 history** (`sender_policy_changes`), in the same transaction as its batch, on
 every by-sender call even when no message matches, and returns how many
