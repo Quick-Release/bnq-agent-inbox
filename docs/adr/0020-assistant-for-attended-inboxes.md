@@ -2,9 +2,10 @@
 
 **Status:** accepted (2026-12-25), decided by the owner in chat: "The agent
 only writes drafts at first, and one of you sends the answer" and "Cloudflare's
-own AI reads the mail". Built for issue #226. **Off everywhere until an operator
+own AI reads the mail". Built for issue #226. **Off until an operator
 switches an inbox on**, and in production not before the people who write are
-told. Adds to ADR 0019; is the new ADR that ADR 0010's standing rule asks for.
+told. On in production for `suporte@` and `pedidos@` since 2026-12-25 20:24 UTC,
+on the owner's word, after both privacy pages said so. Adds to ADR 0019; is the new ADR that ADR 0010's standing rule asks for.
 
 ## Decision
 
