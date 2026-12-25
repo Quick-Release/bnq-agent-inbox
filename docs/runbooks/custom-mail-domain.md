@@ -46,6 +46,8 @@ it still sends. Never publish a second SPF record.
    }
    ```
 
+   A reserved contact name such as `suporte` is refused unless the config also
+   lists it in `"contactNamesConfirmed": ["suporte"]` (ADR 0019).
 4. Mint an expiring registration token (`docs/agents/cloudflare-credentials.md`)
    with account D1 Read/Write and Workers Scripts Read, and Zone Read/DNS Read
    on **only the custom zone**. Inject it as `CLOUDFLARE_API_TOKEN` together with

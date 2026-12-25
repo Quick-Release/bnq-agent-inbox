@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mailBackstopRule, privacyProofRules } from "../retention-limits.ts";
-import { attendInbox, type AttendedInboxPorts } from "../scripts/attended-inbox.ts";
+import { attendInbox, type AttendedInboxPorts, parseAttendedInboxInput } from "../scripts/attended-inbox.ts";
 import { parseCustomMailDomainInput } from "../scripts/custom-mail-domain.ts";
 import { answerDeadline } from "../src/attended-mail.ts";
 import { resolveStage } from "../stages.ts";
@@ -34,6 +34,11 @@ describe("operator: attend an inbox", () => {
     expect(writes.at(-1)!.params).toEqual(["inbox-1", '["ana@pessoal.example","rui@pessoal.example"]']);
   });
 
+  it("accepts its own parsed input, as the command passes it", () => {
+    const parsed = parseAttendedInboxInput(config);
+    expect(parseAttendedInboxInput(parsed)).toEqual(parsed);
+  });
+
   it("changes nothing when already set so", async () => {
     const { ports, writes } = setup({ sender_name: "Loja", alert_addresses: ["ana@pessoal.example", "rui@pessoal.example"] });
     expect(await attendInbox(config, ports, true)).toMatchObject({ applied: false, alreadyAttended: true });
@@ -58,7 +63,10 @@ describe("contact names on an organization's own domain", () => {
   };
   it("needs each reserved name confirmed, and never allows a CA or mail-system name", () => {
     expect(() => parseCustomMailDomainInput(domain)).toThrow();
-    expect(parseCustomMailDomainInput({ ...domain, contactNamesConfirmed: ["suporte", "privacidade"] }).recipients).toEqual(domain.recipients);
+    const parsed = parseCustomMailDomainInput({ ...domain, contactNamesConfirmed: ["suporte", "privacidade"] });
+    expect(parsed.recipients).toEqual(domain.recipients);
+    // The command parses its file, then the registration parses that again.
+    expect(parseCustomMailDomainInput(parsed)).toEqual(parsed);
     for (const name of ["postmaster", "sup0rte"]) {
       expect(() => parseCustomMailDomainInput({ ...domain, recipients: [name], contactNamesConfirmed: [name] })).toThrow();
     }

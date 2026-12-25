@@ -12,6 +12,8 @@ export interface CustomMailDomainInput {
   readonly operatorUserId: string;
   readonly recipients: ReadonlyArray<string>;
   readonly recipientInventoryConfirmed: true;
+  /** Reserved contact names among the recipients, confirmed on purpose (ADR 0019). */
+  readonly contactNamesConfirmed?: ReadonlyArray<string>;
 }
 
 export interface DomainRegistration {
@@ -69,7 +71,9 @@ export const parseCustomMailDomainInput = (input: unknown): CustomMailDomainInpu
     if (typeof local !== "string") throw new Error("invalid recipient");
     return local;
   });
-  return { stage: row.stage, domain: row.domain, accountId, zoneId, databaseId, organizationId, operatorUserId, recipients, recipientInventoryConfirmed: true };
+  return { stage: row.stage, domain: row.domain, accountId, zoneId, databaseId, organizationId, operatorUserId, recipients, recipientInventoryConfirmed: true,
+    // Kept, so parsing a parsed input again accepts it: the command does both.
+    ...(contactNames.length > 0 ? { contactNamesConfirmed: recipients.filter((local) => contactNames.includes(local)) } : {}) };
 };
 
 /** The stage's control database and the Worker bound to it, exactly as configured. */
