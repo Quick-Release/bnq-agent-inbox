@@ -60,4 +60,12 @@ deleted for 10 years. Record nothing there while testing on production.
 ## Stop
 
 Disabling the domain stops new mail; people can still read and answer what is
-stored. Deleting the inbox deletes waiting mail too: answer or close it first.
+stored. Banquinha can't pause or delete an attended inbox. To do that, answer or
+close what waits, then give the inbox back and pause or delete it as any other:
+
+```sh
+node scripts/attend-inbox.mjs --config /private/inbox.json --release --apply
+```
+
+A released inbox is no longer shown to people, waiting mail included. Deleting
+it deletes that mail and retires the address for good.

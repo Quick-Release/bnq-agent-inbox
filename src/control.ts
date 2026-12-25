@@ -321,7 +321,8 @@ export const pauseInbox = (inboxId: string, now: number, audit: AuditRow) =>
     const d1 = yield* D1Client.D1Client;
     const [changed] = yield* d1.batch([
       d1<{ id: string }>`UPDATE inboxes SET status = 'paused', paused_at = ${now}
-        WHERE id = ${inboxId} AND status = 'active' RETURNING id`,
+        WHERE id = ${inboxId} AND status = 'active'
+          AND NOT EXISTS (SELECT 1 FROM attended_inboxes WHERE inbox_id = ${inboxId}) RETURNING id`,
       auditInsert(d1, audit, true),
     ]);
     return changed.length === 1;
@@ -355,15 +356,16 @@ export const resumeInbox = (inboxId: string, now: number, sweepWindowMs: number,
 export const deleteInbox = (inboxId: string, now: number, audit: AuditRow) =>
   Effect.gen(function* () {
     const d1 = yield* D1Client.D1Client;
+    // The first statement may refuse (an attended inbox): then nothing else in the batch may change either.
+    const isDeleted = d1`EXISTS (SELECT 1 FROM inboxes WHERE id = ${inboxId} AND status = 'deleted')`;
     const [changed] = yield* d1.batch([
       d1<{ id: string }>`UPDATE inboxes SET status = 'deleted', deleted_at = ${now}, catch_up_from = NULL
-        WHERE id = ${inboxId} AND status != 'deleted' RETURNING id`,
+        WHERE id = ${inboxId} AND status != 'deleted'
+          AND NOT EXISTS (SELECT 1 FROM attended_inboxes WHERE inbox_id = ${inboxId}) RETURNING id`,
       auditInsert(d1, audit, true),
-      d1`UPDATE addresses SET tombstoned_at = ${now} WHERE inbox_id = ${inboxId} AND tombstoned_at IS NULL`,
-      d1`DELETE FROM grants WHERE inbox_id = ${inboxId}`,
-      d1`DELETE FROM feed_subscriptions WHERE inbox_id = ${inboxId}`,
-      d1`DELETE FROM attended_alert_recipients WHERE inbox_id = ${inboxId}`,
-      d1`DELETE FROM attended_inboxes WHERE inbox_id = ${inboxId}`,
+      d1`UPDATE addresses SET tombstoned_at = ${now} WHERE inbox_id = ${inboxId} AND tombstoned_at IS NULL AND ${isDeleted}`,
+      d1`DELETE FROM grants WHERE inbox_id = ${inboxId} AND ${isDeleted}`,
+      d1`DELETE FROM feed_subscriptions WHERE inbox_id = ${inboxId} AND ${isDeleted}`,
     ]);
     return changed.length === 1;
   });

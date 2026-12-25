@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // node scripts/attend-inbox.mjs --config /private/input.json [--apply]
+// node scripts/attend-inbox.mjs --config /private/input.json --release [--apply]
 // Needs a short-lived token: account D1 Read/Write + Workers Scripts Read.
 // Without --apply it only checks and plans (docs/runbooks/attended-inbox.md).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { attendInbox, parseAttendedInboxInput } from "./attended-inbox.ts";
+import { attendInbox, parseAttendedInboxInput, releaseInbox } from "./attended-inbox.ts";
 
-const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false }, release: { type: "boolean", default: false } } });
 if (!values.config) throw new Error("--config is required (private JSON; see docs/runbooks/attended-inbox.md)");
 const config = parseAttendedInboxInput(JSON.parse(await readFile(values.config, "utf8")));
 const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
@@ -49,4 +50,4 @@ const ports = {
   query: async (sql, params) => { await query(sql, params); },
   now: Date.now,
 };
-console.log(JSON.stringify(await attendInbox(config, ports, values.apply)));
+console.log(JSON.stringify(await (values.release ? releaseInbox : attendInbox)(config, ports, values.apply)));

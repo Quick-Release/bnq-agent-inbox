@@ -81,3 +81,22 @@ export const attendInbox = async (input: unknown, ports: AttendedInboxPorts, app
     [config.inboxId, JSON.stringify(config.alertAddresses)]);
   return { applied: true, alreadyAttended: false, ...summary };
 };
+
+/**
+ * Gives an attended inbox back: its organization can then pause or delete it,
+ * and nobody reads it in Banquinha any more. Waiting mail stays stored, so
+ * answer or close it first; attending the inbox again shows it.
+ */
+export const releaseInbox = async (input: unknown, ports: AttendedInboxPorts, apply = false) => {
+  const config = parseAttendedInboxInput(input);
+  await checkDeployedTarget(config, ports);
+  const inbox = await ports.inbox(config.inboxId);
+  if (!inbox || inbox.organization_id !== config.organizationId) throw new Error("inbox not found in this organization");
+  const attended = inbox.sender_name !== null;
+  if (!apply || !attended) return { applied: false, attended, stage: config.stage };
+  await ports.query("INSERT INTO control_audit (at, organization_id, actor_user_id, caller, method, target_type, target_id, outcome, details) VALUES (?, ?, ?, 'operator', 'releaseInbox', 'inbox', ?, 'approved', NULL)",
+    [ports.now(), config.organizationId, config.operatorUserId, config.inboxId]);
+  await ports.query("DELETE FROM attended_alert_recipients WHERE inbox_id = ?", [config.inboxId]);
+  await ports.query("DELETE FROM attended_inboxes WHERE inbox_id = ?", [config.inboxId]);
+  return { applied: true, attended: false, stage: config.stage };
+};

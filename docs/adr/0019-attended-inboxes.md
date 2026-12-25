@@ -18,6 +18,11 @@ own domain can be attended, and only an operator can do it
 (`scripts/attend-inbox.mjs`), so no caller can open an ordinary inbox to
 people. Every other inbox keeps ADR 0007: Banquinha sees none of its mail.
 
+**Only an operator can stop one.** `pauseInbox` and `deleteInbox` answer
+`invalid_state` for an attended inbox, whoever calls: these are public
+addresses, and deleting one also loses its name for good. An operator releases
+the inbox first (`attend-inbox.mjs --release`).
+
 **Who.** Owners and admins of the inbox's organization, never impersonating.
 The acting user of each call is in the control audit, and each answer, closing
 and proof keeps the user's id. The seven methods answer `not_found` for an

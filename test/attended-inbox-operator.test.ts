@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mailBackstopRule, privacyProofRules } from "../retention-limits.ts";
-import { attendInbox, type AttendedInboxPorts, parseAttendedInboxInput } from "../scripts/attended-inbox.ts";
+import { attendInbox, type AttendedInboxPorts, parseAttendedInboxInput, releaseInbox } from "../scripts/attended-inbox.ts";
 import { parseCustomMailDomainInput } from "../scripts/custom-mail-domain.ts";
 import { answerDeadline } from "../src/attended-mail.ts";
 import { resolveStage } from "../stages.ts";
@@ -52,6 +52,25 @@ describe("operator: attend an inbox", () => {
   ])("refuses %j on %j without writing", async (input, inbox) => {
     const { ports, writes } = setup(inbox);
     await expect(attendInbox({ ...config, ...input }, ports, true)).rejects.toThrow();
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("operator: release an inbox", () => {
+  it("plans, then audits and removes the people's addresses with it", async () => {
+    const { ports, writes } = setup({ sender_name: "Loja", alert_addresses: ["ana@pessoal.example"] });
+    expect(await releaseInbox(config, ports)).toEqual({ applied: false, attended: true, stage: "production" });
+    expect(writes).toEqual([]);
+    expect(await releaseInbox(config, ports, true)).toEqual({ applied: true, attended: false, stage: "production" });
+    expect(writes.map(({ sql }) => sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "INSERT INTO control_audit", "DELETE FROM attended_alert_recipients", "DELETE FROM attended_inboxes",
+    ]);
+  });
+
+  it("does nothing to an inbox that isn't attended, and refuses another organization's", async () => {
+    const { ports, writes } = setup();
+    expect(await releaseInbox(config, ports, true)).toMatchObject({ applied: false, attended: false });
+    await expect(releaseInbox(config, setup({ organization_id: "other" }).ports, true)).rejects.toThrow();
     expect(writes).toEqual([]);
   });
 });

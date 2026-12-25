@@ -198,6 +198,8 @@ People read and answer the mail of an **attended inbox**
   person decide; sending again takes a new `requestId`.
 - **Close** (`closeAttendedMessage`) and **proof** (`recordPrivacyRequest`):
   confirm both; the proof can't be changed or deleted for 10 years.
+- **Pause and delete:** `pauseInbox` and `deleteInbox` answer `invalid_state` for
+  an attended inbox, whoever calls; only an operator stops one. Don't offer them.
 - **Never:** render HTML, load anything the mail names, turn its links into
   clickable ones, or put an address, name, subject, text, filename or answer in
   a log, trace, analytics event, error report, URL or page title.
