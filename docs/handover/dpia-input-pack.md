@@ -110,7 +110,8 @@ Everything the service stores is stored in the EU jurisdiction.
 
 The service's own log events carry ids, counts and reasons only: no
 addresses, client IP addresses, subjects, bodies, search text or tokens.
-Banquinha never sees delivered mail content; its tools for requests from the
+Banquinha never sees delivered mail content, except on attended inboxes, where
+your own owners and admins read and answer it there; its tools for requests from the
 people concerned return metadata only. GETQUICK never uses mail content for
 purposes of its own: no analytics, no training, no signals across
 organizations, and no AI model that reads mail.

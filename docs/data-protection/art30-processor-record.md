@@ -99,7 +99,8 @@ Special category and criminal data are never sought or derived. They arrive
 only at the sender's choice, or, in a feed item, as its publisher published
 them in a feed the organization chose to follow. The safeguards are those in section 6, with
 these in particular: access only through the organization's grants, a record
-of every read, Banquinha never sees delivered content, storage in the EU,
+of every read, Banquinha never sees delivered content except on attended
+inboxes (ADR 0019), storage in the EU,
 and a retention period the organization chooses. The Annex II wording for
 sensitive data (Clause 7.5) is ⟨DPA⟩.
 
@@ -189,7 +190,9 @@ are stored and processed on the same Cloudflare services as mail.
 provider an agent uses, receive mail on the organization's own instruction.
 They are the organization's recipients or processors, never the Provider's
 sub-processors (decision A4). Banquinha is a product of the same company,
-not a recipient: it never sees delivered content (ADR 0007).
+not a recipient: it never sees delivered content (ADR 0007), except on an
+attended inbox (ADR 0019), where it shows the mail to the organization's own
+owners and admins.
 
 ## 6. Security measures (medidas de segurança)
 

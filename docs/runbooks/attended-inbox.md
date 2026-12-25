@@ -10,6 +10,10 @@ and people's addresses in private evidence, never in issues or PRs.
   is deployed. The Worker can't send from any other address.
 - Its domain is onboarded for Email Sending in the account, and nothing else
   receives or sends as that address.
+- Email Sending's **Email preview** is on by default for a new domain and keeps
+  the full content of sent mail for about 7 days, for every service that sends
+  from it. Decide it with the domain's owner, and make sure the privacy notice
+  says what is set.
 - Banquinha's mail screen is live for the organization, and each person who will
   answer is an owner or admin there.
 
