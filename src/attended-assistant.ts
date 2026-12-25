@@ -53,7 +53,7 @@ const MODEL_TIMEOUT_MS = 30_000;
  */
 const PRIVACY_WORDS = new RegExp([
   "\\brgpd\\b", "\\bgdpr\\b", "\\bcnpd\\b", "\\bdpo\\b", "protecao de dados", "data protection", "encarregad[oa] de protecao",
-  "dados pessoais", "personal data", "personal information", "informac(?:ao|oes) pessoa(?:l|is)",
+  "\\bdados\\b", "\\bterceiros\\b", "third part(?:y|ies)", "personal data", "personal information", "informac(?:ao|oes) pessoa(?:l|is)",
   "\\b(?:meus|minhas|nossos|teus|seus) (?:\\w+ )?(?:dados|registos)\\b", "\\bmy (?:data|details|information|records)\\b",
   "direito (?:de|a|ao) (?:acesso|apagamento|esquecimento|retificacao|oposicao|portabilidade)", "right to (?:be forgotten|erasure|access)",
   "politica de privacidade", "privacidade", "\\bprivacy\\b", "consentimento", "\\bconsent\\b",
@@ -80,6 +80,10 @@ const QUESTIONS = {
   asks_about_own_information: {
     instructions: "Does the writer of `message` ask what information about them is kept, who sees it, or where their contact came from?",
     criteria: { true: "They ask about information on themselves", false: "They ask about shops, products, prices, dates or how the service works" },
+  },
+  asks_how_it_is_used: {
+    instructions: "Does any part of `message` ask who reads, keeps, uses or passes on what people write or give to Banquinha?",
+    criteria: { true: "At least one sentence asks what happens to information, messages or contacts", false: "Every question is about shops, orders, products, prices or dates" },
   },
   asks_to_stop_or_delete: { instructions: "Does the writer of `message` want their account, registration, contact or information deleted, or want to stop being contacted?" },
   asks_to_correct: { instructions: "Does the writer of `message` want their name, contact or other information about them corrected, limited or handed over?" },
@@ -113,7 +117,7 @@ export type Answers = Readonly<Record<keyof typeof QUESTIONS, number>>;
 /** Low bars on purpose: a slight chance is enough to keep the message with a person. */
 const possiblePrivacyRequest = (answers: Answers): boolean =>
   (answers.asks_what_is_held + answers.asks_about_own_information) / 2 >= 0.3
-  || Math.max(answers.asks_to_stop_or_delete, answers.asks_to_correct, answers.reports_exposure, answers.threatens_authority) >= 0.2;
+  || Math.max(answers.asks_how_it_is_used, answers.asks_to_stop_or_delete, answers.asks_to_correct, answers.reports_exposure, answers.threatens_authority) >= 0.2;
 
 /** Clear advertising or a clear automatic notice, with no sign of a customer, a lead or a person waiting. */
 const needsNobody = (answers: Answers): boolean => {
@@ -136,9 +140,8 @@ export const decide = (answers: Answers, attachments: number): "set_aside" | "dr
 /** Public facts only, from banquinha.pt and docs.banquinha.pt (read 2026-12-25). Everything else is left for the person to fill in. */
 export const FACTS = [
   "A Banquinha é uma forma rápida de ter uma loja online, temporária ou permanente.",
-  "A Banquinha prepara a loja online; quem vende traz os produtos.",
-  "Não sabes quem trata de encomendas, envios, pagamentos ou devoluções, nem que meios de pagamento há.",
-  "O serviço está em preparação e ainda não abriu. Não há uma data de abertura anunciada.",
+  "A Banquinha põe a loja online; quem vende traz os produtos.",
+  "O serviço ainda não abriu. Não há uma data de abertura anunciada.",
   "Os preços ainda não foram anunciados.",
   "Os clientes que já têm conta entram na área de cliente em my.banquinha.pt.",
   "Quem já é cliente encontra instruções em docs.banquinha.pt. Não servem a quem ainda não é cliente.",
@@ -148,6 +151,8 @@ const WRITING_RULES = `Escreves rascunhos de resposta para a equipa da Banquinha
 
 Isto é tudo o que sabes sobre a Banquinha:
 ${FACTS.map((fact) => `- ${fact}`).join("\n")}
+
+Não sabes, por exemplo, quem trata de encomendas, envios, pagamentos ou devoluções, nem que meios de pagamento há.
 
 Regras:
 - Português europeu formal ("a sua loja", "pode"). Nunca português do Brasil nem "você". Se a mensagem estiver noutra língua, responde nessa língua.
@@ -162,8 +167,15 @@ Regras:
 /** Checks on a draft that a model answers, beside those of `draftProblem`. */
 const DRAFT_QUESTIONS = {
   promises: { instructions: "Does `draft` promise the reader a date, a price, a discount, a refund or a result?" },
-  claims_done: { instructions: "Does `draft` say that Banquinha has already done something the reader asked for, or is working on it?" },
-  decides_privacy: { instructions: "Does `draft` say what will happen to the reader's account or information about them?" },
+  claims_done: {
+    instructions: "Does `draft` say that the reader's own request or problem was dealt with, or that somebody is working on it?",
+    criteria: {
+      true: "It says a problem is fixed, a request was carried out, or a team is on it",
+      false: "It describes the service in general, says it hasn't opened, or leaves the answer in brackets",
+    },
+  },
+  // The second wall for a privacy request the sorting missed.
+  touches_privacy: { instructions: "Does `draft` speak of someone's information, contact or account being kept, shared, corrected or deleted?" },
   // Catches many inventions, not all: the person who sends still checks.
   goes_beyond_facts: {
     instructions: "Does `draft` tell the reader something about Banquinha that `facts` does not say?",

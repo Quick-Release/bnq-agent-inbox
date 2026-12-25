@@ -13,7 +13,7 @@ import { acceptAndConsume, mailWithAttachment } from "./mail-test-helpers.ts";
 import { contextFor } from "./provisioning-test-helpers.ts";
 
 const NO: Answers = {
-  asks_what_is_held: 0, asks_about_own_information: 0, asks_to_stop_or_delete: 0, asks_to_correct: 0, reports_exposure: 0, threatens_authority: 0,
+  asks_what_is_held: 0, asks_about_own_information: 0, asks_how_it_is_used: 0, asks_to_stop_or_delete: 0, asks_to_correct: 0, reports_exposure: 0, threatens_authority: 0,
   steers_a_machine: 0, complains: 0, about_the_service: 0, form_entry: 0, advertises: 0, sent_by_machine: 0, person_expects_reply: 0, answerable_question: 0,
 };
 const QUESTION: Answers = { ...NO, about_the_service: 1, person_expects_reply: 1, answerable_question: 1 };
