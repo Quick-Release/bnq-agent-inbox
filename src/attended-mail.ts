@@ -52,6 +52,9 @@ export const conversationHeaders = (row: Pick<AttendedRow, "message_id" | "refer
   return { "In-Reply-To": id, References: references.join(" ") || id };
 };
 
+/** The subject as people see it, decoded: the assistant must read the same words (ADR 0020). */
+export const shownSubject = (raw: string | null): string => oneLine(raw, 300);
+
 export const summaryView = (row: Omit<AttendedRow, "body_text" | "draft">, hasDraft: boolean): AttendedMessageSummaryV1 => {
   const author = row.from_header === null ? undefined : singleMailbox(row.from_header);
   const name = row.from_header === null ? "" : oneLine(addressParser(unfold(row.from_header))[0]?.name ?? null, 200);
@@ -63,7 +66,7 @@ export const summaryView = (row: Omit<AttendedRow, "body_text" | "draft">, hasDr
     fromName: name === "" ? null : name,
     // `not_allowlisted` mail authenticated its sender; every other quarantine reason means it did not.
     senderVerified: row.quarantine_reason === null || row.quarantine_reason === "not_allowlisted",
-    subject: oneLine(row.subject, 300),
+    subject: shownSubject(row.subject),
     attachments: row.attachments,
     hasDraft,
     handled: row.handled_at === null || row.handled_as === null || row.handled_by === null

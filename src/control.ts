@@ -468,6 +468,14 @@ export const attendedInboxes = (inboxId?: string) =>
       ORDER BY address`;
   });
 
+/** When the inbox's assistant was switched on (ADR 0020); undefined when it is off. Only operators write it. */
+export const assistedSince = (inboxId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const [row] = yield* sql<{ since: number }>`SELECT since FROM assisted_inboxes WHERE inbox_id = ${inboxId}`;
+    return row?.since;
+  });
+
 export const alertRecipients = (inboxId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

@@ -41,6 +41,11 @@ sub-processor. Breaking either part of this rule needs **a new ADR and a
 sub-processor notice to every organization first**, before any mail is used
 that way. Considered: leaving it to the DPA alone (a feature could cross the
 line without anyone reading the contract).
+(Amended 2026-12-25, [ADR 0020](0020-assistant-for-attended-inboxes.md).) One
+exception: on the Provider's own public contact addresses, where the Provider
+is itself the controller, a Workers AI model may sort mail and draft answers
+once an operator switches it on. For every other organization the rule stands as
+written.
 
 **Mail retention is the organization's choice, within bounds.** Each inbox has
 a retention period (`retentionDays`, optional on `createInbox`, changeable

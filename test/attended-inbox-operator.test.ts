@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { mailBackstopRule, privacyProofRules } from "../retention-limits.ts";
-import { attendInbox, type AttendedInboxPorts, parseAttendedInboxInput, releaseInbox } from "../scripts/attended-inbox.ts";
+import { assistInbox, attendInbox, type AttendedInboxPorts, parseAttendedInboxInput, releaseInbox } from "../scripts/attended-inbox.ts";
 import { parseCustomMailDomainInput } from "../scripts/custom-mail-domain.ts";
 import { answerDeadline } from "../src/attended-mail.ts";
-import { resolveStage } from "../stages.ts";
+import { assistedAddressesOf, attendedAddressesOf, resolveStage, STAGE_NAMES } from "../stages.ts";
 
 const config = {
   stage: "production", databaseId: "11111111-1111-4111-8111-111111111111", inboxId: "inbox-1", organizationId: "org-1",
@@ -16,7 +16,7 @@ const setup = (inbox: Partial<Inbox> = {}) => {
     database: async () => ({ name: "bnq-agent-inbox-production-control" }),
     worker: async () => ({ controlDatabaseId: config.databaseId, primaryDomain: "bnq.pt" }),
     inbox: async () => ({
-      organization_id: "org-1", status: "active", provisioned_at: 1, local_part: "suporte", domain: "banquinha.pt", grants: 0, sender_name: null, alert_addresses: [], ...inbox,
+      organization_id: "org-1", status: "active", provisioned_at: 1, local_part: "suporte", domain: "banquinha.pt", grants: 0, sender_name: null, assisted_since: null, alert_addresses: [], ...inbox,
     }),
     query: async (sql, params) => { writes.push({ sql, params }); }, now: () => 5,
   };
@@ -63,7 +63,7 @@ describe("operator: release an inbox", () => {
     expect(writes).toEqual([]);
     expect(await releaseInbox(config, ports, true)).toEqual({ applied: true, attended: false, stage: "production" });
     expect(writes.map(({ sql }) => sql.split(" ").slice(0, 3).join(" "))).toEqual([
-      "INSERT INTO control_audit", "DELETE FROM attended_alert_recipients", "DELETE FROM attended_inboxes",
+      "INSERT INTO control_audit", "DELETE FROM assisted_inboxes", "DELETE FROM attended_alert_recipients", "DELETE FROM attended_inboxes",
     ]);
   });
 
@@ -72,6 +72,39 @@ describe("operator: release an inbox", () => {
     expect(await releaseInbox(config, ports, true)).toMatchObject({ applied: false, attended: false });
     await expect(releaseInbox(config, setup({ organization_id: "other" }).ports, true)).rejects.toThrow();
     expect(writes).toEqual([]);
+  });
+});
+
+describe("operator: switch the assistant (ADR 0020)", () => {
+  const told = { ...config, noticePublished: true };
+
+  it("plans, then audits and switches on from now, and off again", async () => {
+    const off = setup({ sender_name: "Loja" });
+    expect(await assistInbox(told, true, off.ports)).toEqual({ applied: false, assistant: "off", stage: "production" });
+    expect(off.writes).toEqual([]);
+    expect(await assistInbox(told, true, off.ports, true)).toMatchObject({ applied: true, assistant: "on" });
+    expect(off.writes.map(({ params }) => params)).toEqual([[5, "org-1", "operator-1", "assistInbox", "inbox-1"], ["inbox-1", 5]]);
+    const on = setup({ sender_name: "Loja", assisted_since: 5 });
+    expect(await assistInbox(config, false, on.ports, true)).toMatchObject({ applied: true, assistant: "off" });
+    expect(on.writes.at(-1)!.sql).toContain("DELETE FROM assisted_inboxes");
+    expect(await assistInbox(told, true, on.ports, true)).toMatchObject({ applied: false, assistant: "on" });
+  });
+
+  it.each([
+    ["the privacy address", told, { sender_name: "Loja", local_part: "privacidade" }], ["an inbox that isn't attended", told, {}],
+    ["people who weren't told", config, { sender_name: "Loja" }], ["another organization's inbox", told, { sender_name: "Loja", organization_id: "other" }],
+  ])("refuses %s", async (_name, input, inbox) => {
+    const { ports, writes } = setup(inbox);
+    await expect(assistInbox(input, true, ports, true)).rejects.toThrow();
+    expect(writes).toEqual([]);
+  });
+
+  it("may never list the privacy address, nor one that isn't attended", () => {
+    for (const stage of STAGE_NAMES) {
+      const assisted = assistedAddressesOf(stage);
+      expect(assisted.filter((address) => address.startsWith("privacidade@"))).toEqual([]);
+      expect(assisted.filter((address) => !attendedAddressesOf(stage).includes(address))).toEqual([]);
+    }
   });
 });
 

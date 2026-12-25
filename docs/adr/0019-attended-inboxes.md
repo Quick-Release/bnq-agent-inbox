@@ -52,7 +52,9 @@ error at Cloudflare) is shown as unconfirmed, never repeated by itself. The
 owner allowed an agent to sort `suporte@` and `pedidos@` and to draft answers;
 the inbox has a place for both (`set_aside`, `draft`), and nothing writes them
 yet. An agent will never send, close or delete. Connecting one needs its own
-decision first (ADR 0010: who runs the model, and which provider).
+decision first (ADR 0010: who runs the model, and which provider). (Amended
+2026-12-25: decided in [ADR 0020](0020-assistant-for-attended-inboxes.md). It is
+code in this service, not an agent, so this rule about credentials stands.)
 
 **People are told that mail waits, never what it says.** The scheduled run
 mails the count and a link, when something new arrived or a week passed. The

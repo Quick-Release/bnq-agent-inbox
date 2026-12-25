@@ -130,7 +130,10 @@ ADR 0010 marks still need a lawyer's or DPO's confirmation.
 - **Attended inboxes** ([ADR 0019](docs/adr/0019-attended-inboxes.md)): an
   inbox an operator opens to people. Owners and admins of its organization read
   and answer it in Banquinha; nothing waiting for a person is deleted, no agent
-  has access, and proof of privacy requests is kept in a locked bucket.
+  has access, and proof of privacy requests is kept in a locked bucket. On the
+  Provider's own addresses an operator can switch on an **assistant** that sorts
+  mail and drafts answers with Workers AI; a person sends every one
+  ([ADR 0020](docs/adr/0020-assistant-for-attended-inboxes.md)).
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

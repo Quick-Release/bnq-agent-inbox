@@ -1,3 +1,4 @@
+import type { Models } from "./attended-assistant.ts";
 import type { InboxDeletionParams } from "./inbox-deletion.ts";
 import type { InboxDO } from "./inbox-do.ts";
 
@@ -140,6 +141,10 @@ export interface Env {
   readonly FEED_FETCH: Queue<FeedFetchMessage>;
   /** People's answers and the alerts of attended inboxes (ADR 0019); sends only from the stage's `attendedAddresses`. */
   readonly STAFF_EMAIL: SendEmail;
+  /** Workers AI, for the assistant of attended inboxes only (ADR 0020). */
+  readonly AI: Models;
+  /** The stage's `assistedAddresses`: the only inboxes whose mail a model may ever read, once an operator switches them on. */
+  readonly ASSISTED_ADDRESSES: ReadonlyArray<string>;
   /** Banquinha's page where people read and answer attended mail; alerts link to it. */
   readonly STAFF_SCREEN_URL: string;
   /** Proof that privacy requests were dealt with (ADR 0019): written here, never read by the service, deleted by the bucket's own rules. */

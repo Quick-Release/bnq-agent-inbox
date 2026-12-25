@@ -64,6 +64,13 @@ export const createAttendedTables = Effect.gen(function* () {
   yield* sql`CREATE INDEX attended_answers_message ON attended_answers(message_id, started_at)`;
 });
 
+/** The assistant's bookkeeping (ADR 0020): how often it tried a message, and when it was done with it. */
+export const addAssistantColumns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attended_threads ADD COLUMN assistant_tries INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE attended_threads ADD COLUMN assistant_done_at INTEGER`;
+});
+
 export const openThread = Effect.fnUntraced(function* (messageId: string, answerTo: string | undefined) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`INSERT INTO attended_threads (message_id, answer_to) VALUES (${messageId}, ${answerTo ?? null})`;
@@ -236,6 +243,54 @@ export const markProofRecorded = Effect.fnUntraced(function* (messageId: string,
   const sql = yield* SqlClient.SqlClient;
   yield* endThread(messageId, "closed", userId, now);
   yield* sql`UPDATE attended_threads SET proof_recorded_at = ${now} WHERE message_id = ${messageId} AND proof_recorded_at IS NULL`;
+});
+
+/** A message is tried this often and this long; after that it simply waits for a person. */
+const ASSISTANT_TRIES = 3;
+const ASSISTANT_GIVES_UP_AFTER_MS = DAY_MS;
+
+/** Untouched by people: nobody answered it, closed it or started an answer, and it isn't set aside. */
+const UNTOUCHED = `${WAITING} AND t.draft IS NULL AND NOT EXISTS (SELECT 1 FROM attended_answers a WHERE a.message_id = t.message_id)`;
+
+/** All the assistant ever gets of a message: no sender, no recipient, no header but the subject. */
+export interface MailForAssistant {
+  readonly id: string;
+  readonly subject: string | null;
+  readonly body_text: string | null;
+  readonly text_truncated: 0 | 1;
+  readonly attachments: number;
+}
+
+/**
+ * The next message for the assistant, counting the try; call inside a
+ * transaction. Only mail with a verified sender that arrived from `since` on.
+ */
+export const takeForAssistant = Effect.fnUntraced(function* (since: number, now: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const [mail] = yield* sql<MailForAssistant>`SELECT m.id, m.subject, m.body_text, m.text_truncated,
+      (SELECT count(*) FROM attachments a WHERE a.message_id = m.id) AS attachments
+    FROM attended_threads t JOIN messages m ON m.id = t.message_id
+    WHERE ${sql.literal(UNTOUCHED)} AND t.assistant_done_at IS NULL AND t.assistant_tries < ${ASSISTANT_TRIES}
+      AND m.received_at >= ${Math.max(since, now - ASSISTANT_GIVES_UP_AFTER_MS)}
+      AND m.state = 'delivered' AND m.quarantine_reason IS NULL AND m.body_dropped = 0
+    ORDER BY t.assistant_tries, m.received_at, m.id LIMIT 1`;
+  if (!mail) return null;
+  yield* sql`UPDATE attended_threads SET assistant_tries = assistant_tries + 1 WHERE message_id = ${mail.id}`;
+  return mail;
+});
+
+export type AssistantResult = { readonly outcome: "waiting" | "set_aside" } | { readonly outcome: "draft"; readonly draft: string };
+
+/**
+ * The assistant's only write: `set_aside_at` or `draft`, and only while no
+ * person has touched the message. False when it came too late.
+ */
+export const saveAssistantResult = Effect.fnUntraced(function* (messageId: string, result: AssistantResult, now: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const saved = yield* sql`UPDATE attended_threads AS t SET assistant_done_at = ${now},
+      set_aside_at = ${result.outcome === "set_aside" ? now : null}, draft = ${result.outcome === "draft" ? result.draft : null}
+    WHERE t.message_id = ${messageId} AND t.assistant_done_at IS NULL AND ${sql.literal(UNTOUCHED)} RETURNING message_id`;
+  return saved.length > 0;
 });
 
 export interface DueAlert {

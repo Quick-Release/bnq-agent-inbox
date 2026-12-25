@@ -35,6 +35,8 @@ const NEEDS: Record<string, Needs> = {
   "Cloudflare.Email.SendingSubdomain": { account: ["Email Sending Write"], zone: ["DNS Write"], sendingSubdomainOnly: true },
   "Cloudflare.Alerting.NotificationPolicy": { account: ["Notifications Write"] },
   "Cloudflare.Alerting.CustomAlert": { account: ["Notifications Write"] },
+  // The binding only; running a model needs no permission of the deployer's (skeleton deploy, 2026-12-25).
+  "Cloudflare.Workers.AI": { account: ["Workers Scripts Write"] },
   "Cloudflare.Workers.IssueAutomation": { account: ["Workers Observability Write"] },
 };
 

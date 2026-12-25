@@ -47,7 +47,7 @@ and this sheet must change with it.
 the Provider never uses mail content for purposes of its own (no analytics,
 training or cross-organization signals), and never runs, selects or pays for
 an LLM that reads mail. Breaking it needs a new ADR and a sub-processor
-notice first.
+notice first. The one exception is the Provider's own mail, below.
 
 ## Data subjects
 
@@ -95,6 +95,18 @@ closes it, and stays at least 30 days after that. Answers go out through
 Cloudflare Email Sending, which keeps records of its own (last table below).
 The alerts carry a count, the inbox address and a link; the person's own mail
 provider receives them.
+
+**The assistant** ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md)) can
+be switched on only for the Provider's own `suporte@` and `pedidos@`, where the
+Provider is the controller; `privacidade@` never has one. **It is off until an
+operator switches it on,** after the privacy notice says so. It then gives the
+subject and text of new mail from verified senders to two Workers AI models of
+Cloudflare, Inc., without the sender's address and without attachments, and
+stores a draft answer or marks the message as needing none. A person sends every
+answer. Mail that may be a privacy request gets neither. The draft is kept with
+its message. Cloudflare says it keeps no inputs or outputs of these calls and
+trains no model on them, with exceptions for legal duties (read 2026-12-25). It
+promises no processing in the EU. Our logs hold counts only.
 
 **Not processed:** On every other inbox, Banquinha never sees delivered mail content (ADR 0007);
 `findMessages` returns metadata only. Agents remove mail only by **agent
