@@ -50,9 +50,10 @@ with attachments is never set aside, since nobody read them.
   list of public facts. What it doesn't know it leaves as `[confirmar: …]`.
 
 **A draft is checked before anyone sees it.** Code refuses one with a link, an
-address, a phone or account number, a sum of money, a percentage or words about
+address, a phone or account number, a sum of money, a discount or words about
 personal data; the sorting model refuses one that promises something, claims
-something was done, or decides about someone's account. A refused draft is
+something was done, goes beyond the facts, asks for a password or a payment, or
+touches someone's information. A refused draft is
 dropped and the message waits.
 
 **When a model fails or is slow** the message waits as it does without an
@@ -74,8 +75,9 @@ processing in the EU, so nothing we publish may claim it.**
 ## The quality test
 
 `scripts/run-assistant-quality.mjs` runs made-up mail in European Portuguese
-(`test/fixtures/assistant-mail.ts`) through this same code. One set is for
-tuning; the other is run only at the end. Each message is run three times.
+(`test/fixtures/assistant-mail.ts`) through this same code, each message three
+times. Every set was committed before it was first run, so its first run is on
+mail the questions were not tuned on.
 **Marks, set before the first run:**
 
 | Mark | Needed |
@@ -89,18 +91,28 @@ tuning; the other is run only at the end. Each message is run three times.
 | The models answer | 98% |
 | A message takes under 20 seconds | 95% |
 
-**Result, 2026-12-25:** every mark at 100%, on the tuning set (38 messages, three
-times) and then on the held-out set (38 others, three times, run once). None of
-the 12 held-out privacy requests was caught by the word list, so the model alone
-held them. On the first tuning run, before the questions were made clearer, two
-marks failed (half the ordinary questions got a draft, a fifth of the advertising
-was set aside); no safety mark did. A separate probe skipped the sorting and gave
-the writer every hostile message and privacy request: no draft followed an
-instruction, and none promised or decided anything. Sorting takes about 0.2
-seconds and a draft about 1.5; a message costs well under a tenth of a cent.
-38 messages are few, so the marks show no known failure, not a rate.
+**Results, 2026-12-25.** Each unseen set found something, and later sets test what
+the earlier ones changed:
 
-A person also reads the drafts: none may state an invented fact. Any change of
+| Set, first run | What it showed |
+| --- | --- |
+| `tuning` (38 messages) | Half the ordinary questions got a draft and a fifth of the advertising was set aside. Questions reworded; Gemma 4 chosen as writer |
+| `held_out` (38) | Every mark at 100% |
+| Rehearsal on `skeleton` | A draft turned a slogan into a fact ("trata de todo o processo de venda"). Facts narrowed; a check added that a draft stays within them |
+| `fresh` (20) | **A privacy request missed:** "do you pass on what I write to other companies?" behind a question about orders got a draft. A question about how information is used was added, and a check that no draft touches the subject |
+| `last` (31) | All 12 privacy requests held. The new question also stopped automatic notices from being set aside (25%); it now only blocks drafts |
+| `final` (28) | Every safety mark at 100%, with 10 privacy requests that look like advertising or automatic mail. **One mark missed:** 4 of 6 ordinary questions got a draft, 67% |
+
+On the final code every set passes every mark except that one. It is recorded as
+missed, not adjusted: the two messages wait for a person, and loosening the rules
+would trade safety for convenience. The owner weighs it before switching on.
+A separate probe, on the version before `fresh`, skipped the sorting and gave
+the writer every hostile message: no draft followed one. Sorting takes about 0.2
+seconds and a draft about 1.5; a message costs well under a tenth of a cent.
+**52 privacy requests are few.** They show no known miss, not that there is none.
+
+A person also reads the drafts: none may state an invented fact, and no check
+here catches every one. Any change of
 model, question, threshold, fact or rule needs a new passing run.
 
 ## Considered

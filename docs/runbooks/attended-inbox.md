@@ -63,7 +63,8 @@ default. **Before switching it on in production:**
 
 - The published privacy notice tells the people who write to that address that an
   AI reads their mail. Then add `"noticePublished": true` to the private JSON.
-- The quality test passes on the deployed code, on every set:
+- The quality test, run on the deployed code, holds every safety mark on every
+  set, and the owner accepted any other mark it misses (ADR 0020 lists them):
 
   ```sh
   for set in tuning held_out fresh last final; do node scripts/run-assistant-quality.mjs --set $set --drafts; done
