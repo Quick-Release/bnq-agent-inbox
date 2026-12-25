@@ -109,7 +109,8 @@ Tudo o que o serviço guarda é conservado na jurisdição da UE.
 Os eventos de registo do próprio serviço contêm apenas identificadores,
 contagens e motivos: nenhum endereço, endereço IP de cliente, assunto, corpo,
 texto pesquisado ou token. A Banquinha nunca vê o conteúdo do correio
-entregue; as suas ferramentas para os pedidos das pessoas em causa devolvem
+entregue, exceto nas caixas atendidas, onde os proprietários e administradores
+da própria organização o leem e respondem; as suas ferramentas para os pedidos das pessoas em causa devolvem
 apenas metadados. A GETQUICK nunca usa o conteúdo do correio para
 finalidades próprias: nenhuma análise, nenhum treino, nenhum sinal entre
 organizações, e nenhum modelo de IA que leia correio.

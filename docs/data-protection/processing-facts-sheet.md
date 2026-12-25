@@ -91,7 +91,10 @@ mail waits. In a separate EU bucket: proof of privacy requests (message id,
 dates, type, result, contact). Owners and admins of the organization read that
 inbox's mail in Banquinha; every read is in the control audit. A message that
 waits for a person is not deleted by any period below until someone answers or
-closes it, and stays at least 30 days after that. Answers go out through Cloudflare Email Sending.
+closes it, and stays at least 30 days after that. Answers go out through
+Cloudflare Email Sending, which keeps records of its own (last table below).
+The alerts carry a count, the inbox address and a link; the person's own mail
+provider receives them.
 
 **Not processed:** On every other inbox, Banquinha never sees delivered mail content (ADR 0007);
 `findMessages` returns metadata only. Agents remove mail only by **agent
@@ -210,6 +213,8 @@ DPA's.
 | Proof of privacy requests on attended inboxes (no mail text), in its own locked bucket | 10 years | `privacyProofDays` in `stages.ts`; the bucket's lock and lifecycle rules (ADR 0019) |
 | Workers Logs, including invocation logs | 7 days | Cloudflare; stored globally, no delete |
 | Email Routing analytics | 31 days | Cloudflare; cannot be turned off or shortened |
+| Email Sending analytics: sender, recipient and subject of answers and alerts on attended inboxes | 31 days | Cloudflare; cannot be turned off or shortened (read 2026-12-25) |
+| Email Sending previews: the full content of sent mail | about 7 days | Cloudflare; on by default for a new sending domain and can be turned off per domain (read 2026-12-25). Check it for every attended domain |
 | Zone HTTP analytics (sampled agent API requests) | 31 days | Cloudflare; cannot be turned off on our plan |
 | Security Events (requests a security rule acted on or flagged) | 31 days | Cloudflare; cannot be turned off on our plan |
 | Workers Issues occurrences | 7 days | Cloudflare; cannot be turned off on our plan |

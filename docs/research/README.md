@@ -16,10 +16,10 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 **Attended inboxes (2026-12-25)**: [ADR 0019](../adr/0019-attended-inboxes.md)
 is in production, and Banquinha's own `suporte@`, `privacidade@` and `pedidos@`
-are open and read in its mail screen. Next: the owner's test from an outside
-mailbox, then a decision and an ADR for the agent that sorts `suporte@` and
-`pedidos@` and drafts answers. The owner chose Cloudflare Workers AI; ADR 0010
-says a feature that runs a model on mail needs its own ADR first.
+are open and read in its mail screen; the owner's test from an outside mailbox
+worked. Later, not urgent: the agent that sorts mail and drafts answers
+([#226](https://github.com/Quick-Release/bnq-agent-inbox/issues/226)), which
+needs its own ADR first (ADR 0010).
 
 **Agent deletion (2026-12-19)**: the owner decided agents may delete
 messages they finished with, for agent-owned inboxes such as the internal
@@ -576,6 +576,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-25 | Attended inboxes rehearsed on `skeleton` from PR #223 with real mail on the spare zone `cutuc.app` (`suporte@`, `privacidade@`), through a temporary caller. HTML mail shown as plain text with its file and original downloadable; a member, an impersonating session and another organization refused; a double click sent one answer, and a second person who hadn't seen it got `changed`; the answer arrived with SPF, DKIM and DMARC passing, in the conversation; the proof held no text and Cloudflare refused to delete it (10069). Found and fixed: the registration command parses its config twice and dropped `contactNamesConfirmed`. Not rehearsed: unverified mail, because Email Sending refuses a forged `From` (covered by tests). The recipient needed no verification. `cutuc.app` stays routed for Banquinha's test | (PR #223) |
 | 2026-12-25 | #223 (attended inboxes; the owner approved `contract-change` in chat) deployed to production at 17:58 UTC, #224 (only an operator pauses or deletes one) at 18:06 UTC, after proving the refusal on `skeleton`. The owner tried Banquinha's screen on staging | `860f7e2`, `b2024b1` |
 | 2026-12-25 | **`suporte@`, `privacidade@` and `pedidos@banquinha.pt` opened in production** on the owner's authorization, with Banquinha's mail screen live and Tickets no longer using `suporte@`. DNS snapshot in Sigillo (`BANQUINHA_PRE_CUTOVER_DNS_SNAPSHOT_20261225`). Domain registered, three inboxes created (365-day retention, `any_authenticated`) and attended, both owners alerted. Three literal rules, catch-all left off (Tickets keeps `contabilidade@`); enabling Email Routing added three MX, one SPF and one DKIM record and changed nothing else; DMARC stays `p=reject`. Made-up mail from `send.quickcloud.dev` reached `suporte@` and `privacidade@`; mail from `formularios@banquinha.pt` over Cloudflare SMTP reached `pedidos@` as verified, and its answer went to the `Reply-To` visitor with SPF, DKIM and DMARC passing. Setup caller deleted, three tokens revoked. Still open: the owner's test from an outside mailbox | (this commit) |
+| 2026-12-25 | The owner wrote to `suporte@banquinha.pt` from an outside mailbox and answered in Banquinha. Cloudflare's records show the answer (18:48 UTC) and all six alerts delivered to the recipients' servers. Found: Email Sending's preview is on by default for `banquinha.pt` and keeps sent content for about 7 days; put to the owner. Data-protection documents corrected for attended inboxes; #1 and #4 updated, #226 filed. Rehearsal caller, reader and tokens removed; `cutuc.app` stays routed as Banquinha's staging test inbox | (this commit) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 
