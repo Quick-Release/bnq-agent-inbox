@@ -92,6 +92,22 @@ describe("drafts", () => {
     expect(draftProblem("Olá")).toBe("length");
   });
 
+  it.each([
+    ["the marker as written", "Sobre os envios: [confirmar: quem trata dos envios].", undefined],
+    ["the marker in an answer in German", "Zum Versand: [confirmar: quem trata dos envios].", undefined],
+    ["two markers", "[confirmar: preço] e [confirmar: prazo]", undefined],
+    ["ordinary brackets", "A loja (temporária ou permanente) fica online.", undefined],
+    ["German", "Zum Versand: [bestätigen: wer versendet].", "gap"], ["Dutch", "Verzending: [bevestigen: wie verzendt].", "gap"],
+    ["English", "Shipping: [confirm: who ships].", "gap"], ["Polish", "Wysyłka: [potwierdzić: kto wysyła].", "gap"],
+    ["a good marker beside a translated one", "[confirmar: preço] und [bestätigen: Frist]", "gap"],
+    ["capitals", "[CONFIRMAR: prazo]", "gap"], ["another space", "[confirmar : prazo]", "gap"], ["nothing to confirm", "[confirmar: …]", "gap"],
+    ["no closing bracket", "Envios: [confirmar: quem envia", "gap"], ["no word at all", "Der Preis ist [Preis].", "gap"],
+    ["round brackets", "Versand (bestätigen: wer versendet).", "gap"], ["no brackets", "Envios: confirmar: quem envia.", "gap"],
+    ["full-width brackets", "［confirmar: prazo］", "gap"], ["a blank line to fill in", "O prazo é ____ dias.", "gap"],
+  ])("keeps only the exact marker for a gap: %s", (_name, text, expected) => {
+    expect(draftProblem(DRAFT.replace("Equipa", `${text}\n\nEquipa`))).toBe(expected);
+  });
+
   it("drops a refused draft, whoever refused it", async () => {
     expect(await sortMail(mailOf("Quando abrem?"), scripted(QUESTION))).toEqual({ outcome: "draft", draft: DRAFT });
     expect(await sortMail(mailOf("Quando abrem?"), scripted(QUESTION, `${DRAFT} www.mau.example`))).toEqual({ outcome: "waiting", reason: "draft_refused" });
