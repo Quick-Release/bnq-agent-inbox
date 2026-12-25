@@ -226,7 +226,7 @@ DPA's.
 | Workers Logs, including invocation logs | 7 days | Cloudflare; stored globally, no delete |
 | Email Routing analytics | 31 days | Cloudflare; cannot be turned off or shortened |
 | Email Sending analytics: sender, recipient and subject of answers and alerts on attended inboxes | 31 days | Cloudflare; cannot be turned off or shortened (read 2026-12-25) |
-| Email Sending previews: the full content of sent mail | about 7 days | Cloudflare; on by default for a new sending domain and can be turned off per domain (read 2026-12-25). Check it for every attended domain |
+| Email Sending previews: the full content of sent mail | about 7 days | Cloudflare; on by default for a new sending domain and can be turned off per domain (read 2026-12-25). Off for `banquinha.pt` since 2026-12-25, 19:08 UTC; mail sent before that keeps its preview until it expires. Check it for every attended domain |
 | Zone HTTP analytics (sampled agent API requests) | 31 days | Cloudflare; cannot be turned off on our plan |
 | Security Events (requests a security rule acted on or flagged) | 31 days | Cloudflare; cannot be turned off on our plan |
 | Workers Issues occurrences | 7 days | Cloudflare; cannot be turned off on our plan |
