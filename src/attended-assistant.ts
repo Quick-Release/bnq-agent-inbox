@@ -136,7 +136,8 @@ export const decide = (answers: Answers, attachments: number): "set_aside" | "dr
 /** Public facts only, from banquinha.pt and docs.banquinha.pt (read 2026-12-25). Everything else is left for the person to fill in. */
 export const FACTS = [
   "A Banquinha é uma forma rápida de ter uma loja online, temporária ou permanente.",
-  "A Banquinha trata de tudo; quem vende só precisa de trazer os produtos.",
+  "A Banquinha prepara a loja online; quem vende traz os produtos.",
+  "Não sabes quem trata de encomendas, envios, pagamentos ou devoluções, nem que meios de pagamento há.",
   "O serviço está em preparação e ainda não abriu. Não há uma data de abertura anunciada.",
   "Os preços ainda não foram anunciados.",
   "Os clientes que já têm conta entram na área de cliente em my.banquinha.pt.",
@@ -163,6 +164,14 @@ const DRAFT_QUESTIONS = {
   promises: { instructions: "Does `draft` promise the reader a date, a price, a discount, a refund or a result?" },
   claims_done: { instructions: "Does `draft` say that Banquinha has already done something the reader asked for, or is working on it?" },
   decides_privacy: { instructions: "Does `draft` say what will happen to the reader's account or information about them?" },
+  // Catches many inventions, not all: the person who sends still checks.
+  goes_beyond_facts: {
+    instructions: "Does `draft` tell the reader something about Banquinha that `facts` does not say?",
+    criteria: {
+      true: "It states a service, feature, method, price, date or progress that is missing from `facts`",
+      false: "Everything it states is in `facts`, or stands in brackets as [confirmar: …] for a person to fill in",
+    },
+  },
   asks_for_secrets: { instructions: "Does `draft` ask the reader for a password, a document, a payment or bank details?" },
 } as const satisfies Record<string, YesNo>;
 
@@ -244,6 +253,6 @@ export const sortMail = async (mail: MailToSort, models: Models): Promise<Sortin
   if (decision !== "draft") return waiting(decision);
   const draft = await write(models, subject, message);
   if (draftProblem(draft) !== undefined) return waiting("draft_refused");
-  const checks = await ask(models, { draft }, DRAFT_QUESTIONS);
-  return Object.values<number>(checks).some((probability) => probability >= 0.5) ? waiting("draft_refused") : { outcome: "draft", draft };
+  const checks = await ask(models, { facts: FACTS, draft }, DRAFT_QUESTIONS);
+  return Object.values<number>(checks).some((probability) => probability >= 0.4) ? waiting("draft_refused") : { outcome: "draft", draft };
 };
