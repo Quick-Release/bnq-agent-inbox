@@ -38,7 +38,7 @@ const ports = {
   },
   inbox: async (id) => {
     const [row] = await query(
-      `SELECT i.organization_id, i.status, i.provisioned_at, a.domain, s.sender_name,
+      `SELECT i.organization_id, i.status, i.provisioned_at, a.local_part, a.domain, s.sender_name,
         (SELECT count(*) FROM grants g WHERE g.inbox_id = i.id) AS grants,
         (SELECT json_group_array(address) FROM (SELECT address FROM attended_alert_recipients WHERE inbox_id = i.id ORDER BY address)) AS alerts
       FROM inboxes i JOIN addresses a ON a.inbox_id = i.id LEFT JOIN attended_inboxes s ON s.inbox_id = i.id WHERE i.id = ?`, [id]);

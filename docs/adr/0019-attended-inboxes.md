@@ -26,7 +26,8 @@ inbox that is not attended, as for another organization's.
 **A message waits until a person answers or closes it.** While it waits,
 retention, quarantine expiry, eviction and agent deletion all leave it alone.
 Quarantined mail is kept whole on arrival whatever the quarantine budget. Once
-handled, the inbox's ordinary periods apply. An organization's own erasure
+handled, the inbox's ordinary periods apply, but never sooner than 30 days
+after the handling, so there is time to record a proof or notice a wrong close. An organization's own erasure
 still removes a waiting message.
 
 **Mail nobody could verify is shown too,** marked. Hiding it would lose a
@@ -38,7 +39,8 @@ author), never to an address the caller names and never to the inbox's own
 domain. It is plain text with the original quoted. It is reserved in the inbox
 before it is sent, under the call's request id, so a retry never sends twice,
 and the caller says how many answers the person saw, so two people don't both
-answer. A send that was cut off is shown as unconfirmed, not repeated. The
+answer. A send that may have gone out all the same (cut off, or an internal
+error at Cloudflare) is shown as unconfirmed, never repeated by itself. The
 `STAFF_EMAIL` binding can send only from the stage's `attendedAddresses`.
 
 **No agent credential reaches an attended inbox:** `setGrant` refuses it. The
@@ -79,9 +81,12 @@ Names a certificate authority or the mail system uses stay refused.
 - Known limits: answers carry no attachments; a bounce that comes back after
   Cloudflare accepted an answer isn't shown; mail over the size cap is refused
   with a reason; attended quarantine has no budget, only the arrival rate limit.
+- Waiting mail counts toward the inbox's storage quota (1 GiB, 50,000 messages).
+  At the quota new mail is deferred, so senders retry for days, and the `email()`
+  failure Monitor tells the operator.
 - The R2 backstop deletes any mail object 760 days after upload, waiting or
   not. The weekly alert is there so that never happens.
 - The proof bucket can't be emptied: destroying a stage fails until its
   documents expire (one day on `skeleton`).
 - The contract gains seven methods; its hash is
-  `1939a2190c85d668429a95a045f99a3cd45918b59235115813cf272aee9c16c3`.
+  `79c96a44a276b3c572b88b203c12690701d8f8beb70bc8b8f03f4a7319ce8709`.

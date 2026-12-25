@@ -1,9 +1,11 @@
 /** Attended inboxes (ADR 0019): people see, answer, close and record; nothing is lost before that, and nobody else gets in. */
 import { createScheduledController, env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Effect } from "effect";
 import { type Answer, sendAnswer } from "../src/attended-desk.ts";
-import type { AttendedInbox } from "../src/control.ts";
+import { type AttendedInbox, ControlLayer } from "../src/control.ts";
 import type { Env } from "../src/env.ts";
+import { setGrant } from "../src/grants.ts";
 import { inboxStub } from "../src/inbox-do.ts";
 import worker from "../src/index.ts";
 import { DAY_MS, HOUR_MS } from "../src/time.ts";
@@ -107,6 +109,10 @@ describe("who can read attended mail", () => {
     const inbox = await setup();
     const { principalId } = ok(await inbox.org.createPrincipal("agent")).principal;
     expect(await inbox.org.setGrant(principalId, inbox.inboxId, ["read"])).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    // Nor when the inbox became attended between the check and the write.
+    const grant = { organizationId: inbox.org.organizationId, principalId, inboxId: inbox.inboxId, scopes: "read", now: Date.now() } as const;
+    const audit = { at: 0, organizationId: null, actorUserId: null, actorRole: null, impersonating: null, caller: "test", requestId: null, traceId: null, correlationId: null, method: "setGrant", targetType: null, targetId: null, outcome: "ok", details: null };
+    expect(await Effect.runPromise(setGrant(grant, audit).pipe(Effect.provide(ControlLayer(env.CONTROL))))).toBeUndefined();
   });
 
   it("audits who did what, without any mail text or address", async () => {
@@ -216,7 +222,7 @@ describe("answers", () => {
     const id = await receive(inbox.address, mail(inbox.address));
     const requestId = crypto.randomUUID();
     failWith = () => coded("E_RATE_LIMIT_EXCEEDED");
-    await expect(inbox.answer(id, { requestId })).rejects.toThrow("E_RATE_LIMIT_EXCEEDED");
+    await expect(inbox.answer(id, { requestId })).rejects.toThrow("the answer was not sent: E_RATE_LIMIT_EXCEEDED");
     failWith = () => coded("E_RECIPIENT_SUPPRESSED");
     expect(await inbox.answer(id)).toEqual({ outcome: "not_delivered", to: "cliente@fora.test" });
     expect((await inbox.list("waiting")).waiting).toBe(1);
@@ -228,10 +234,46 @@ describe("answers", () => {
     const inbox = await setup();
     const id = await receive(inbox.address, mail(inbox.address));
     const request = { requestId: "cut-off", messageId: id, userId: "user-ana", text: "Olá", expectedAnswers: 0 };
-    expect(await inbox.stub.startAttendedAnswer({ ...request, inboxAddress: inbox.address })).toMatchObject({ step: "send" });
+    expect(await inbox.stub.startAttendedAnswer(request)).toMatchObject({ step: "send" });
     await expect(inbox.answer(id, request)).rejects.toThrow("still being sent");
     expect((await inbox.get(id)).answers).toMatchObject([{ confirmed: false }]);
     expect(sent).toEqual([]);
+  });
+
+  it.each([
+    ["an internal error", () => coded("E_INTERNAL_SERVER_ERROR")], ["a lost connection", () => new Error("Network connection lost to cliente@fora.test")],
+  ])("does not send again after %s, when the first may have gone out", async (_name, failure) => {
+    const inbox = await setup();
+    const id = await receive(inbox.address, mail(inbox.address));
+    const requestId = crypto.randomUUID();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    failWith = failure;
+    expect(await inbox.answer(id, { requestId })).toEqual({ outcome: "unconfirmed", to: "cliente@fora.test" });
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("fora.test");
+    logged.mockRestore();
+    failWith = undefined;
+    await expect(inbox.answer(id, { requestId })).rejects.toThrow("still being sent");
+    expect(sent).toEqual([]);
+    expect(await inbox.get(id)).toMatchObject({ handled: null, answers: [{ confirmed: false }] });
+    // The person may decide to send another one.
+    expect(await inbox.answer(id, { expectedAnswers: 1 })).toMatchObject({ outcome: "sent" });
+  });
+
+  it("never reports an edited answer as sent under the first one's request id", async () => {
+    const inbox = await setup();
+    const id = await receive(inbox.address, mail(inbox.address));
+    const requestId = crypto.randomUUID();
+    await inbox.answer(id, { requestId });
+    expect(await inbox.answer(id, { requestId, text: "Outra coisa." })).toEqual({ outcome: "changed", to: null });
+  });
+
+  it("finds and erases a form visitor's message by the address the answer goes to", async () => {
+    const inbox = await setup();
+    const id = await receive(inbox.address, mail(inbox.address, { headers: ["Reply-To: visitante@casa.test"] }));
+    const by = { schemaVersion: 1, inboxId: inbox.inboxId, sender: "Visitante@casa.test" } as const;
+    expect(ok(await env.PROVISIONING.findMessages(inbox.ctx(), by)).messages.map(({ messageId }) => messageId)).toEqual([id]);
+    expect(await env.PROVISIONING.eraseMessages(inbox.ctx(), by)).toMatchObject({ ok: true, erased: 1 });
+    expect((await inbox.list("waiting")).waiting).toBe(0);
   });
 
   it("answers the one Reply-To, and never the inbox's own domain", async () => {
@@ -278,7 +320,17 @@ describe("while mail waits", () => {
     await run(now + 6 * DAY_MS);
     expect(sent.slice(1).map(({ to, subject }) => [to, subject])).toEqual(PEOPLE.map((to) => [to, "2 mensagens à espera"]));
     await run(now + 8 * DAY_MS);
+    await run(now + 8 * DAY_MS + HOUR_MS);
     expect(sent).toHaveLength(5);
+  });
+
+  it("still tells people about a message that arrived while an alert was going out", async () => {
+    const inbox = await setup();
+    await receive(inbox.address, mail(inbox.address));
+    const due = (await inbox.stub.dueAttendedAlert(Date.now()))!;
+    const late = await receive(inbox.address, mail(inbox.address));
+    await inbox.stub.attendedAlerted([...due.messageIds], Date.now());
+    expect(await inbox.stub.dueAttendedAlert(Date.now())).toEqual({ waiting: 2, messageIds: [late] });
   });
 
   it("tries again on the next run when nobody could be told", async () => {
@@ -300,6 +352,10 @@ describe("while mail waits", () => {
     expect((await inbox.list("waiting")).messages.map(({ messageId }) => messageId)).toEqual([verified, unverified]);
     expect(await inbox.get(unverified)).toMatchObject({ contentDropped: false });
     for (const id of [verified, unverified]) ok(await env.PROVISIONING.closeAttendedMessage(inbox.ctx(), inbox.ref(id)));
+    // Handled now, long past their period: kept a while longer, to record a proof or notice a wrong close.
+    await run(Date.now() + 29 * DAY_MS);
+    expect((await inbox.list("handled")).messages).toHaveLength(2);
+    expect(await inbox.get(unverified)).toMatchObject({ contentDropped: false });
     await run(later);
     await run(later);
     expect((await inbox.list("handled")).messages).toEqual([]);

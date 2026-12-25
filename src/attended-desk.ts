@@ -4,17 +4,33 @@
  * provisioning entrypoint and the scheduled run; no agent operation gets here.
  */
 import { Effect } from "effect";
-import { alertMail, answerMail, answerRecipient, conversationHeaders } from "./attended-mail.ts";
+import { alertMail, answerMail, conversationHeaders } from "./attended-mail.ts";
 import type { AnswerOutcomeV1, PrivacyRequestResultV1, PrivacyRequestTypeV1 } from "./contract/provisioning.ts";
 import { alertRecipients, attendedInboxes, ControlLayer, type AttendedInbox } from "./control.ts";
 import type { Env } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
-import { log, loggedError } from "./log.ts";
+import { log, type LoggedError } from "./log.ts";
 
 /** Email Sending refusals that a retry cannot change: the outsider's address, or this message. */
 const PERMANENT_SEND_ERRORS: ReadonlySet<unknown> = new Set([
   "E_RECIPIENT_SUPPRESSED", "E_RECIPIENT_NOT_ALLOWED", "E_VALIDATION_ERROR", "E_CONTENT_TOO_LARGE", "E_DELIVERY_FAILED",
 ]);
+
+/**
+ * Email Sending's own code when it refused the mail, so nothing went out.
+ * Undefined when it may have been accepted all the same: an internal error, or
+ * a failure without a code such as a lost connection.
+ */
+const refusalCode = (error: unknown): string | undefined => {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return typeof code === "string" && /^E_[A-Z_]+$/.test(code) && code !== "E_INTERNAL_SERVER_ERROR" ? code : undefined;
+};
+
+/** A failure as its code only: the message can name the recipient. */
+const loggedCode = (error: unknown): LoggedError => {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return { name: error instanceof Error ? error.name : typeof error, message: typeof code === "string" && /^E_[A-Z_]+$/.test(code) ? code : "no code" };
+};
 
 export interface Answer {
   readonly requestId: string;
@@ -26,12 +42,14 @@ export interface Answer {
 
 /**
  * Sends one answer, only ever to the sender of a stored message. Reserved in
- * the inbox first, so the same request never sends twice. Throws on a passing
- * failure, after taking the reservation back, for the caller to retry.
+ * the inbox first, so the same request never sends twice. Throws when Email
+ * Sending refused it for now, after taking the reservation back, for the
+ * caller to retry. When it may have gone out, the reservation stays and the
+ * answer is unconfirmed.
  */
 export const sendAnswer = async (answer: Answer, attended: AttendedInbox, env: Env): Promise<{ outcome: AnswerOutcomeV1; to: string | null } | "not_found"> => {
   const stub = inboxStub(env, attended.inbox_id);
-  const start = await stub.startAttendedAnswer({ ...answer, inboxAddress: attended.address });
+  const start = await stub.startAttendedAnswer(answer);
   if (start.step === "not_found") return "not_found";
   if (start.step === "sent") return { outcome: "sent", to: start.recipient };
   if (start.step === "in_progress") throw new Error("this answer is still being sent");
@@ -44,8 +62,13 @@ export const sendAnswer = async (answer: Answer, attended: AttendedInbox, env: E
       headers: conversationHeaders(start.row),
     });
   } catch (error) {
+    const code = refusalCode(error);
+    if (code === undefined) {
+      log("error", "attended.answer-unconfirmed", { inboxId: attended.inbox_id, messageId: answer.messageId, error: loggedCode(error) });
+      return { outcome: "unconfirmed", to: start.recipient };
+    }
     await stub.finishAttendedAnswer(answer.requestId, false);
-    if (!PERMANENT_SEND_ERRORS.has((error as { readonly code?: unknown }).code)) throw error;
+    if (!PERMANENT_SEND_ERRORS.has(code)) throw new Error(`the answer was not sent: ${code}`);
     return { outcome: "not_delivered", to: start.recipient };
   }
   await stub.finishAttendedAnswer(answer.requestId, true);
@@ -81,7 +104,7 @@ export const recordProof = async (
       recordedAt: iso(Date.now()),
       requestType: record.type,
       result: record.result,
-      contact: answered?.recipient ?? answerRecipient(thread.row, attended.address) ?? null,
+      contact: thread.row.answer_to,
     }, null, 2), { httpMetadata: { contentType: "application/json" }, customMetadata: { requestId: record.requestId } });
   }
   await stub.attendedProofRecorded(record.messageId, record.userId);
@@ -99,8 +122,9 @@ export const sendAlerts = async (now: number, env: Env): Promise<number> => {
     const inboxId = attended.inbox_id;
     try {
       const stub = inboxStub(env, inboxId);
-      const waiting = await stub.dueAttendedAlert(now);
-      if (waiting === 0) continue;
+      const due = await stub.dueAttendedAlert(now);
+      if (due === null) continue;
+      const { waiting, messageIds } = due;
       let reached = 0;
       for (const { address } of await Effect.runPromise(alertRecipients(inboxId).pipe(Effect.provide(control)))) {
         try {
@@ -112,16 +136,16 @@ export const sendAlerts = async (now: number, env: Env): Promise<number> => {
           });
           reached++;
         } catch (error) {
-          log("error", "attended.alert-failed", { inboxId, error: loggedError(error) });
+          log("error", "attended.alert-failed", { inboxId, error: loggedCode(error) });
         }
       }
       // Nobody told: the next run tries again.
       if (reached === 0) continue;
-      await stub.attendedAlerted(now);
+      await stub.attendedAlerted([...messageIds], now);
       log("info", "attended.alerted", { inboxId, waiting, reached });
       sent += reached;
     } catch (error) {
-      log("error", "attended.alert-failed", { inboxId, error: loggedError(error) });
+      log("error", "attended.alert-failed", { inboxId, error: loggedCode(error) });
     }
   }
   return sent;

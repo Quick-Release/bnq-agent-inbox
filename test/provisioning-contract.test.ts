@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "1939a2190c85d668429a95a045f99a3cd45918b59235115813cf272aee9c16c3";
+const CONTRACT_SHA256 = "79c96a44a276b3c572b88b203c12690701d8f8beb70bc8b8f03f4a7319ce8709";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]

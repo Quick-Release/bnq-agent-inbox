@@ -16,7 +16,7 @@ const setup = (inbox: Partial<Inbox> = {}) => {
     database: async () => ({ name: "bnq-agent-inbox-production-control" }),
     worker: async () => ({ controlDatabaseId: config.databaseId, primaryDomain: "bnq.pt" }),
     inbox: async () => ({
-      organization_id: "org-1", status: "active", provisioned_at: 1, domain: "loja.example", grants: 0, sender_name: null, alert_addresses: [], ...inbox,
+      organization_id: "org-1", status: "active", provisioned_at: 1, local_part: "suporte", domain: "banquinha.pt", grants: 0, sender_name: null, alert_addresses: [], ...inbox,
     }),
     query: async (sql, params) => { writes.push({ sql, params }); }, now: () => 5,
   };
@@ -41,7 +41,7 @@ describe("operator: attend an inbox", () => {
   });
 
   it.each([
-    [{}, { organization_id: "other" }], [{}, { status: "deleted" }], [{}, { domain: "" }], [{}, { domain: "pessoal.example" }], [{}, { grants: 1 }],
+    [{}, { organization_id: "other" }], [{}, { status: "deleted" }], [{}, { domain: "" }], [{}, { local_part: "outro" }], [{ alertAddresses: ["x@banquinha.pt"] }, {}], [{}, { grants: 1 }],
     [{ alertAddresses: [] }, {}], [{ alertAddresses: ["pessoal.example"] }, {}], [{ alertAddresses: ["a@b.example", "A@b.example"] }, {}],
     [{ senderName: "a\r\nBcc: x" }, {}], [{ stage: "other" }, {}],
   ])("refuses %j on %j without writing", async (input, inbox) => {

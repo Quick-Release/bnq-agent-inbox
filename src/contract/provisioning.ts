@@ -1049,9 +1049,10 @@ export interface AttendedFileContentV1 {
 export const ANSWER_OUTCOMES = ["sent", "changed", "no_recipient", "not_delivered", "unconfirmed"] as const;
 /**
  * `sent`: handed over for delivery, and the message is handled. Nothing was
- * sent for `changed` (another answer exists since; show it first),
- * `no_recipient` and `not_delivered` (the address refuses mail).
- * `unconfirmed`: an earlier try of this same request was cut off.
+ * sent for `changed` (another answer exists since, or this `requestId` was used
+ * for another text: reload first), `no_recipient` and `not_delivered` (the
+ * address refuses mail). `unconfirmed`: it may or may not have gone out, and the
+ * message still waits; sending again takes a new `requestId`.
  */
 export type AnswerOutcomeV1 = (typeof ANSWER_OUTCOMES)[number];
 
@@ -1156,7 +1157,8 @@ export interface ProvisioningMethodsV1 {
   /** The organization's own control-audit rows, newest first. */
   listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
   /**
-   * The inbox's messages from one sender, delivered, quarantined, stubs and
+   * The inbox's messages from one sender (on an attended inbox, also those
+   * whose answer goes to that address), delivered, quarantined, stubs and
    * pending deletion, oldest first: metadata only, for an access request.
    * Owner or admin, never impersonating. `invalid_state` for a deleted inbox.
    */

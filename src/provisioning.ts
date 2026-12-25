@@ -796,7 +796,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!attended) return NOT_FOUND;
       note.details = { messageId: input.messageId };
       const thread = await inboxStub(this.env, input.inboxId).readAttended(input.messageId);
-      return thread ? { ok: true, message: messageView(thread, attended.address) } : MESSAGE_NOT_FOUND;
+      return thread ? { ok: true, message: messageView(thread) } : MESSAGE_NOT_FOUND;
     });
   }
 

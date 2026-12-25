@@ -159,6 +159,8 @@ export interface LogEvents {
   /** A person was not told that mail waits; with nobody reached, the next run tries again. */
   "attended.alert-failed": Caught<InboxField>;
   "attended.alerts-failed": Caught<{}>;
+  /** An answer may or may not have gone out; the person sees it as unconfirmed. */
+  "attended.answer-unconfirmed": Caught<InboxField & { readonly messageId: string }>;
   "consume.failed": Caught<RawField & { readonly attempts: number }>;
   "dlq.recorded": ErrorLevel<RawField & { readonly attempts: number }>;
   // The reconciliation sweep.

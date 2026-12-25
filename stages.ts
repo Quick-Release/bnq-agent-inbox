@@ -144,6 +144,9 @@ const DEPLOY_TOKENS = {
   },
 } as const satisfies Record<StageName, DeployTokenPermissions>;
 
+/** The addresses the stage's Worker may send people's answers from (ADR 0019). */
+export const attendedAddressesOf = (stage: StageName): ReadonlyArray<string> => STAGES[stage].attendedAddresses;
+
 /** Every stage's mail domain and agent hostname: hosts a feed URL may never name (ADR 0016). */
 export const STAGE_HOSTNAMES: ReadonlyArray<string> = Object.values(STAGES).flatMap((row) => [row.mailDomain, row.agentHostname]);
 

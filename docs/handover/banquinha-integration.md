@@ -172,7 +172,7 @@ the file again before building any of it.
 
 People read and answer the mail of an **attended inbox**
 ([ADR 0019](../adr/0019-attended-inboxes.md)). Contract hash:
-`1939a2190c85d668429a95a045f99a3cd45918b59235115813cf272aee9c16c3`.
+`79c96a44a276b3c572b88b203c12690701d8f8beb70bc8b8f03f4a7319ce8709`.
 
 - **Pages:** `/admin/mail` (the alert links to it) and one page per message.
   Offer them only to owners and admins of an organization for which
@@ -191,9 +191,11 @@ People read and answer the mail of an **attended inbox**
   downloading a `risky` file. No previews.
 - **Answer** (`answerAttendedMessage`): one `requestId` per written answer, made
   when the form opens and kept across retries; `expectedAnswers` is the number
-  of `answers` on the page. Keep the text in the form until `sent`. `changed`:
+  of `answers` on the page. Keep the text in the form until `sent`. If the person
+  edits the text after a failed try, use a new `requestId`. `changed`:
   reload and show the other answer. `not_delivered` and `no_recipient`: nothing
-  was sent. `unconfirmed`: say that it may have gone out, and let the person decide.
+  was sent. `unconfirmed`: say that it may have gone out, and let the
+  person decide; sending again takes a new `requestId`.
 - **Close** (`closeAttendedMessage`) and **proof** (`recordPrivacyRequest`):
   confirm both; the proof can't be changed or deleted for 10 years.
 - **Never:** render HTML, load anything the mail names, turn its links into

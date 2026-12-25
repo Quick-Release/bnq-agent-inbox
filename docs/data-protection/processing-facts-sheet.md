@@ -91,7 +91,7 @@ mail waits. In a separate EU bucket: proof of privacy requests (message id,
 dates, type, result, contact). Owners and admins of the organization read that
 inbox's mail in Banquinha; every read is in the control audit. A message that
 waits for a person is not deleted by any period below until someone answers or
-closes it. Answers go out through Cloudflare Email Sending.
+closes it, and stays at least 30 days after that. Answers go out through Cloudflare Email Sending.
 
 **Not processed:** On every other inbox, Banquinha never sees delivered mail content (ADR 0007);
 `findMessages` returns metadata only. Agents remove mail only by **agent

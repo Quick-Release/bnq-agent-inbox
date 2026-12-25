@@ -24,10 +24,10 @@ const oneLine = (raw: string | null, max: number): string =>
  * author. Never the inbox's own domain, which would loop. Undefined: it
  * cannot be answered.
  */
-export const answerRecipient = (row: Pick<AttendedRow, "reply_to" | "author_mailbox">, inboxAddress: string): string | undefined => {
-  const replyTo = row.reply_to === null ? undefined : singleMailbox(row.reply_to);
-  const recipient = replyTo ? `${replyTo.local}@${replyTo.domain}` : row.author_mailbox ?? undefined;
-  return recipient?.endsWith(inboxAddress.slice(inboxAddress.lastIndexOf("@"))) ? undefined : recipient;
+export const answerRecipient = (replyToHeader: string | null, author: string | null, inboxAddress: string): string | undefined => {
+  const replyTo = replyToHeader === null ? undefined : singleMailbox(replyToHeader);
+  const recipient = replyTo ? `${replyTo.local}@${replyTo.domain}` : author ?? undefined;
+  return recipient?.endsWith(inboxAddress.slice(inboxAddress.lastIndexOf("@")).toLowerCase()) ? undefined : recipient;
 };
 
 /** One calendar month after arrival (GDPR Art. 12(3)); the last day of a shorter month. */
@@ -76,7 +76,6 @@ export const messageView = (
   { row, attachments, answers }: {
     readonly row: AttendedRow; readonly attachments: ReadonlyArray<AttendedAttachmentRow>; readonly answers: ReadonlyArray<AnswerRow>;
   },
-  inboxAddress: string,
 ): AttendedMessageV1 => {
   const shown = utf8Prefix(row.body_text ?? "", SHOWN_TEXT_BYTES);
   return {
@@ -94,7 +93,7 @@ export const messageView = (
       size,
       risky: risky === 1,
     })),
-    answerTo: answerRecipient(row, inboxAddress) ?? null,
+    answerTo: row.answer_to,
     answers: answers.map(({ text, recipient, user_id, started_at, sent_at }) => ({
       text, to: recipient, byUserId: user_id, at: sent_at ?? started_at, confirmed: sent_at !== null,
     })),
