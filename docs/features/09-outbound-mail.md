@@ -9,6 +9,10 @@ recipient allowlists, approval and its own send scope (ADR 0006, ADR 0007). Some
 `send_email` binding; sending to any recipient needs Workers Paid, which we
 have).
 
+**Built for people only (2026-12-25):** a person's answer from an attended inbox
+([ADR 0019](../adr/0019-attended-inboxes.md)). Agents still can't send; that
+part stays deferred.
+
 ## What it must do (when built)
 
 Let an agent reply to a message or forward it, from the inbox address.

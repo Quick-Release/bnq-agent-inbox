@@ -60,6 +60,11 @@ datasets for invocations, queues and Durable Objects.
     reaches Workers Issues; no Monitor counts it.
   - `scheduled.completed` gains `agentDeletions`, the number erased in the
     run.
+- **Attended-mail events** (2026-12-25, ADR 0019). Ids and counts only.
+  `info`: `attended.alerted` (how many messages wait, how many people were
+  told). `error`: `attended.alert-failed` (someone was not told; with nobody
+  reached the next run tries again) and `attended.alerts-failed`.
+  `scheduled.completed` gains `attendedAlerts`.
 - **Platform invocation logs stay on** (step 10, decision 5). The client IP
   and the envelope sender and recipient they record are Quick-Release's
   operational data, kept up to 7 days and disclosed (ADR 0010, lawyer/DPO).

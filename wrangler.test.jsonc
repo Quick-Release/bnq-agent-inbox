@@ -13,7 +13,8 @@
     { "binding": "CONTROL", "database_name": "control", "database_id": "local", "migrations_dir": "migrations/control" },
     { "binding": "MIGRATION_TEST", "database_name": "migration-test", "database_id": "migration-test" }
   ],
-  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }],
+  "send_email": [{ "name": "STAFF_EMAIL" }],
+  "r2_buckets": [{ "binding": "MAIL", "bucket_name": "mail" }, { "binding": "PRIVACY_PROOF", "bucket_name": "privacy-proof" }],
   "queues": {
     "producers": [{ "binding": "INGEST", "queue": "ingest" }, { "binding": "FEED_FETCH", "queue": "feed-fetch" }]
   },
@@ -36,6 +37,7 @@
     "DEAD_LETTER_QUEUE": "ingest-dlq",
     "FEED_FETCH_QUEUE": "feed-fetch",
     "FEED_DEAD_LETTER_QUEUE": "feed-fetch-dlq",
+    "STAFF_SCREEN_URL": "https://portal.example.test/admin/mail",
     "LOCAL_TEST": "1"
   }
 }

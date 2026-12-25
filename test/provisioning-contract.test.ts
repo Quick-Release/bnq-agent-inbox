@@ -11,7 +11,7 @@ import type { AgentState } from "../src/message-view.ts";
  * (ADR 0004). Changing the file means changing this hash on purpose, and
  * telling Banquinha.
  */
-const CONTRACT_SHA256 = "b4cf4570dff0bc640910c685f4a2a413e5d67ab2b7119a8e359969523506551a";
+const CONTRACT_SHA256 = "1939a2190c85d668429a95a045f99a3cd45918b59235115813cf272aee9c16c3";
 
 const sha256 = async (text: string) =>
   [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
@@ -50,6 +50,12 @@ const typeChecks: {
   restoreMessages: Same<typeof Schemas.RestoreMessagesInputV1.Type, Contract.RestoreMessagesInputV1>;
   addFeedSubscription: Same<typeof Schemas.AddFeedSubscriptionInputV1.Type, Contract.AddFeedSubscriptionInputV1>;
   feedSubscriptionRef: Same<typeof Schemas.FeedSubscriptionRefInputV1.Type, Contract.FeedSubscriptionRefInputV1>;
+  listAttendedInboxes: Same<typeof Schemas.ListAttendedInboxesInputV1.Type, Contract.ListAttendedInboxesInputV1>;
+  listAttendedMessages: Same<typeof Schemas.ListAttendedMessagesInputV1.Type, Contract.ListAttendedMessagesInputV1>;
+  attendedMessageRef: Same<typeof Schemas.AttendedMessageRefInputV1.Type, Contract.AttendedMessageRefInputV1>;
+  openAttendedFile: Same<typeof Schemas.OpenAttendedFileInputV1.Type, Contract.OpenAttendedFileInputV1>;
+  answerAttendedMessage: Same<typeof Schemas.AnswerAttendedMessageInputV1.Type, Contract.AnswerAttendedMessageInputV1>;
+  recordPrivacyRequest: Same<typeof Schemas.RecordPrivacyRequestInputV1.Type, Contract.RecordPrivacyRequestInputV1>;
   // The contract repeats these lists (it imports nothing); they must match the act pipeline's own.
   actOutcomes: Same<Contract.ActOutcomeV1, "applied" | "no_op" | "replayed" | ActFailure["failure"] | PlanRefusal["failure"]>;
   agentStates: Same<Contract.AgentStateV1, AgentState>;
@@ -58,6 +64,7 @@ const typeChecks: {
   createPrincipal: true, listPrincipals: true, principalRef: true, issueCredential: true, rotateCredential: true, credentialRef: true, listCredentials: true,
   setGrant: true, grantRef: true, listGrants: true, listInboxActivity: true, getInboxUsage: true, listControlAudit: true,
   findMessages: true, eraseMessages: true, restoreMessages: true, addFeedSubscription: true, feedSubscriptionRef: true,
+  listAttendedInboxes: true, listAttendedMessages: true, attendedMessageRef: true, openAttendedFile: true, answerAttendedMessage: true, recordPrivacyRequest: true,
   actOutcomes: true, agentStates: true,
 };
 
@@ -189,6 +196,21 @@ const examples: ReadonlyArray<{
   {
     name: "feedSubscriptionRef", schema: Schemas.FeedSubscriptionRefInputV1,
     value: { schemaVersion: 1, inboxId: crypto.randomUUID(), subscriptionId: crypto.randomUUID() }, optional: [],
+  },
+  { name: "listAttendedInboxes", schema: Schemas.ListAttendedInboxesInputV1, value: { schemaVersion: 1 }, optional: [] },
+  {
+    name: "listAttendedMessages", schema: Schemas.ListAttendedMessagesInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), view: "waiting", limit: 1, cursor: { receivedAt: 0, messageId: "m" } }, optional: ["limit", "cursor"],
+  },
+  { name: "attendedMessageRef", schema: Schemas.AttendedMessageRefInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageId: "m" }, optional: [] },
+  { name: "openAttendedFile", schema: Schemas.OpenAttendedFileInputV1, value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageId: "m", file: "original" }, optional: [] },
+  {
+    name: "answerAttendedMessage", schema: Schemas.AnswerAttendedMessageInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageId: "m", text: "Bom dia", expectedAnswers: 0 }, optional: [],
+  },
+  {
+    name: "recordPrivacyRequest", schema: Schemas.RecordPrivacyRequestInputV1,
+    value: { schemaVersion: 1, inboxId: crypto.randomUUID(), messageId: "m", type: "erasure", result: "fulfilled" }, optional: [],
   },
 ];
 

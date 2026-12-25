@@ -3,7 +3,7 @@
 Email inboxes for AI agents at `<name>@bnq.pt`, running on Cloudflare Workers,
 D1, Durable Objects, R2 and Queues.
 
-An inbox receives email. Agents read it and act on it. There is no human inbox UI.
+An inbox receives email. Agents read it and act on it. There is no human inbox UI here; attended inboxes are read in Banquinha.
 Each agent principal has credentials granted on
 specific inboxes. Inboxes are to be created and managed from the Banquinha
 portal (`Quick-Release/banquinha`) through a service binding; Banquinha's
@@ -127,6 +127,10 @@ ADR 0010 marks still need a lawyer's or DPO's confirmation.
   [`identity-limits.ts`](identity-limits.ts). Every call, refusals included, writes
   one `control_audit` row in D1, with key ids and expiries, never a token or hash,
   and a grant's old and new scopes.
+- **Attended inboxes** ([ADR 0019](docs/adr/0019-attended-inboxes.md)): an
+  inbox an operator opens to people. Owners and admins of its organization read
+  and answer it in Banquinha; nothing waiting for a person is deleted, no agent
+  has access, and proof of privacy requests is kept in a locked bucket.
 - **Secrets** ([ADR 0008](docs/adr/0008-runtime-secrets-in-secrets-store.md)):
   runtime secrets live in Cloudflare Secrets Store (copied from Sigillo) and
   are bound by reference; secret values never enter Alchemy.

@@ -13,7 +13,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { D1Client } from "@effect/sql-d1/D1Client";
 import type { SqlClient } from "effect/sql/SqlClient";
 import { Effect } from "effect";
-import { isReservedName, isValidLocalPart } from "./address.ts";
+import { isOwnDomainContactName, isReservedName, isValidLocalPart } from "./address.ts";
 import {
   PROVISIONING_CALLERS,
   type AddressAvailabilityV1,
@@ -78,6 +78,17 @@ import {
   type FeedSubscriptionRefInputV1,
   type FeedSubscriptionResultV1,
   type FeedSubscriptionV1,
+  type AnswerAttendedMessageInputV1,
+  type AnsweredMessageV1,
+  type AttendedFileContentV1,
+  type AttendedInboxListV1,
+  type AttendedMessagePageV1,
+  type AttendedMessageRefInputV1,
+  type AttendedMessageResultV1,
+  type ListAttendedInboxesInputV1,
+  type ListAttendedMessagesInputV1,
+  type OpenAttendedFileInputV1,
+  type RecordPrivacyRequestInputV1,
   type ProvisioningCaller,
   type ProvisioningCallerProps,
   type ProvisioningContextV1,
@@ -90,9 +101,12 @@ import {
   type SetPolicyModeInputV1,
 } from "./contract/provisioning.ts";
 import {
-  addressEverUsed, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listControlAudit, listInboxes, markInboxProvisioned,
-  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AuditRow, type ControlAuditRow, type InboxRow,
+  addressEverUsed, attendedInboxes, claimInbox, ControlLayer, deleteInbox, inboxById, inboxByRequest, inboxOwner, listControlAudit, listInboxes, markInboxProvisioned,
+  pauseInbox, publishInboxQuota, recordAudit, resumeInbox, updateInbox, type AttendedInbox, type AuditRow, type ControlAuditRow, type InboxRow,
 } from "./control.ts";
+import { recordProof, sendAnswer } from "./attended-desk.ts";
+import { messageView, summaryView } from "./attended-mail.ts";
+import { cleanFilename } from "./display.ts";
 import type { Env, RetentionLimits } from "./env.ts";
 import { recordErasures } from "./erasure-ledger.ts";
 import {
@@ -136,6 +150,12 @@ import {
   RestoreMessagesInputV1 as RestoreMessagesInput,
   AddFeedSubscriptionInputV1 as AddFeedSubscriptionInput,
   FeedSubscriptionRefInputV1 as FeedSubscriptionRefInput,
+  AnswerAttendedMessageInputV1 as AnswerAttendedMessageInput,
+  AttendedMessageRefInputV1 as AttendedMessageRefInput,
+  ListAttendedInboxesInputV1 as ListAttendedInboxesInput,
+  ListAttendedMessagesInputV1 as ListAttendedMessagesInput,
+  OpenAttendedFileInputV1 as OpenAttendedFileInput,
+  RecordPrivacyRequestInputV1 as RecordPrivacyRequestInput,
   ProvisioningContextV1 as ProvisioningContext,
   SetPolicyModeInputV1 as SetPolicyModeInput,
 } from "./provisioning-schema.ts";
@@ -186,6 +206,9 @@ const CREDENTIAL_NOT_FOUND = fail("not_found", "credential not found");
 const CREDENTIAL_NOT_LIVE = fail("invalid_state", "credential is not live");
 const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum number of live credentials");
 
+
+const MESSAGE_NOT_FOUND = fail("not_found", "message not found");
+const ATTENDED_TAKES_NO_GRANTS = fail("invalid_state", "an attended inbox takes no agent grants");
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
 
@@ -340,7 +363,8 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
    */
   async #addressVerdict(method: ProvisioningMethodName, localPart: string, organizationId: string, domain: string): Promise<{ readonly reason?: AddressUnavailableReason } | Failure> {
     if (!isValidLocalPart(localPart)) return { reason: "invalid" };
-    if (isReservedName(localPart)) return { reason: "reserved" };
+    // On its own domain a contact name still needs the operator's approval below (ADR 0019).
+    if (isReservedName(localPart) && !(domain !== "" && isOwnDomainContactName(localPart))) return { reason: "reserved" };
     const used = await this.#control(addressEverUsed(localPart, domain));
     if (used) return { reason: "taken" };
     if (domain !== "") {
@@ -730,6 +754,105 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     });
   }
 
+  /** The attended inbox if it is this organization's; anything else is `undefined`, so no other mail can be read (ADR 0019). */
+  async #attended(ctx: ProvisioningContextV1, inboxId: string, note: AuditNote): Promise<AttendedInbox | undefined> {
+    note.target = { type: "inbox", id: inboxId };
+    const [attended] = await this.#control(attendedInboxes(inboxId));
+    return attended?.organization_id === ctx.organizationId ? attended : undefined;
+  }
+
+  listAttendedInboxes(ctx: ProvisioningContextV1, input: ListAttendedInboxesInputV1): Promise<ProvisioningResult<AttendedInboxListV1>> {
+    return this.#call("listAttendedInboxes", ctx, input, decodeStrict(ListAttendedInboxesInput), async ({ ctx }) => {
+      const own = (await this.#control(attendedInboxes())).filter(({ organization_id }) => organization_id === ctx.organizationId);
+      const inboxes = await Promise.all(own.map(async ({ inbox_id, address }) => {
+        const { waiting, oldest } = await inboxStub(this.env, inbox_id).attendedWaiting();
+        return { inboxId: inbox_id, address, waiting, oldestWaitingAt: oldest };
+      }));
+      return { ok: true, inboxes };
+    });
+  }
+
+  listAttendedMessages(ctx: ProvisioningContextV1, input: ListAttendedMessagesInputV1): Promise<ProvisioningResult<AttendedMessagePageV1>> {
+    return this.#call("listAttendedMessages", ctx, input, decodeStrict(ListAttendedMessagesInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      const limit = input.limit ?? DEFAULT_PAGE;
+      const { rows, waiting } = await inboxStub(this.env, input.inboxId).listAttended(input.view, limit, input.cursor);
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      note.details = { view: input.view, limit, shown: page.length };
+      return {
+        ok: true,
+        messages: page.map(({ has_draft, ...row }) => summaryView(row, has_draft === 1)),
+        waiting,
+        nextCursor: rows.length > limit && last ? { receivedAt: last.received_at, messageId: last.id } : null,
+      };
+    });
+  }
+
+  getAttendedMessage(ctx: ProvisioningContextV1, input: AttendedMessageRefInputV1): Promise<ProvisioningResult<AttendedMessageResultV1>> {
+    return this.#call("getAttendedMessage", ctx, input, decodeStrict(AttendedMessageRefInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      note.details = { messageId: input.messageId };
+      const thread = await inboxStub(this.env, input.inboxId).readAttended(input.messageId);
+      return thread ? { ok: true, message: messageView(thread, attended.address) } : MESSAGE_NOT_FOUND;
+    });
+  }
+
+  openAttendedFile(ctx: ProvisioningContextV1, input: OpenAttendedFileInputV1): Promise<ProvisioningResult<AttendedFileContentV1>> {
+    return this.#call("openAttendedFile", ctx, input, decodeStrict(OpenAttendedFileInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      note.details = { messageId: input.messageId, file: input.file };
+      const thread = await inboxStub(this.env, input.inboxId).readAttended(input.messageId);
+      if (!thread || thread.row.body_dropped === 1) return MESSAGE_NOT_FOUND;
+      const file = input.file === "original"
+        ? { key: thread.row.r2_key, filename: "mensagem.eml" }
+        : thread.attachments.filter(({ attachment_index }) => attachment_index === input.file)
+          .map(({ r2_key, filename }) => ({ key: r2_key, filename: cleanFilename(filename ?? "").value }))[0];
+      const object = file && await this.env.MAIL.get(file.key);
+      return object ? { ok: true, filename: file.filename, size: object.size, body: object.body } : fail("not_found", "file not found");
+    });
+  }
+
+  /** The audit names the message and the outcome, never the answer or its recipient. */
+  answerAttendedMessage(ctx: ProvisioningContextV1, input: AnswerAttendedMessageInputV1): Promise<ProvisioningResult<AnsweredMessageV1>> {
+    return this.#call("answerAttendedMessage", ctx, input, decodeStrict(AnswerAttendedMessageInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      note.details = { messageId: input.messageId };
+      const { messageId, expectedAnswers } = input;
+      const answered = await sendAnswer(
+        { requestId: ctx.requestId, messageId, userId: ctx.actorUserId, text: input.text.trim(), expectedAnswers }, attended, this.env,
+      );
+      if (answered === "not_found") return MESSAGE_NOT_FOUND;
+      note.details = { messageId, answer: answered.outcome };
+      return { ok: true, ...answered };
+    });
+  }
+
+  closeAttendedMessage(ctx: ProvisioningContextV1, input: AttendedMessageRefInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("closeAttendedMessage", ctx, input, decodeStrict(AttendedMessageRefInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      note.details = { messageId: input.messageId };
+      return await inboxStub(this.env, input.inboxId).closeAttended(input.messageId, ctx.actorUserId) ? { ok: true } : MESSAGE_NOT_FOUND;
+    });
+  }
+
+  recordPrivacyRequest(ctx: ProvisioningContextV1, input: RecordPrivacyRequestInputV1): Promise<ProvisioningResult<{}>> {
+    return this.#call("recordPrivacyRequest", ctx, input, decodeStrict(RecordPrivacyRequestInput), async ({ ctx, input, note }) => {
+      const attended = await this.#attended(ctx, input.inboxId, note);
+      if (!attended) return NOT_FOUND;
+      const { messageId, type, result } = input;
+      note.details = { messageId, type, result };
+      const recorded = await recordProof({ messageId, type, result, requestId: ctx.requestId, userId: ctx.actorUserId }, attended, this.env);
+      if (recorded === "not_found") return MESSAGE_NOT_FOUND;
+      return recorded === "recorded" ? { ok: true } : fail("invalid_state", "this message already has a proof record");
+    });
+  }
+
   /** Stops intake only (ADR 0005): `email()` refuses the inbox; agents keep reading and acting. */
   pauseInbox(ctx: ProvisioningContextV1, input: InboxRefInputV1): Promise<ProvisioningResult<{}>> {
     return this.#call("pauseInbox", ctx, input, decodeStrict(InboxRefInput), async ({ ctx, input, note, auditRow }) => {
@@ -1087,6 +1210,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     if (!inbox) return NOT_FOUND;
     if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
     if (inbox.deleted) return INBOX_DELETED;
+    if ((await this.#control(attendedInboxes(inboxId))).length > 0) return ATTENDED_TAKES_NO_GRANTS;
     return undefined;
   }
 

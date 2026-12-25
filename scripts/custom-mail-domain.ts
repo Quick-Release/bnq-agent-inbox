@@ -1,5 +1,5 @@
 /** Operator-only registration and disable. All live target checks finish before the first write. */
-import { isReservedName, isValidLocalPart, isValidMailDomain } from "../src/address.ts";
+import { isOwnDomainContactName, isReservedName, isValidLocalPart, isValidMailDomain } from "../src/address.ts";
 import { SAFE_ID_PATTERN } from "../src/contract/provisioning.ts";
 
 export interface CustomMailDomainInput {
@@ -59,8 +59,11 @@ export const parseCustomMailDomainInput = (input: unknown): CustomMailDomainInpu
   const operatorUserId = identifier("operatorUserId", ID);
   if (typeof row.domain !== "string" || !isValidMailDomain(row.domain) || Object.values(primaryDomain).some((domain) => domain === row.domain)) throw new Error("invalid custom domain");
   if (row.recipientInventoryConfirmed !== true) throw new Error("recipient inventory must be confirmed");
+  // A reserved contact name (`suporte`) needs naming twice, on purpose (ADR 0019).
+  const contactNames: ReadonlyArray<unknown> = Array.isArray(row.contactNamesConfirmed) ? row.contactNamesConfirmed : [];
+  const refused = (local: string) => isReservedName(local) && !(isOwnDomainContactName(local) && contactNames.includes(local));
   if (!Array.isArray(row.recipients) || row.recipients.length === 0 || row.recipients.length > 50 ||
-    row.recipients.some((local) => typeof local !== "string" || !isValidLocalPart(local) || isReservedName(local)) ||
+    row.recipients.some((local) => typeof local !== "string" || !isValidLocalPart(local) || refused(local)) ||
     new Set(row.recipients).size !== row.recipients.length) throw new Error("recipients must be distinct, valid, non-reserved local parts");
   const recipients = row.recipients.map((local): string => {
     if (typeof local !== "string") throw new Error("invalid recipient");
@@ -70,7 +73,7 @@ export const parseCustomMailDomainInput = (input: unknown): CustomMailDomainInpu
 };
 
 /** The stage's control database and the Worker bound to it, exactly as configured. */
-const checkDeployedTarget = async (config: CustomMailDomainInput, ports: Pick<CustomMailDomainPorts, "database" | "worker">) => {
+export const checkDeployedTarget = async (config: Pick<CustomMailDomainInput, "stage" | "databaseId">, ports: Pick<CustomMailDomainPorts, "database" | "worker">) => {
   const workerName = `bnq-agent-inbox-${config.stage}`;
   if ((await ports.database(config.databaseId)).name !== `${workerName}-control`) throw new Error("control database mismatch");
   const worker = await ports.worker(workerName);

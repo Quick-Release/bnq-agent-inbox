@@ -65,7 +65,7 @@ const splitAddress = (address: string): Mailbox | undefined => {
 };
 
 /** The single mailbox of a `From` field, or undefined for zero, several, a group, or a name with no address. */
-const singleMailbox = (field: string): Mailbox | undefined => {
+export const singleMailbox = (field: string): Mailbox | undefined => {
   const entries = addressParser(field.replace(/\r?\n(?=[ \t])/g, ""));
   if (entries.length !== 1) return undefined;
   const entry = entries[0]!;

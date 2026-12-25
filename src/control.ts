@@ -362,6 +362,8 @@ export const deleteInbox = (inboxId: string, now: number, audit: AuditRow) =>
       d1`UPDATE addresses SET tombstoned_at = ${now} WHERE inbox_id = ${inboxId} AND tombstoned_at IS NULL`,
       d1`DELETE FROM grants WHERE inbox_id = ${inboxId}`,
       d1`DELETE FROM feed_subscriptions WHERE inbox_id = ${inboxId}`,
+      d1`DELETE FROM attended_alert_recipients WHERE inbox_id = ${inboxId}`,
+      d1`DELETE FROM attended_inboxes WHERE inbox_id = ${inboxId}`,
     ]);
     return changed.length === 1;
   });
@@ -444,6 +446,31 @@ export const maintainedInboxes = Effect.gen(function* () {
   return yield* sql<{ id: string; organization_id: string; retention_days: number; quota_revision: number }>`
     SELECT id, organization_id, retention_days, quota_revision FROM inboxes WHERE status != 'deleted' AND provisioned_at IS NOT NULL`;
 });
+
+/** An attended inbox (ADR 0019) with its address, and the name its answers carry. */
+export interface AttendedInbox {
+  readonly inbox_id: string;
+  readonly organization_id: string;
+  readonly address: string;
+  readonly sender_name: string;
+}
+
+/** Attended inboxes on their organization's own domain, one or all; paused ones too, as people may still answer. */
+export const attendedInboxes = (inboxId?: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<AttendedInbox>`SELECT s.inbox_id, i.organization_id, a.local_part || '@' || a.domain AS address, s.sender_name
+      FROM attended_inboxes s JOIN inboxes i ON i.id = s.inbox_id JOIN addresses a ON a.inbox_id = s.inbox_id
+      WHERE i.status != 'deleted' AND i.provisioned_at IS NOT NULL AND a.domain != ''
+        AND ${inboxId === undefined ? sql`1 = 1` : sql`s.inbox_id = ${inboxId}`}
+      ORDER BY address`;
+  });
+
+export const alertRecipients = (inboxId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ address: string }>`SELECT address FROM attended_alert_recipients WHERE inbox_id = ${inboxId} ORDER BY address`;
+  });
 
 export const overQuotaInboxes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

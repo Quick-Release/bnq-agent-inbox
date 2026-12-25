@@ -95,3 +95,12 @@ const RESERVED_SKELETONS: ReadonlySet<string> = new Set(RESERVED_NAMES.map(addre
 
 /** True when the name's skeleton is a reserved name's skeleton. Comparison is with reserved names only. */
 export const isReservedName = (localPart: string): boolean => RESERVED_SKELETONS.has(addressSkeleton(localPart));
+
+/**
+ * Reserved contact names an operator may still approve on an organization's
+ * own domain (ADR 0019), where they impersonate nobody. Never the names a CA
+ * or the mail system uses, and never on the shared domain.
+ */
+const CONTACT_NAMES: ReadonlySet<string> = new Set(["ajuda", "contacto", "geral", "privacidade", "suporte"]);
+
+export const isOwnDomainContactName = (localPart: string): boolean => CONTACT_NAMES.has(localPart);

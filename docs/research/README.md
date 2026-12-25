@@ -14,6 +14,13 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 
 ## Next up
 
+**Attended inboxes (2026-12-25)**: [ADR 0019](../adr/0019-attended-inboxes.md).
+The service side is built, not deployed. Next: the `contract-change` label and
+merge, deploy and rehearse on `skeleton`, Banquinha builds `/admin/mail`
+([handover](../handover/banquinha-integration.md)), then the
+[runbook](../runbooks/attended-inbox.md) opens the addresses. No address opens
+before a person can answer in the screen. The agent that sorts and drafts comes after.
+
 **Agent deletion (2026-12-19)**: the owner decided agents may delete
 messages they finished with, for agent-owned inboxes such as the internal
 project's `newsroom@`. [ADR 0018](../adr/0018-agent-deletion-scope.md)
@@ -239,6 +246,7 @@ specs build on it rather than starting over.
 | [0015](../adr/0015-chatgpt-custom-mcp.md) | ChatGPT web custom MCP onboarding | accepted |
 | [0016](../adr/0016-feed-items-as-a-second-message-source.md) | Feed items are a second message source, trusted by subscription | accepted (step 11 grilling) |
 | [0017](../adr/0017-inbox-schema-migrations-on-first-use.md) | Inbox DOs run pending schema migrations on first use (changes ADR 0005) | accepted (step 11 grilling) |
+| [0019](../adr/0019-attended-inboxes.md) | Attended inboxes: people read and answer in Banquinha; waiting mail is never deleted; proof of privacy requests in a locked bucket | accepted (owner, in chat) |
 | [0018](../adr/0018-agent-deletion-scope.md) | Agents may delete finished messages under an opt-in `delete` scope; erased after 24 hours, restorable until then (changes ADR 0006, 0010) | accepted (owner, in chat); amended with what the build settled (#217) |
 
 ## Spikes and research notes
@@ -562,6 +570,8 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-19 | PR #218 merged; #211, #213–#217 closed. Pre-deploy review (GPT 6.3 Astra, medium) found no authorization hole or ordinary race; fixed on `fix/agent-deletion-review`: a copy's `duplicate_of` naming a pending message reads null in every agent view (the stored reference stays for a restore; the single-message read and `list()` now alias `messages m`, which the subquery needs); the deletion Workflow writes the agent deletions an inbox still holds unrecorded to the ledger before its purge (new step, `unrecordedAgentDeletions()` answers while deleting); `restoreMessages` audit details gain `restoredIds`; point-in-time runbook carries `principal_id`, checks for its column, goes back one hour when re-applying the ledger (entries dated by scheduled time) and gains a Durable Object step to re-apply deletion restores. Tests: duplicates before/after deletion and restore, replay of the first delete key after a restore, inbox deleted with a held erasure. Next: merge the fix, deploy, grant `delete` on `newsroom@` | (this commit) |
 | 2026-12-19 | PR #219 merged (`4d501e6`) and **production deployed** from the clean, CI-passed `main` checkout at 14:25 UTC on the owner's go-ahead, which also released RSS feeds (#206, never deployed before) and the `health` Monitor (#205, #210). #207 steps 1–3: `alerts-check.mjs validate production` passed for all five queries; the account already had a free Monitor slot (`auth-failures` deleted on 2026-12-16), so nothing was deleted first; plan reviewed (feed queues and consumers created, `Control` migrations, Worker update, `Monitor-health` create, four Monitors updated, `auth-failures` delete a no-op), then applied: 12 succeeded. Checks: `agent-inbox.bnq.pt` answers 401 without a credential; the read-only pilot reader lists its four grants and gets `403` on `DELETE` (no `delete` scope). Deploy token revoked. Next: #207 steps 4–5 (the 45-minute `health` alert proof, then the PR that drops the four old Monitors) | (this commit) |
 | 2026-12-19 | On the owner's instruction, granted `["read","act","delete"]` on the internal project's production `newsroom@` to the "Megaverso inbox reader" principal (`setGrant` through a temporary probe-key caller Worker allowing only `listGrants`/`listPrincipals`/`setGrant`, uploaded by API, then deleted; 1-hour token revoked). Its grants on the other three inboxes stay `read`; the `dot-megaverso` principal stays `read` on `newsroom@` (ADR 0014). The agent's `GET /v1/inboxes` shows the new scopes | (this commit) |
+| 2026-12-25 | Lost mail on custom domains fixed (#222): the reconciliation sweep read recipients on the shared domain only, so accepted mail to a custom domain whose queue message was lost was never recovered. Merged, not yet deployed | #222 |
+| 2026-12-25 | Attended inboxes built after the owner chose a mail screen in Banquinha over a hosted mailbox or Tickets ([ADR 0019](../adr/0019-attended-inboxes.md)): seven provisioning methods (needs `contract-change`), D1 migration 0018, inbox migration `6_attended_mail`, `STAFF_EMAIL` and the locked proof bucket. A first draft that mailed each message to a staff mailbox and relayed the reply was dropped | (this PR) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

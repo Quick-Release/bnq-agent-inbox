@@ -217,3 +217,11 @@ mail belongs to the deferred operator path (#4). The acting user of a policy
 change now comes from the provisioning context (ADR 0004), not a separate
 argument; the policy-change record keeps the organization and the acting
 user.
+
+## Attended inboxes (2026-12-25)
+
+ADR 0019 is the one exception to "Banquinha sees no delivered mail": on an
+attended inbox, owners and admins read delivered and quarantined mail in
+Banquinha. The content stays untrusted: the service returns cleaned plain text,
+never HTML, and files only as downloads. The quarantine budget doesn't apply
+there, so a flood can't push out a message nobody has seen.

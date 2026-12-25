@@ -17,18 +17,23 @@ describe("provisioning RPC surface", () => {
     expect(methods).toEqual([
       "addAllowlistEntries",
       "addFeedSubscription",
+      "answerAttendedMessage",
+      "closeAttendedMessage",
       "createInbox",
       "createPrincipal",
       "deleteInbox",
       "deletePrincipal",
       "eraseMessages",
       "findMessages",
+      "getAttendedMessage",
       "getInbox",
       "getInboxStatus",
       "getInboxUsage",
       "getSenderPolicy",
       "isAddressAvailable",
       "issueCredential",
+      "listAttendedInboxes",
+      "listAttendedMessages",
       "listControlAudit",
       "listCredentials",
       "listFeedSubscriptions",
@@ -38,7 +43,9 @@ describe("provisioning RPC surface", () => {
       "listMailDomains",
       "listPrincipals",
       "listQuarantine",
+      "openAttendedFile",
       "pauseInbox",
+      "recordPrivacyRequest",
       "removeAllowlistEntries",
       "removeFeedSubscription",
       "removeGrant",
@@ -60,7 +67,7 @@ describe("provisioning RPC surface", () => {
     const inboxId = inboxIdOf(await orgA.createInbox("surface-probe"));
     const client = env.PROVISIONING as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
     const ctx = contextFor("org-a");
-    for (const name of ["ownedInbox", "caller", "call", "decideAndRun", "changeAllowlist", "addressVerdict", "control", "ownedPrincipal", "ownedCredential", "finishCreate", "inboxView", "grantRefusal", "ownHosts", "clientId", "whoAmI", "listMessages", "searchMessages"]) {
+    for (const name of ["ownedInbox", "caller", "call", "decideAndRun", "changeAllowlist", "addressVerdict", "control", "ownedPrincipal", "ownedCredential", "finishCreate", "inboxView", "grantRefusal", "attended", "ownHosts", "clientId", "whoAmI", "listMessages", "searchMessages"]) {
       // Settle the RPC promise here: handing it to `expect().rejects` leaves an unhandled rejection.
       const outcome = await client[name]!(ctx, { schemaVersion: 1, inboxId }).then(() => "resolved", (error: unknown) => error);
       expect(outcome, name).toBeInstanceOf(Error);

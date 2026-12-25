@@ -117,6 +117,8 @@ export interface ScheduledJobCounts {
   readonly agentDeletions: number | null;
   /** Due feed subscriptions sent to the feed-fetch queue. */
   readonly feedFetches: number | null;
+  /** Alerts sent that mail waits for a person (ADR 0019). */
+  readonly attendedAlerts: number | null;
 }
 
 /** Which agent budget refused a request: a burst Rate Limiting binding, or the exact daily act budget. */
@@ -152,6 +154,11 @@ export interface LogEvents {
     readonly quota: { readonly overQuota: boolean; readonly revision: number };
     readonly lagMs: number;
   }>;
+  // Attended inboxes (ADR 0019): ids and counts, never an address or text.
+  "attended.alerted": Info<InboxField & { readonly waiting: number; readonly reached: number }>;
+  /** A person was not told that mail waits; with nobody reached, the next run tries again. */
+  "attended.alert-failed": Caught<InboxField>;
+  "attended.alerts-failed": Caught<{}>;
   "consume.failed": Caught<RawField & { readonly attempts: number }>;
   "dlq.recorded": ErrorLevel<RawField & { readonly attempts: number }>;
   // The reconciliation sweep.
