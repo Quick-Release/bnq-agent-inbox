@@ -83,7 +83,10 @@ Zone Settings Read and Write, DNS Read and Write, and Email Routing Rules Read
 and Write. Without Zone Settings, enabling Email Routing
 (`POST /zones/<zone>/email/routing/dns`) fails with "Authentication error". Preserve unrelated
 DNS and literal routing rules; never retarget the stack's primary-zone catch-all.
-Install the custom zone's catch-all to the verified Worker after confirming only
+If another service owns an
+address on the domain, use one literal rule per approved recipient instead of
+the catch-all, and leave the catch-all as it is ([attended-inbox.md](attended-inbox.md)).
+Otherwise install the custom zone's catch-all to the verified Worker after confirming only
 the approved recipients should be accepted. Unknown recipients are rejected by
 the Worker. Stage routing while the old MX remains active where the API allows;
 then replace only the old provider's MX with Cloudflare's required records.
