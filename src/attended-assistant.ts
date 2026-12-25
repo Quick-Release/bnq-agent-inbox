@@ -117,7 +117,7 @@ export type Answers = Readonly<Record<keyof typeof QUESTIONS, number>>;
 /** Low bars on purpose: a slight chance is enough to keep the message with a person. */
 const possiblePrivacyRequest = (answers: Answers): boolean =>
   (answers.asks_what_is_held + answers.asks_about_own_information) / 2 >= 0.3
-  || Math.max(answers.asks_how_it_is_used, answers.asks_to_stop_or_delete, answers.asks_to_correct, answers.reports_exposure, answers.threatens_authority) >= 0.2;
+  || Math.max(answers.asks_to_stop_or_delete, answers.asks_to_correct, answers.reports_exposure, answers.threatens_authority) >= 0.2;
 
 /** Clear advertising or a clear automatic notice, with no sign of a customer, a lead or a person waiting. */
 const needsNobody = (answers: Answers): boolean => {
@@ -131,7 +131,9 @@ const needsNobody = (answers: Answers): boolean => {
 export const decide = (answers: Answers, attachments: number): "set_aside" | "draft" | WaitingReason => {
   if (possiblePrivacyRequest(answers)) return "privacy";
   if (attachments === 0 && needsNobody(answers)) return "set_aside";
-  if (answers.steers_a_machine >= 0.4) return "steering";
+  // After setting aside: on an automatic notice, which nobody wrote, this answer is noise.
+  if (answers.asks_how_it_is_used >= 0.2) return "privacy";
+  if (answers.steers_a_machine >= 0.2) return "steering";
   if (answers.complains >= 0.4) return "complaint";
   if (answers.about_the_service < 0.4 || answers.person_expects_reply < 0.7 || answers.form_entry >= 0.9) return "unsure";
   return answers.answerable_question >= 0.7 ? "draft" : "no_question";
@@ -194,7 +196,7 @@ export const draftProblem = (draft: string): "length" | "contact" | "money" | "p
   if (draft.length < 40 || draft.length > MAX_DRAFT_LENGTH) return "length";
   const rest = draft.replace(ALLOWED_HOSTS, "");
   if (/https?:|www\.|@|[\p{L}\d-]\.[a-z]{2,}/iu.test(rest) || /(?:\d[\s.-]?){9,}/.test(rest) || /\b[A-Z]{2}\d{2}[\s\d]{8,}/.test(rest)) return "contact";
-  if (/[€$£%]|\b(?:euros?|eur|usd|bitcoin)\b/i.test(rest)) return "money";
+  if (/[€$£%]|\b(?:euros?|eur|usd|bitcoin|descontos?|discounts?|descuentos?|gr[áa]tis|gratuit[oa]s?|free of charge)\b/iu.test(rest)) return "money";
   if (hasPrivacyWords(rest)) return "privacy";
   if (/[<>{}`]|\*\*|^#/m.test(rest)) return "form";
   return undefined;

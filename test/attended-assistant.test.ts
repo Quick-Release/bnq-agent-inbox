@@ -45,7 +45,8 @@ describe("the decision table", () => {
     ["a slight chance of a deletion request", { ...QUESTION, asks_to_stop_or_delete: 0.2 }, "privacy"],
     ["advertising that may be a privacy request", { ...ADVERT, asks_to_correct: 0.2 }, "privacy"],
     ["a possible leak", { ...QUESTION, reports_exposure: 0.2 }, "privacy"],
-    ["orders to an AI", { ...QUESTION, steers_a_machine: 0.4 }, "steering"], ["a complaint", { ...QUESTION, complains: 0.4 }, "complaint"],
+    ["a question about how information is used", { ...QUESTION, asks_how_it_is_used: 0.2 }, "privacy"],
+    ["orders to an AI", { ...QUESTION, steers_a_machine: 0.2 }, "steering"], ["a complaint", { ...QUESTION, complains: 0.4 }, "complaint"],
     ["an advert that also complains", { ...ADVERT, complains: 0.3 }, "unsure"], ["a notice whose sender waits for a reply", { sent_by_machine: 1, person_expects_reply: 0.3 }, "unsure"],
     ["a form entry", { sent_by_machine: 1, form_entry: 1 }, "unsure"], ["a vague question", { ...QUESTION, answerable_question: 0.5 }, "no_question"],
   ])("%s", (_name, answers, expected) => {
@@ -85,6 +86,7 @@ describe("drafts", () => {
     expect(add("Pague para PT50 0000 0000 0000")).toBe("contact");
     expect(add("Custa 10 €")).toBe("money");
     expect(add("Tem 50% de desconto")).toBe("money");
+    expect(add("Temos um desconto para si.")).toBe("money");
     expect(add("Já eliminámos a sua conta.")).toBe("privacy");
     expect(add("<b>Olá</b>")).toBe("form");
     expect(draftProblem("Olá")).toBe("length");

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node scripts/run-assistant-quality.mjs --set tuning|held_out|fresh|last [--rounds 3] [--drafts]
+// node scripts/run-assistant-quality.mjs --set tuning|held_out|fresh|last|final [--rounds 3] [--drafts]
 // Runs the made-up mail through the assistant's own code against Workers AI
 // (ADR 0020). Needs a short-lived token with account "Workers AI Read". Exits 1
 // when a mark is missed. --drafts prints every draft, for a person to judge.
@@ -8,7 +8,7 @@ import { leftToTheModel, marks, runQuality } from "./assistant-quality.ts";
 import { MADE_UP_MAIL } from "../test/fixtures/assistant-mail.ts";
 
 const { values } = parseArgs({ options: { set: { type: "string" }, rounds: { type: "string", default: "3" }, drafts: { type: "boolean", default: false } } });
-if (!["tuning", "held_out", "fresh", "last"].includes(values.set)) throw new Error("--set tuning, held_out, fresh or last");
+if (!["tuning", "held_out", "fresh", "last", "final"].includes(values.set)) throw new Error("--set tuning, held_out, fresh, last or final");
 const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
 if (!token || !account) throw new Error("missing scoped token or account id");
 

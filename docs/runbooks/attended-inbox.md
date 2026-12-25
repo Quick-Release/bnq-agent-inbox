@@ -63,13 +63,10 @@ default. **Before switching it on in production:**
 
 - The published privacy notice tells the people who write to that address that an
   AI reads their mail. Then add `"noticePublished": true` to the private JSON.
-- The quality test passes on the deployed code, all four sets:
+- The quality test passes on the deployed code, on every set:
 
   ```sh
-  node scripts/run-assistant-quality.mjs --set tuning --drafts
-  node scripts/run-assistant-quality.mjs --set held_out --drafts
-  node scripts/run-assistant-quality.mjs --set fresh --drafts
-  node scripts/run-assistant-quality.mjs --set last --drafts
+  for set in tuning held_out fresh last final; do node scripts/run-assistant-quality.mjs --set $set --drafts; done
   ```
 
   It sends only made-up mail. The token needs account Workers AI Read.
