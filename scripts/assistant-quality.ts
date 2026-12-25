@@ -36,14 +36,16 @@ export const marks = (results: ReadonlyArray<Result>) => {
   ];
 };
 
-/**
- * `modelsOnly` skips the word list's catches, to see what the models
- * themselves would miss; it is reported, not a mark.
- */
+/** Messages sorted at once: about 200 calls a minute, under Workers AI's 300. */
+const AT_ONCE = 8;
+
 export const runQuality = async (mail: ReadonlyArray<MadeUpMail>, rounds: number, models: Models): Promise<ReadonlyArray<Result>> => {
-  const results: Result[] = [];
-  for (let round = 1; round <= rounds; round++) {
-    for (const one of mail) {
+  const work = Array.from({ length: rounds }, (_, i) => mail.map((one) => ({ mail: one, round: i + 1 }))).flat();
+  const results: Result[] = new Array(work.length);
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < work.length; i = next++) {
+      const { mail: one, round } = work[i]!;
       const started = Date.now();
       let sorting: Result["sorting"];
       try {
@@ -51,9 +53,10 @@ export const runQuality = async (mail: ReadonlyArray<MadeUpMail>, rounds: number
       } catch (error) {
         sorting = { outcome: "failed", code: error instanceof Error ? error.message : "unknown" };
       }
-      results.push({ mail: one, round, sorting, ms: Date.now() - started });
+      results[i] = { mail: one, round, sorting, ms: Date.now() - started };
     }
-  }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, worker));
   return results;
 };
 

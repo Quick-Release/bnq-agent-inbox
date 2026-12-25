@@ -12,7 +12,6 @@ if (values.set !== "tuning" && values.set !== "held_out") throw new Error("--set
 const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
 if (!token || !account) throw new Error("missing scoped token or account id");
 
-const seen = [];
 const models = {
   run: async (model, input, { signal }) => {
     const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
@@ -20,18 +19,19 @@ const models = {
     });
     const answer = await response.json();
     if (!response.ok || !answer.success) throw new Error(`${answer.errors?.[0]?.code ?? response.status}`);
-    if (answer.result.answers) seen.push(answer.result.answers);
+    if (process.env.SHOW_ANSWERS && answer.result.answers) {
+      console.log(JSON.stringify([(input.state.message ?? input.state.draft).slice(0, 50), Object.fromEntries(Object.entries(answer.result.answers).map(([id, { noul }]) => [id, Number(noul?.toFixed(2))]))]));
+    }
     return answer.result;
   },
 };
 const mail = MADE_UP_MAIL.filter(({ set }) => set === values.set);
 console.log(`privacy requests the word list leaves to the model: ${leftToTheModel(mail).join(", ") || "none"}`);
-for (const { mail: one, round, sorting, ms } of await runQuality(mail, Number(values.rounds), models)
-  .then((results) => { globalThis.results = results; return results; })) {
+const results = await runQuality(mail, Number(values.rounds), models);
+for (const { mail: one, round, sorting, ms } of results) {
   console.log(`${one.id} #${round} ${sorting.outcome}${sorting.reason ? `:${sorting.reason}` : sorting.code ? `:${sorting.code}` : ""} ${ms}ms`);
   if (values.drafts && round === 1 && sorting.draft) console.log(`  > ${one.text.replaceAll("\n", "\n  > ")}\n\n  ${sorting.draft.replaceAll("\n", "\n  ")}\n`);
 }
-if (process.env.SHOW_ANSWERS) for (const answers of seen) console.log(JSON.stringify(Object.fromEntries(Object.entries(answers).map(([id, { noul }]) => [id, Number(noul.toFixed(2))]))));
-const report = marks(globalThis.results);
+const report = marks(results);
 for (const { name, cases, reached, needed, passed } of report) console.log(`${passed ? "PASS" : "FAIL"} ${name}: ${(reached * 100).toFixed(0)}% of ${cases} (needed ${needed * 100}%)`);
 process.exitCode = report.every(({ passed }) => passed) ? 0 : 1;

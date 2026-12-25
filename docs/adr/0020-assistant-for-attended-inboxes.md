@@ -37,16 +37,16 @@ people who write are told in the privacy notice before the switch.
 **Always left to a person,** and never read by a model: mail whose sender isn't
 verified, mail with no text or with more than 12,000 characters, and mail with
 words of a privacy request (a broad list, in code). **Left to a person after
-sorting:** anything the model finds even slightly likely (20%) to be a privacy
-request, a report of a leak or a legal threat; anything addressed to an AI;
-anything between a clear yes and a clear no. None of these gets a draft. Mail
+sorting:** anything the model finds even slightly likely to be a privacy
+request, a report of a leak or a legal threat; anything addressed to an AI; a
+complaint, where a wrong apology does harm; anything between a clear yes and a clear no. None of these gets a draft. Mail
 with attachments is never set aside, since nobody read them.
 
 **Two models, both Workers AI, both Apache 2.0.**
 - `@cf/cloudflare/clef-2` sorts. It answers yes/no questions with a probability
   and can't write, so a message that steers it can only shift a number. The
   rules that turn probabilities into a result are code.
-- `@cf/mistralai/mistral-small-3.1-24b-instruct` writes the draft, from a short
+- `@cf/google/gemma-4-26b-a4b-it` writes the draft, from a short
   list of public facts. What it doesn't know it leaves as `[confirmar: …]`.
 
 **A draft is checked before anyone sees it.** Code refuses one with a link, an
@@ -96,6 +96,9 @@ model, question, threshold, fact or rule needs a new passing run.
 
 - **One model that sorts and writes:** fewer calls, but a hostile message could
   talk it into a sorting, and "unsure" would be a word instead of a number.
+- **Other writers:** on the tuning set Mistral Small 3.1, gpt-oss-120b and
+  Qwen 3.8 stated things that aren't in the facts where Gemma 4 left a
+  `[confirmar: …]`; it also costs the least.
 - **An agent with a credential on the inbox:** `setGrant` refuses attended
   inboxes, and its `act` scope reaches more than two fields.
 - **Sorting on arrival, in the ingest consumer:** a slow model would delay
