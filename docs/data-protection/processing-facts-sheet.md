@@ -98,8 +98,9 @@ provider receives them.
 
 **The assistant** ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md)) can
 be switched on only for the Provider's own `suporte@` and `pedidos@`, where the
-Provider is the controller; `privacidade@` never has one. **It is off until an
-operator switches it on,** after the privacy notice says so. It then gives the
+Provider is the controller; `privacidade@` never has one. **On for both
+since 2026-12-25, 20:24 UTC;** an operator switched it on after the public privacy
+pages said so, and can switch it off at any time. It gives the
 subject and text of new mail from verified senders to two Workers AI models of
 Cloudflare, Inc., without the sender's address and without attachments, and
 stores a draft answer or marks the message as needing none. A person sends every

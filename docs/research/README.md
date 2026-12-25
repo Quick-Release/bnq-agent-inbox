@@ -17,11 +17,11 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 **Attended inboxes (2026-12-25)**: [ADR 0019](../adr/0019-attended-inboxes.md)
 is in production, and Banquinha's own `suporte@`, `privacidade@` and `pedidos@`
 are open and read in its mail screen; the owner's test from an outside mailbox
-worked. Next: the **assistant** that sorts `suporte@` and `pedidos@` and drafts
-answers ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md),
-[#226](https://github.com/Quick-Release/bnq-agent-inbox/issues/226)) is built and
-stays off until the privacy notice tells people; then the
-[runbook](../runbooks/attended-inbox.md) switches it on.
+worked. The **assistant** that sorts `suporte@` and `pedidos@` and drafts
+answers ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md)) is on in
+production since 2026-12-25; the [runbook](../runbooks/attended-inbox.md)
+switches it off. Its facts are in code: change them when Banquinha opens or
+announces prices, then run the quality test again.
 
 **Agent deletion (2026-12-19)**: the owner decided agents may delete
 messages they finished with, for agent-owned inboxes such as the internal
@@ -584,6 +584,7 @@ GitHub secret scanning for agent tokens [#30](https://github.com/Quick-Release/b
 | 2026-12-25 | Two ordinary test inboxes on `skeleton` (`quickcloud.dev`) for a client's staging shop, one as the customer and one as the shop owner: `any_authenticated`, 7-day retention, one principal with `read` on just those two, credential until 2027-03-25 (in Sigillo `dev`). Not on `cutuc.app` (a new recipient means disabling the domain first, which refuses its attended mail meanwhile) nor `banquinha.pt` (the same, plus new routing rules). Created through the smoke caller run locally with a remote binding, so nothing was deployed (`spikes/deploy-smoke-caller/README.md`). One message to each read back through the agent API; another inbox answered 404. Routing rules of both domains and all earlier control rows compared: unchanged | (this commit) |
 | 2026-12-25 | **Assistant for attended inboxes** ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md), #226): D1 migration 0019, inbox migration `7_attended_assistant`, a Workers AI binding, `attend-inbox.mjs --assistant on\|off`; no contract change. Quality test on 155 made-up messages: every safety mark at 100% on the final code; one usefulness mark missed on the last unseen set (67% of 75%). Rehearsed twice on `skeleton` with real mail on `cutuc.app`: mail from before the switch, unlisted `privacidade@`, privacy requests, complaints and steering attempts got nothing; no mail text in Workers Logs; the account has no AI Gateway. Switched off there again. Production waits for the privacy notice | PR #229 |
 | 2026-12-25 | #229 deployed to production at 19:58 UTC (`af1ebef`), assistant off. Then the draft's gap marker fixed to exactly `[confirmar: …]` in every language, for Banquinha's screen (its #135), and any other gap makes the service drop the draft; quality test run again with a set in eight languages (ADR 0020) | (this PR) |
+| 2026-12-25 | #231 deployed to production at 20:18 UTC. **Assistant switched on in production for `suporte@` and `pedidos@` at 20:24 UTC**, on the owner's word, with banquinha.pt/privacy and banquinha-pt's policy saying so and Banquinha's screen refusing unfinished drafts. Checked with made-up mail in the 20:30 run: an ordinary question got a draft and still waits, a privacy request waits without one, a message to `privacidade@` and one from before the switch weren't read (two messages read in all), no mail text in Workers Logs. #226 closed | `73ec384`, (this PR) |
 
 ## Owner-authorized internal pilot rollout — 2026-12-11
 

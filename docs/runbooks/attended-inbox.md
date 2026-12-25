@@ -81,7 +81,17 @@ node scripts/attend-inbox.mjs --config /private/inbox.json --assistant on --appl
 ```
 
 Only mail that arrives after that is read. `--assistant off --apply` stops it
-before the next message; drafts already written stay. After switching it on, tell
+before the next message; drafts already written stay.
+
+**In production it is on** for `suporte@` and `pedidos@` since 2026-12-25. Their
+private JSON is in Sigillo, env `prod`, as `ATTENDED_SUPORTE_CONFIG` and
+`ATTENDED_PEDIDOS_CONFIG`. To switch it off, mint a one-hour token with account
+D1 Read, D1 Write and Workers Scripts Read, write each value to a private file,
+run the command above with `--assistant off --apply`, then delete the files and
+revoke the token. Without the repository, deleting the two rows of
+`assisted_inboxes` in the control database does the same, but leaves no audit row.
+
+After switching it on, tell
 the people who answer to look through "Sem resposta necessária" regularly: no
 alert covers it.
 
