@@ -208,6 +208,8 @@ const CREDENTIALS_AT_LIMIT = fail("limit_reached", "principal has the maximum nu
 
 
 const MESSAGE_NOT_FOUND = fail("not_found", "message not found");
+/** Public addresses people rely on: only an operator stops one (ADR 0019). */
+const ATTENDED_IS_OPERATORS = fail("invalid_state", "an attended inbox can only be paused or deleted by an operator");
 const ATTENDED_TAKES_NO_GRANTS = fail("invalid_state", "an attended inbox takes no agent grants");
 
 const LOOKUP_FAILED = fail("unavailable", "address check unavailable; retry");
@@ -761,6 +763,10 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     return attended?.organization_id === ctx.organizationId ? attended : undefined;
   }
 
+  async #isAttended(inboxId: string): Promise<boolean> {
+    return (await this.#control(attendedInboxes(inboxId))).length > 0;
+  }
+
   listAttendedInboxes(ctx: ProvisioningContextV1, input: ListAttendedInboxesInputV1): Promise<ProvisioningResult<AttendedInboxListV1>> {
     return this.#call("listAttendedInboxes", ctx, input, decodeStrict(ListAttendedInboxesInput), async ({ ctx }) => {
       const own = (await this.#control(attendedInboxes())).filter(({ organization_id }) => organization_id === ctx.organizationId);
@@ -859,6 +865,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       const inbox = await this.#ownedInbox(ctx, input.inboxId, note);
       if (!inbox) return NOT_FOUND;
       if (inbox.status !== "active") return inbox.deleted ? INBOX_DELETED : fail("invalid_state", "inbox is not active");
+      if (await this.#isAttended(input.inboxId)) return ATTENDED_IS_OPERATORS;
       const now = Date.now();
       const paused = await Effect.runPromise(
         pauseInbox(input.inboxId, now, auditRow("ok", now)).pipe(Effect.provide(ControlLayer(this.env.CONTROL))),
@@ -902,6 +909,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
       if (!row) return NOT_FOUND;
       let deleted = row;
       if (row.status !== "deleted") {
+        if (await this.#isAttended(row.id)) return ATTENDED_IS_OPERATORS;
         const grantsRemoved = await this.#control(Grants.grantCount({ inboxId: row.id }));
         const now = Date.now();
         note.details = { localPart: row.local_part, previousStatus: row.status, grantsRemoved };
@@ -909,8 +917,9 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
           note.recorded = true;
           deleted = { ...row, status: "deleted", deleted_at: now };
         } else {
-          // A concurrent delete won: answer as a repeat.
+          // A concurrent delete won: answer as a repeat. Or the inbox became attended meanwhile, and stays.
           deleted = (await this.#control(inboxById(row.id)))!;
+          if (deleted.status !== "deleted") return ATTENDED_IS_OPERATORS;
         }
       }
       if (!note.recorded) note.details = { localPart: row.local_part, repeated: true };
@@ -1210,7 +1219,7 @@ export class ProvisioningEntrypoint extends WorkerEntrypoint<Env, ProvisioningCa
     if (!inbox) return NOT_FOUND;
     if (principal.deleted_at !== null) return PRINCIPAL_DELETED;
     if (inbox.deleted) return INBOX_DELETED;
-    if ((await this.#control(attendedInboxes(inboxId))).length > 0) return ATTENDED_TAKES_NO_GRANTS;
+    if (await this.#isAttended(inboxId)) return ATTENDED_TAKES_NO_GRANTS;
     return undefined;
   }
 

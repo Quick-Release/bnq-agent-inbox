@@ -3,7 +3,7 @@ import { createScheduledController, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import { type Answer, sendAnswer } from "../src/attended-desk.ts";
-import { type AttendedInbox, ControlLayer } from "../src/control.ts";
+import { type AttendedInbox, ControlLayer, deleteInbox, pauseInbox } from "../src/control.ts";
 import type { Env } from "../src/env.ts";
 import { setGrant } from "../src/grants.ts";
 import { inboxStub } from "../src/inbox-do.ts";
@@ -361,10 +361,23 @@ describe("while mail waits", () => {
     expect((await inbox.list("handled")).messages).toEqual([]);
   });
 
-  it("forgets the people's addresses with the inbox", async () => {
+  it("can be paused or deleted by nobody in Banquinha until an operator releases it", async () => {
     const inbox = await setup();
+    const refused = { ok: false, error: { code: "invalid_state", message: "an attended inbox can only be paused or deleted by an operator" } };
+    for (const actorRole of ["owner", "admin"] as const) {
+      expect(await inbox.org.as({ actorRole }).pauseInbox(inbox.inboxId)).toEqual(refused);
+      expect(await inbox.org.as({ actorRole }).deleteInbox(inbox.inboxId)).toEqual(refused);
+    }
+    // Nor when it became attended between the check and the write.
+    const audit = { at: 0, organizationId: null, actorUserId: null, actorRole: null, impersonating: null, caller: "test", requestId: null, traceId: null, correlationId: null, method: "test", targetType: null, targetId: null, outcome: "ok", details: null };
+    for (const write of [pauseInbox(inbox.inboxId, Date.now(), audit), deleteInbox(inbox.inboxId, Date.now(), audit)]) {
+      expect(await Effect.runPromise(write.pipe(Effect.provide(ControlLayer(env.CONTROL))))).toBe(false);
+    }
+    await receive(inbox.address, mail(inbox.address));
+    expect((await inbox.list("waiting")).waiting).toBe(1);
+
+    await env.CONTROL.batch([env.CONTROL.prepare("DELETE FROM attended_alert_recipients"), env.CONTROL.prepare("DELETE FROM attended_inboxes")]);
+    expect(await inbox.org.pauseInbox(inbox.inboxId)).toEqual({ ok: true });
     ok(await inbox.org.deleteInbox(inbox.inboxId));
-    const left = await env.CONTROL.prepare("SELECT (SELECT count(*) FROM attended_inboxes) + (SELECT count(*) FROM attended_alert_recipients) AS n").first();
-    expect(left).toEqual({ n: 0 });
   });
 });
