@@ -1,4 +1,4 @@
-import { isValidLocalPart, normaliseRecipient } from "./address.ts";
+import { isValidLocalPart, recipientIdentity } from "./address.ts";
 import type { IngestMessage } from "./env.ts";
 
 type RawMailEnvelope = Pick<IngestMessage, "envelopeFrom" | "envelopeTo" | "receivedAt">;
@@ -13,13 +13,14 @@ const isEnvelopeSender = (from: string): boolean => {
   return /^(?:"[^\r\n]*"|[^\s@"<>]+)@[^\s@"<>]+$/.test(mailbox);
 };
 
+/** Any mail domain: the key names the inbox, so a custom domain (ADR 0013) needs no lookup here. */
 export const decodeRawMailMetadata = (
   metadata: Partial<RawMailMetadata> | undefined, mailDomain: string,
 ): (RawMailEnvelope & { localPart: string }) | undefined => {
   const { envelopeFrom, envelopeTo, receivedAt } = metadata ?? {};
   if (envelopeFrom === undefined || !isEnvelopeSender(envelopeFrom)) return undefined;
   if (envelopeTo === undefined || !/^[^\s@<>]+@[^\s@<>]+$/.test(envelopeTo)) return undefined;
-  const recipient = normaliseRecipient(envelopeTo, mailDomain);
+  const recipient = recipientIdentity(envelopeTo, mailDomain);
   if (!recipient || !isValidLocalPart(recipient.localPart)) return undefined;
   if (receivedAt === undefined || !/^[1-9]\d*$/.test(receivedAt)) return undefined;
   const time = Number(receivedAt);

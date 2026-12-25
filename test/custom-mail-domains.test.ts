@@ -1,9 +1,11 @@
-import { env } from "cloudflare:test";
+import { createScheduledController, env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { recipientIdentity } from "../src/address.ts";
 import { agent, freshOrganization, ok } from "./agent-test-helpers.ts";
-import { accept, acceptAndConsume, authenticatedMime } from "./mail-test-helpers.ts";
+import worker from "../src/index.ts";
+import { HOUR_MS } from "../src/time.ts";
+import { accept, acceptAndConsume, authenticatedMime, captureEnqueuedMail } from "./mail-test-helpers.ts";
 import { invalidInput, organization } from "./provisioning-test-helpers.ts";
 
 const register = async (organizationId: string, domain: string, recipients = ["editorial"], enabled = 1) => {
@@ -78,6 +80,17 @@ describe("tenant-owned custom mail domains", () => {
     expect(await org.isAddressAvailable("domain-tombstone")).toMatchObject({ ok: true, available: false, reason: "taken" });
     expect(await org.createInbox("domain-tombstone")).toMatchObject({ ok: false, error: { code: "address_unavailable", reason: "taken" } });
     expect(ok(await freshOrganization().createInbox("domain-tombstone")).inbox.address).toBe("domain-tombstone@example.test");
+  });
+
+  it("recovers accepted mail that never reached the queue, as on the shared domain", async () => {
+    const org = freshOrganization();
+    const domain = freshDomain();
+    await register(org.organizationId, domain);
+    const { inboxId, address } = ok(await org.createInbox("editorial")).inbox;
+    const { sent: [lost] } = await accept(address, authenticatedMime(address, "Lost", "Synthetic mail"));
+    const { sent, testEnv } = captureEnqueuedMail();
+    await worker.scheduled(createScheduledController({ scheduledTime: Date.now() + 2 * HOUR_MS }), testEnv);
+    expect(sent.filter((pointer) => pointer.inboxId === inboxId)).toEqual([lost]);
   });
 
   it("routes only registered envelope domains and preserves sender policy, agent address and tenant isolation", async () => {
