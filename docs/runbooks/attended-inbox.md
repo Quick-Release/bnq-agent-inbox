@@ -42,7 +42,10 @@ and people's addresses in private evidence, never in issues or PRs.
 
    **Do this before mail can arrive:** a message stored earlier has no thread
    and never shows in the screen. Run it again to change people or the name.
-4. Switch the routing on, as the custom-domain runbook says.
+4. Switch the routing on, as the custom-domain runbook says. **If another service
+   owns an address on the domain, don't use the catch-all:** it would take that
+   address too. Create one literal rule to the Worker per attended address and
+   leave the catch-all as it is. A `+tag` address then isn't routed.
 5. From an outside mailbox nobody approved, send a message. Check that it is in
    the screen, the alert arrived without content, the answer arrives from the
    public address with SPF, DKIM and DMARC passing, and closing works.
