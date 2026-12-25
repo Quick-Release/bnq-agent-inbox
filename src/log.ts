@@ -117,6 +117,8 @@ export interface ScheduledJobCounts {
   readonly agentDeletions: number | null;
   /** Due feed subscriptions sent to the feed-fetch queue. */
   readonly feedFetches: number | null;
+  /** Messages the assistant of an attended inbox finished with (ADR 0020). */
+  readonly attendedAssisted: number | null;
   /** Alerts sent that mail waits for a person (ADR 0019). */
   readonly attendedAlerts: number | null;
 }
@@ -161,6 +163,13 @@ export interface LogEvents {
   "attended.alerts-failed": Caught<{}>;
   /** An answer may or may not have gone out; the person sees it as unconfirmed. */
   "attended.answer-unconfirmed": Caught<InboxField & { readonly messageId: string }>;
+  /** One run of an inbox's assistant (ADR 0020): counts only, never which message got which result. */
+  "attended.assisted": Info<InboxField & {
+    readonly setAside: number; readonly drafts: number; readonly waiting: number; readonly failed: number;
+  }>;
+  /** A model failed on a message, which keeps waiting for a person. Only our own code for the failure. */
+  "attended.assist-failed": Caught<InboxField>;
+  "attended.assist-run-failed": Caught<{}>;
   "consume.failed": Caught<RawField & { readonly attempts: number }>;
   "dlq.recorded": ErrorLevel<RawField & { readonly attempts: number }>;
   // The reconciliation sweep.

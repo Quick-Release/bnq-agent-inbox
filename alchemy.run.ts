@@ -140,6 +140,9 @@ export default Stack(
       // Any recipient, as the public writes in, but only from the attended addresses (ADR 0019).
       STAFF_EMAIL: Cloudflare.Email.SendEmail("STAFF_EMAIL", { allowedSenderAddresses: [...config.attendedAddresses] }),
       STAFF_SCREEN_URL: config.staffScreenUrl,
+      // Workers AI directly, never through an AI Gateway, whose logs would keep the mail (ADR 0020).
+      AI: Cloudflare.Workers.AI(),
+      ASSISTED_ADDRESSES: [...config.assistedAddresses],
       INBOX_RATE_LIMIT: Cloudflare.RateLimit("INBOX_RATE_LIMIT", {
         namespaceId: INBOX_RATE_LIMIT_NAMESPACE_ID,
         simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },

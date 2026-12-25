@@ -5,7 +5,7 @@
  */
 import { SAFE_ID_PATTERN } from "../src/contract/provisioning.ts";
 import { normaliseAllowlistEntry } from "../src/sender-policy.ts";
-import { attendedAddressesOf } from "../stages.ts";
+import { assistedAddressesOf, attendedAddressesOf } from "../stages.ts";
 import { checkDeployedTarget, type CustomMailDomainPorts } from "./custom-mail-domain.ts";
 
 export interface AttendedInboxInput {
@@ -17,13 +17,15 @@ export interface AttendedInboxInput {
   /** Who gets the contentless alerts: 1 to 5 addresses. */
   readonly alertAddresses: ReadonlyArray<string>;
   readonly senderName: string;
+  /** Needed to switch the assistant on: the published privacy notice already tells the people who write that an AI reads their mail. */
+  readonly noticePublished?: true;
 }
 
 export interface AttendedInboxPorts extends Pick<CustomMailDomainPorts, "database" | "worker" | "now"> {
   /** The inbox with its own-domain address, if it has one, how many agent grants it has, and its current alert addresses. */
   inbox(id: string): Promise<{
     readonly organization_id: string; readonly status: string; readonly provisioned_at: number | null;
-    readonly local_part: string; readonly domain: string; readonly grants: number; readonly sender_name: string | null; readonly alert_addresses: ReadonlyArray<string>;
+    readonly local_part: string; readonly domain: string; readonly grants: number; readonly sender_name: string | null; readonly assisted_since: number | null; readonly alert_addresses: ReadonlyArray<string>;
   } | undefined>;
   query(sql: string, params: ReadonlyArray<string | number>): Promise<void>;
 }
@@ -51,6 +53,7 @@ export const parseAttendedInboxInput = (input: unknown): AttendedInboxInput => {
   return {
     stage: row.stage, databaseId: id("databaseId"), inboxId: id("inboxId"), organizationId: id("organizationId"),
     operatorUserId: id("operatorUserId"), alertAddresses, senderName: row.senderName,
+    ...(row.noticePublished === true ? { noticePublished: true } : {}),
   };
 };
 
@@ -96,7 +99,30 @@ export const releaseInbox = async (input: unknown, ports: AttendedInboxPorts, ap
   if (!apply || !attended) return { applied: false, attended, stage: config.stage };
   await ports.query("INSERT INTO control_audit (at, organization_id, actor_user_id, caller, method, target_type, target_id, outcome, details) VALUES (?, ?, ?, 'operator', 'releaseInbox', 'inbox', ?, 'approved', NULL)",
     [ports.now(), config.organizationId, config.operatorUserId, config.inboxId]);
+  await ports.query("DELETE FROM assisted_inboxes WHERE inbox_id = ?", [config.inboxId]);
   await ports.query("DELETE FROM attended_alert_recipients WHERE inbox_id = ?", [config.inboxId]);
   await ports.query("DELETE FROM attended_inboxes WHERE inbox_id = ?", [config.inboxId]);
   return { applied: true, attended: false, stage: config.stage };
+};
+
+/**
+ * Switches an attended inbox's assistant on or off (ADR 0020). On: only mail
+ * that arrives from now on is read. Off takes effect before the next message.
+ */
+export const assistInbox = async (input: unknown, on: boolean, ports: AttendedInboxPorts, apply = false) => {
+  const config = parseAttendedInboxInput(input);
+  await checkDeployedTarget(config, ports);
+  const inbox = await ports.inbox(config.inboxId);
+  if (!inbox || inbox.organization_id !== config.organizationId) throw new Error("inbox not found in this organization");
+  if (inbox.sender_name === null) throw new Error("inbox is not attended");
+  const isOn = inbox.assisted_since !== null;
+  if (on && !assistedAddressesOf(config.stage).includes(`${inbox.local_part}@${inbox.domain}`)) throw new Error("this address may not have an assistant");
+  if (on && config.noticePublished !== true) throw new Error("publish the privacy notice first, then set noticePublished: true");
+  if (!apply || isOn === on) return { applied: false, assistant: isOn ? "on" : "off", stage: config.stage };
+  const now = ports.now();
+  await ports.query("INSERT INTO control_audit (at, organization_id, actor_user_id, caller, method, target_type, target_id, outcome, details) VALUES (?, ?, ?, 'operator', ?, 'inbox', ?, 'approved', NULL)",
+    [now, config.organizationId, config.operatorUserId, on ? "assistInbox" : "unassistInbox", config.inboxId]);
+  if (on) await ports.query("INSERT INTO assisted_inboxes (inbox_id, since) VALUES (?, ?)", [config.inboxId, now]);
+  else await ports.query("DELETE FROM assisted_inboxes WHERE inbox_id = ?", [config.inboxId]);
+  return { applied: true, assistant: on ? "on" : "off", stage: config.stage };
 };

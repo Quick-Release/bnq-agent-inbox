@@ -40,6 +40,7 @@ which is still open. They are filled, or confirmed, when that DPA is decided.
 | 2026-12-11 | 1.2 | Co-founders | 4 (what survives deletion and in which role, as DPA S6(e) and S6(f) decided; controller record T05 and T06 linked, #179) |
 | 2026-12-16 | 1.3 | Co-founders | 3, 4, 5 (feed subscriptions: P6, feed items and feed URLs as categories, their retention; no new recipient, #203) |
 | 2026-12-19 | 1.4 | Co-founders | 4, 6 (agent deletion: agents granted `delete` delete finished messages, erased 24 hours later unless restored; P2, P3, P4, its retention, M01, M07; no new recipient, ADR 0018, #217) |
+| 2026-12-25 | 1.5 | Co-founders | 6 (M12: the Provider's own mail may be read by a Workers AI model once switched on; nothing changes for other organizations, ADR 0020, #226) |
 
 ## 1. Processor (subcontratante)
 
@@ -211,4 +212,4 @@ Stated as built. The Annex III wording is ⟨DPA⟩; these are its facts.
 | M09 | Secrets and deployment | Secrets in Cloudflare Secrets Store, sourced from Sigillo, never in the repository (ADR 0008). CI checks but never deploys; operators deploy production from a clean `main` with a short-lived token; no DNS write in production tokens; deploy state encrypted in our account (ADR 0012) | — | All |
 | M10 | Monitoring and incident response | Alert Monitors to an address outside `bnq.pt`, read every day; a [breach-notice runbook](../runbooks/breach-notice.md) with a 48-hour notice to each affected organization and a tabletop rehearsal before go-live ([Decide the breach-notice runbook](https://github.com/Quick-Release/bnq-agent-inbox/issues/119)) | Breach log: see the [controller record](art30-controller-record.md) | All |
 | M11 | Physical security and infrastructure | Cloudflare's measures under its DPA (Annex 2) | — | All |
-| M12 | Purpose limitation | Standing rule: the Provider never uses mail content for purposes of its own (no analytics, training or cross-organization signals) and never runs, selects or pays for an LLM that reads mail (ADR 0010) | — | All |
+| M12 | Purpose limitation | Standing rule: the Provider never uses mail content for purposes of its own (no analytics, training or cross-organization signals) and never runs, selects or pays for an LLM that reads an organization's mail (ADR 0010). The one exception is the Provider's own public contact addresses, as controller, once switched on (ADR 0020) | — | All |

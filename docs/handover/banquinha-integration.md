@@ -185,6 +185,11 @@ People read and answer the mail of an **attended inbox**
   breaks. Warn when `textFromHtml` ("may hold hidden text"), `textTruncated`
   (offer the original), `contentDropped`. Show `answerTo` beside the answer box
   when it differs from `fromAddress`.
+- **Drafts and set-aside mail** (ADR 0020): both come from an AI, so say so, in
+  words, in the list of set-aside mail and beside each draft. A draft marks what
+  the person must fill in as `[confirmar: …]`: don't send an answer that still
+  contains one. Nothing tells people about set-aside mail, so show that list's
+  tab always.
 - **Files** (`openAttendedFile`): stream through a server route as
   `application/octet-stream`, `Content-Disposition: attachment`,
   `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Ask before

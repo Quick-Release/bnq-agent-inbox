@@ -40,6 +40,12 @@ interface StageRow {
    * Email Sending outside the stack. Public contact addresses, never a staff one.
    */
   readonly attendedAddresses: ReadonlyArray<string>;
+  /**
+   * The attended addresses whose mail an assistant may read once an operator
+   * switches it on (ADR 0020). Only the Provider's own; never `privacidade@`.
+   * Another organization's address needs a new ADR and a notice first (ADR 0010).
+   */
+  readonly assistedAddresses: ReadonlyArray<string>;
   /** How long the proof bucket locks a document, and then deletes it: 10 years (ADR 0019), one day on a test stage. */
   readonly privacyProofDays: number;
   /** Banquinha's page for attended mail on this stage; the alerts link to it. */
@@ -56,6 +62,7 @@ const STAGES = {
     monitors: false,
     catchAll: true,
     attendedAddresses: ["suporte@cutuc.app", "privacidade@cutuc.app"],
+    assistedAddresses: ["suporte@cutuc.app"],
     staffScreenUrl: "https://my.bnq.pt/admin/mail",
     privacyProofDays: 1,
   },
@@ -68,6 +75,7 @@ const STAGES = {
     monitors: true,
     catchAll: true,
     attendedAddresses: ["suporte@banquinha.pt", "privacidade@banquinha.pt", "pedidos@banquinha.pt"],
+    assistedAddresses: ["suporte@banquinha.pt", "pedidos@banquinha.pt"],
     staffScreenUrl: "https://my.banquinha.pt/admin/mail",
     // Ten calendar years are 3,652 or 3,653 days, by their leap days.
     privacyProofDays: 3653,
@@ -146,6 +154,8 @@ const DEPLOY_TOKENS = {
 
 /** The addresses the stage's Worker may send people's answers from (ADR 0019). */
 export const attendedAddressesOf = (stage: StageName): ReadonlyArray<string> => STAGES[stage].attendedAddresses;
+
+export const assistedAddressesOf = (stage: StageName): ReadonlyArray<string> => STAGES[stage].assistedAddresses;
 
 /** Every stage's mail domain and agent hostname: hosts a feed URL may never name (ADR 0016). */
 export const STAGE_HOSTNAMES: ReadonlyArray<string> = Object.values(STAGES).flatMap((row) => [row.mailDomain, row.agentHostname]);

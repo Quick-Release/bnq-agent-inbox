@@ -17,9 +17,11 @@ Status legend: **done** · **in progress** · **next** · **not started** ·
 **Attended inboxes (2026-12-25)**: [ADR 0019](../adr/0019-attended-inboxes.md)
 is in production, and Banquinha's own `suporte@`, `privacidade@` and `pedidos@`
 are open and read in its mail screen; the owner's test from an outside mailbox
-worked. Later, not urgent: the agent that sorts mail and drafts answers
-([#226](https://github.com/Quick-Release/bnq-agent-inbox/issues/226)), which
-needs its own ADR first (ADR 0010).
+worked. Next: the **assistant** that sorts `suporte@` and `pedidos@` and drafts
+answers ([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md),
+[#226](https://github.com/Quick-Release/bnq-agent-inbox/issues/226)) is built and
+stays off until the privacy notice tells people; then the
+[runbook](../runbooks/attended-inbox.md) switches it on.
 
 **Agent deletion (2026-12-19)**: the owner decided agents may delete
 messages they finished with, for agent-owned inboxes such as the internal
@@ -247,6 +249,7 @@ specs build on it rather than starting over.
 | [0016](../adr/0016-feed-items-as-a-second-message-source.md) | Feed items are a second message source, trusted by subscription | accepted (step 11 grilling) |
 | [0017](../adr/0017-inbox-schema-migrations-on-first-use.md) | Inbox DOs run pending schema migrations on first use (changes ADR 0005) | accepted (step 11 grilling) |
 | [0019](../adr/0019-attended-inboxes.md) | Attended inboxes: people read and answer in Banquinha; waiting mail is never deleted; proof of privacy requests in a locked bucket | accepted (owner, in chat) |
+| [0020](../adr/0020-assistant-for-attended-inboxes.md) | An assistant sorts the Provider's own attended mail and drafts answers with Workers AI; a person sends every one; off until switched on (changes ADR 0010, 0019) | accepted (owner, in chat) |
 | [0018](../adr/0018-agent-deletion-scope.md) | Agents may delete finished messages under an opt-in `delete` scope; erased after 24 hours, restorable until then (changes ADR 0006, 0010) | accepted (owner, in chat); amended with what the build settled (#217) |
 
 ## Spikes and research notes

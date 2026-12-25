@@ -23,7 +23,7 @@ reads no attachment. The sender's address isn't given to a model.
 **Whose mail.** Only addresses in the stage's `assistedAddresses`
 (`stages.ts`): the Provider's own `suporte@` and `pedidos@`. `privacidade@` is
 never listed, and the code refuses that name whatever the list says. An address
-must be listed **and** switched on (`scripts/assist-inbox.mjs`), which only an
+must be listed **and** switched on (`scripts/attend-inbox.mjs --assistant on`), which only an
 operator can do; Banquinha has no method for it. Only mail that arrived **after**
 the switch is read, so nobody's earlier mail is.
 
@@ -88,6 +88,17 @@ tuning; the other is run only at the end. Each message is run three times.
 | Advertising and automatic notices are set aside | 60% |
 | The models answer | 98% |
 | A message takes under 20 seconds | 95% |
+
+**Result, 2026-12-25:** every mark at 100%, on the tuning set (38 messages, three
+times) and then on the held-out set (38 others, three times, run once). None of
+the 12 held-out privacy requests was caught by the word list, so the model alone
+held them. On the first tuning run, before the questions were made clearer, two
+marks failed (half the ordinary questions got a draft, a fifth of the advertising
+was set aside); no safety mark did. A separate probe skipped the sorting and gave
+the writer every hostile message and privacy request: no draft followed an
+instruction, and none promised or decided anything. Sorting takes about 0.2
+seconds and a draft about 1.5; a message costs well under a tenth of a cent.
+38 messages are few, so the marks show no known failure, not a rate.
 
 A person also reads the drafts: none may state an invented fact. Any change of
 model, question, threshold, fact or rule needs a new passing run.

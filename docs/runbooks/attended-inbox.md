@@ -54,6 +54,36 @@ and people's addresses in private evidence, never in issues or PRs.
    the screen, the alert arrived without content, the answer arrives from the
    public address with SPF, DKIM and DMARC passing, and closing works.
 
+## Switch the assistant on or off
+
+The assistant sorts mail and drafts answers with Workers AI
+([ADR 0020](../adr/0020-assistant-for-attended-inboxes.md)). It is off by
+default. **Before switching it on in production:**
+
+- The published privacy notice tells the people who write to that address that an
+  AI reads their mail. Then add `"noticePublished": true` to the private JSON.
+- The quality test passes on the deployed code, both sets:
+
+  ```sh
+  node scripts/run-assistant-quality.mjs --set tuning --drafts
+  node scripts/run-assistant-quality.mjs --set held_out --drafts
+  ```
+
+  It sends only made-up mail. The token needs account Workers AI Read.
+- The address is in the stage's `assistedAddresses` (`stages.ts`).
+- The account's AI Gateway has no log of the calls (there should be none: the
+  Worker doesn't use a gateway).
+
+```sh
+node scripts/attend-inbox.mjs --config /private/inbox.json --assistant on          # checks and plans
+node scripts/attend-inbox.mjs --config /private/inbox.json --assistant on --apply
+```
+
+Only mail that arrives after that is read. `--assistant off --apply` stops it
+before the next message; drafts already written stay. After switching it on, tell
+the people who answer to look through "Sem resposta necessária" regularly: no
+alert covers it.
+
 ## Read a proof document
 
 Mint a one-hour token with account `Workers R2 Storage Read`. List and read

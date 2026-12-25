@@ -54,9 +54,9 @@ import {
   type UnrecordedAgentDeletion,
 } from "./inbox-erasure.ts";
 import {
-  closeThread, countWaiting, createAttendedTables, dueAlert, finishAnswer, listThreads, markAlerted, markProofRecorded, openThread,
-  readThread, releasedByPeople, startAnswer, type AnswerRequest, type AnswerStart, type AttendedCursor, type AttendedView,
-  type DueAlert,
+  addAssistantColumns, closeThread, countWaiting, createAttendedTables, dueAlert, finishAnswer, listThreads, markAlerted, markProofRecorded, openThread,
+  readThread, releasedByPeople, saveAssistantResult, startAnswer, takeForAssistant, type AnswerRequest, type AnswerStart,
+  type AssistantResult, type AttendedCursor, type AttendedView, type DueAlert, type MailForAssistant,
 } from "./inbox-attended.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
@@ -381,6 +381,8 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
   }),
   // Attended inboxes (ADR 0019): each message's thread, until a person answers or closes it, and the answers.
   "6_attended_mail": createAttendedTables,
+  // The assistant of attended inboxes (ADR 0020).
+  "7_attended_assistant": addAssistantColumns,
 };
 
 /**
@@ -1831,6 +1833,16 @@ export class InboxDO extends DurableObject<Env> {
 
   attendedProofRecorded(messageId: string, userId: string): Promise<void> {
     return this.#transaction(markProofRecorded(messageId, userId, Date.now()));
+  }
+
+  /** The next message the assistant may read, with this try counted (ADR 0020). */
+  takeForAssistant(since: number, now: number): Promise<MailForAssistant | null> {
+    return this.#transaction(takeForAssistant(since, now));
+  }
+
+  /** The assistant's one write. False when a person got there first, or the message is gone. */
+  saveAssistantResult(messageId: string, result: AssistantResult): Promise<boolean> {
+    return this.#transaction(saveAssistantResult(messageId, result, Date.now()));
   }
 
   dueAttendedAlert(now: number): Promise<DueAlert | null> {

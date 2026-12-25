@@ -47,6 +47,18 @@ _Avoid_: Support inbox, shared mailbox
 A message of an **attended inbox** that no person has answered or closed yet. Nothing but an **erasure** deletes it.
 _Avoid_: Open, unread, `needs_human` (that is an agent's **message state**)
 
+**Assistant**:
+The code that sorts new mail of an **attended inbox** and drafts answers with a language model, once an operator switches it on. It can only set a message aside or add a **draft**.
+_Avoid_: Agent (an agent is a principal with a credential), bot
+
+**Set aside**:
+A message the **assistant** judged to need no answer. It leaves **waiting**, stays readable in a list of its own, and its ordinary periods apply.
+_Avoid_: Closed, archived, spam
+
+**Draft**:
+An answer the **assistant** proposes. Only a person sends one, usually after changing it.
+_Avoid_: Reply, automatic answer
+
 **Inbox status**:
 Where an **inbox** is in its life: `active` (accepts mail), `paused` (refuses new mail; agents still read and act), or `deleted` (gone for good; its **address** is a **tombstone**).
 

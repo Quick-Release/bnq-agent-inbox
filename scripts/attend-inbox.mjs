@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // node scripts/attend-inbox.mjs --config /private/input.json [--apply]
 // node scripts/attend-inbox.mjs --config /private/input.json --release [--apply]
+// node scripts/attend-inbox.mjs --config /private/input.json --assistant on|off [--apply]
 // Needs a short-lived token: account D1 Read/Write + Workers Scripts Read.
 // Without --apply it only checks and plans (docs/runbooks/attended-inbox.md).
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { attendInbox, parseAttendedInboxInput, releaseInbox } from "./attended-inbox.ts";
+import { assistInbox, attendInbox, parseAttendedInboxInput, releaseInbox } from "./attended-inbox.ts";
 
-const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false }, release: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { config: { type: "string" }, apply: { type: "boolean", default: false }, release: { type: "boolean", default: false }, assistant: { type: "string" } } });
+if (values.assistant !== undefined && (values.release || !["on", "off"].includes(values.assistant))) throw new Error("--assistant takes on or off, and not with --release");
 if (!values.config) throw new Error("--config is required (private JSON; see docs/runbooks/attended-inbox.md)");
 const config = parseAttendedInboxInput(JSON.parse(await readFile(values.config, "utf8")));
 const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
@@ -40,6 +42,7 @@ const ports = {
   inbox: async (id) => {
     const [row] = await query(
       `SELECT i.organization_id, i.status, i.provisioned_at, a.local_part, a.domain, s.sender_name,
+        (SELECT since FROM assisted_inboxes WHERE inbox_id = i.id) AS assisted_since,
         (SELECT count(*) FROM grants g WHERE g.inbox_id = i.id) AS grants,
         (SELECT json_group_array(address) FROM (SELECT address FROM attended_alert_recipients WHERE inbox_id = i.id ORDER BY address)) AS alerts
       FROM inboxes i JOIN addresses a ON a.inbox_id = i.id LEFT JOIN attended_inboxes s ON s.inbox_id = i.id WHERE i.id = ?`, [id]);
@@ -50,4 +53,6 @@ const ports = {
   query: async (sql, params) => { await query(sql, params); },
   now: Date.now,
 };
-console.log(JSON.stringify(await (values.release ? releaseInbox : attendInbox)(config, ports, values.apply)));
+console.log(JSON.stringify(values.assistant === undefined
+  ? await (values.release ? releaseInbox : attendInbox)(config, ports, values.apply)
+  : await assistInbox(config, values.assistant === "on", ports, values.apply)));

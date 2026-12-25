@@ -7,7 +7,7 @@
  *
  * Models judge; this code decides. Every wording, threshold and fact is here.
  */
-import { cleanBodyText, cleanDisplayText } from "./display.ts";
+import { cleanBodyText } from "./display.ts";
 
 /** Sorts: answers typed questions with probabilities, so a message can't make it write anything. */
 export const SORTING_MODEL = "@cf/cloudflare/clef-2";
@@ -23,8 +23,9 @@ export interface Models {
 }
 
 export interface MailToSort {
-  /** As stored; cleaned here. */
+  /** Decoded and cleaned, as people see it. */
   readonly subject: string;
+  /** As stored; cleaned here. */
   readonly text: string;
   readonly textTruncated: boolean;
   readonly attachments: number;
@@ -233,7 +234,7 @@ const waiting = (reason: WaitingReason): Sorting => ({ outcome: "waiting", reaso
 
 /** Sorts one message. Throws `ModelFailure` when a model failed; the message then waits, as without an assistant. */
 export const sortMail = async (mail: MailToSort, models: Models): Promise<Sorting> => {
-  const subject = cleanDisplayText(mail.subject).value.trim().slice(0, 300);
+  const { subject } = mail;
   const message = cleanBodyText(mail.text).value.trim();
   if (message === "") return waiting("no_text");
   if (mail.textTruncated || message.length > MAX_TEXT_LENGTH) return waiting("too_long");
