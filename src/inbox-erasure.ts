@@ -79,7 +79,9 @@ const idIn = (sql: SqlClient.SqlClient, column: string, ids: ReadonlyArray<strin
 
 const senderMatch = (sql: SqlClient.SqlClient, sender: string) => {
   const address = sender.trim().toLowerCase();
-  return sql`(lower(envelope_from) = ${address} OR lower(author_mailbox) = ${address})`;
+  // On an attended inbox (ADR 0019), also whoever an answer goes to, such as a form's visitor.
+  return sql`(lower(envelope_from) = ${address} OR lower(author_mailbox) = ${address}
+    OR id IN (SELECT message_id FROM attended_threads WHERE answer_to = ${address}))`;
 };
 
 /** One page of a sender's messages, oldest first by arrival, then id. */

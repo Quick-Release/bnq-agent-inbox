@@ -4,6 +4,10 @@
 [#4](https://github.com/Quick-Release/bnq-agent-inbox/issues/4). v1 has no
 staff access.
 
+**Partly covered (2026-12-25):** owners and admins read and answer attended
+inboxes in Banquinha ([ADR 0019](../adr/0019-attended-inboxes.md)). Operator
+access to other inboxes stays deferred.
+
 ## What it must do (when built)
 
 "No human access" still leaves operational work: re-driving the dead-letter

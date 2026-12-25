@@ -30,6 +30,7 @@ const NEEDS: Record<string, Needs> = {
   "Cloudflare.Queues.Consumer": { account: ["Queues Write"] },
   "Cloudflare.SecretsStore.Store.lookup": { account: ["Secrets Store Read"] },
   "Cloudflare.SecretsStore.Secret.lookup": { account: ["Secrets Store Read"] },
+  "Cloudflare.Email.SendEmail": { account: ["Workers Scripts Write"] },
   "Cloudflare.Email.CatchAll": { zone: ["Email Routing Rules Write"] },
   "Cloudflare.Email.SendingSubdomain": { account: ["Email Sending Write"], zone: ["DNS Write"], sendingSubdomainOnly: true },
   "Cloudflare.Alerting.NotificationPolicy": { account: ["Notifications Write"] },

@@ -6,7 +6,9 @@
  */
 import { Option, Schema } from "effect";
 import { isValidMailDomain } from "./address.ts";
-import { ACT_OUTCOMES, ACTOR_ROLES, GRANT_SCOPES, POLICY_MODES, SAFE_ID_PATTERN } from "./contract/provisioning.ts";
+import {
+  ACT_OUTCOMES, ACTOR_ROLES, ATTENDED_VIEWS, GRANT_SCOPES, POLICY_MODES, PRIVACY_REQUEST_RESULTS, PRIVACY_REQUEST_TYPES, SAFE_ID_PATTERN,
+} from "./contract/provisioning.ts";
 import { KEY_ID_PATTERN } from "./token.ts";
 
 const SafeId = Schema.String.check(Schema.isPattern(new RegExp(SAFE_ID_PATTERN)));
@@ -272,6 +274,37 @@ export const FeedSubscriptionRefInputV1 = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   inboxId: SafeId,
   subscriptionId: SafeId,
+});
+
+export const ListAttendedInboxesInputV1 = Schema.Struct({ schemaVersion: Schema.Literal(1) });
+
+export const ListAttendedMessagesInputV1 = Schema.Struct({
+  schemaVersion: Schema.Literal(1),
+  inboxId: SafeId,
+  view: Schema.Literals(ATTENDED_VIEWS),
+  limit: Schema.optionalKey(PageLimit),
+  cursor: Schema.optionalKey(Schema.Struct({ receivedAt: Timestamp, messageId: MessageId })),
+});
+
+const attendedMessage = { schemaVersion: Schema.Literal(1), inboxId: SafeId, messageId: MessageId } as const;
+
+export const AttendedMessageRefInputV1 = Schema.Struct(attendedMessage);
+
+export const OpenAttendedFileInputV1 = Schema.Struct({
+  ...attendedMessage,
+  file: Schema.Union([Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), Schema.Literal("original")]),
+});
+
+export const AnswerAttendedMessageInputV1 = Schema.Struct({
+  ...attendedMessage,
+  text: Schema.String.check(Schema.isMaxLength(20_000), Schema.isPattern(/\S/)),
+  expectedAnswers: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
+export const RecordPrivacyRequestInputV1 = Schema.Struct({
+  ...attendedMessage,
+  type: Schema.Literals(PRIVACY_REQUEST_TYPES),
+  result: Schema.Literals(PRIVACY_REQUEST_RESULTS),
 });
 
 /** Strict decode: unknown keys fail. `undefined` when the value does not match. */

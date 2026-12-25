@@ -43,7 +43,7 @@ export const grantOf = (principalId: string, inboxId: string) =>
 
 /**
  * Creates or replaces the grant while the principal is not deleted and the
- * inbox is provisioned, active or paused, both of `organizationId`.
+ * inbox is provisioned, active or paused and not attended, both of `organizationId`.
  * `undefined` when refused; then no audit row is written.
  */
 export const setGrant = (
@@ -59,6 +59,7 @@ export const setGrant = (
             AND organization_id = ${grant.organizationId} AND deleted_at IS NULL)
           AND EXISTS (SELECT 1 FROM inboxes WHERE id = ${grant.inboxId} AND organization_id = ${grant.organizationId}
             AND provisioned_at IS NOT NULL AND status IN ('active', 'paused'))
+          AND NOT EXISTS (SELECT 1 FROM attended_inboxes WHERE inbox_id = ${grant.inboxId})
         ON CONFLICT (principal_id, inbox_id) DO UPDATE SET scopes = excluded.scopes, updated_at = excluded.updated_at
         RETURNING principal_id, inbox_id, scopes, created_at, updated_at`,
       auditInsert(d1, audit, true),

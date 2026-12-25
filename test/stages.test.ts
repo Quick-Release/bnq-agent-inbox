@@ -14,6 +14,9 @@ describe("stage table (ADR 0012)", () => {
       releaseGuard: false,
       monitors: false,
       catchAll: true,
+      attendedAddresses: ["suporte@cutuc.app", "privacidade@cutuc.app"],
+      staffScreenUrl: "https://my.bnq.pt/admin/mail",
+      privacyProofDays: 1,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });
@@ -29,6 +32,9 @@ describe("stage table (ADR 0012)", () => {
       releaseGuard: true,
       monitors: true,
       catchAll: true,
+      attendedAddresses: ["suporte@banquinha.pt", "privacidade@banquinha.pt", "pedidos@banquinha.pt"],
+      staffScreenUrl: "https://my.banquinha.pt/admin/mail",
+      privacyProofDays: 3653,
       zoneId: "zone-123",
       alertEmail: "alerts@example.test",
     });

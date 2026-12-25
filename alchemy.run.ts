@@ -18,7 +18,7 @@ import { feedLimits } from "./feed-limits.ts";
 import { agentActionLimits, agentRateLimits, identityLimits } from "./identity-limits.ts";
 import { INBOX_RATE_LIMIT_NAMESPACE_ID, ingestionLimits } from "./ingestion-limits.ts";
 import { workerObservability } from "./observability.ts";
-import { mailBackstopRule, retentionLimits } from "./retention-limits.ts";
+import { mailBackstopRule, privacyProofRules, retentionLimits } from "./retention-limits.ts";
 import { guardRelease } from "./production-guard.ts";
 import { gitReleaseChecks } from "./production-guard-git.ts";
 import { resolveStage } from "./stages.ts";
@@ -104,6 +104,12 @@ export default Stack(
       // A backstop only (ADR 0010): retention deletes through each inbox's cleanup alarm; this catches what that missed.
       lifecycleRules: [mailBackstopRule],
     });
+    // Proof of privacy requests (ADR 0019): apart from the mail, no public access, write-once.
+    const privacyProof = yield* Cloudflare.R2.Bucket("PrivacyProof", {
+      name: `${PREFIX}-privacy-proof`,
+      jurisdiction: "eu",
+      ...privacyProofRules(config.privacyProofDays),
+    });
     const ingest = yield* Cloudflare.Queues.Queue("Ingest", { name: `${PREFIX}-ingest`, jurisdiction: "eu" });
     const deadLetter = yield* Cloudflare.Queues.Queue("IngestDeadLetter", {
       name: `${PREFIX}-ingest-dlq`,
@@ -128,8 +134,12 @@ export default Stack(
     const workerEnv = {
       CONTROL: control,
       MAIL: mail,
+      PRIVACY_PROOF: privacyProof,
       INGEST: ingest,
       FEED_FETCH: feedFetch,
+      // Any recipient, as the public writes in, but only from the attended addresses (ADR 0019).
+      STAFF_EMAIL: Cloudflare.Email.SendEmail("STAFF_EMAIL", { allowedSenderAddresses: [...config.attendedAddresses] }),
+      STAFF_SCREEN_URL: config.staffScreenUrl,
       INBOX_RATE_LIMIT: Cloudflare.RateLimit("INBOX_RATE_LIMIT", {
         namespaceId: INBOX_RATE_LIMIT_NAMESPACE_ID,
         simple: { limit: ingestionLimits.rateLimit.requests, period: ingestionLimits.rateLimit.periodSeconds },

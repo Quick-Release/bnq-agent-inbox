@@ -84,7 +84,16 @@ the Worker, logs); see [Transfers](#transfers).
 | Control plane (D1) | Inboxes (purpose, retention period); addresses (local parts, kept as tombstones); principals (name, description); credentials (key id, SHA-256 of the token, label, last use); grants; the control audit (acting user id, role, impersonation flag, request ids, method, target and details such as the local part or a principal's name); dead letters (the queued pointer, which holds the envelope sender and recipient); the erasure ledger (ids only, with the deleting agent principal's id for an agent deletion); feed subscriptions (inbox, feed URL, status, fetch times and last error, the feed's `ETag` and `Last-Modified`, the URL it moved to, and the acting user who added it); the control audit of their adds and removes holds the feed URL without its query string. |
 | Logs and platform analytics | See [The platform's own copies](#the-platforms-own-copies). Our own log events carry no addresses, client IPs, subjects, bodies, search text or tokens (ADR 0011, pinned by `test/log-events.test.ts`). Feed events carry inbox and subscription ids; the few that name a URL (a move, a refused redirect) give it without its query string, fragment or user name, and none carries an item's title, author or text. |
 
-**Not processed:** Banquinha never sees delivered mail content (ADR 0007);
+**Attended inboxes** (ADR 0019) add, in the inbox's Durable Object: each
+answer (text, recipient, the user's id, times), who handled a message and
+when, and later an agent's draft. In D1: the addresses of the people told that
+mail waits. In a separate EU bucket: proof of privacy requests (message id,
+dates, type, result, contact). Owners and admins of the organization read that
+inbox's mail in Banquinha; every read is in the control audit. A message that
+waits for a person is not deleted by any period below until someone answers or
+closes it, and stays at least 30 days after that. Answers go out through Cloudflare Email Sending.
+
+**Not processed:** On every other inbox, Banquinha never sees delivered mail content (ADR 0007);
 `findMessages` returns metadata only. Agents remove mail only by **agent
 deletion**, where the organization granted the `delete` scope (below).
 There is no Analytics Engine dataset. There is no application-level
@@ -198,6 +207,7 @@ DPA's.
 | What | Period | Source |
 | --- | --- | --- |
 | D1 and Durable Object point-in-time recovery copies (the recovery lag) | 30 days | Cloudflare (D1 Time Travel, Durable Object PITR on Workers Paid; always on) |
+| Proof of privacy requests on attended inboxes (no mail text), in its own locked bucket | 10 years | `privacyProofDays` in `stages.ts`; the bucket's lock and lifecycle rules (ADR 0019) |
 | Workers Logs, including invocation logs | 7 days | Cloudflare; stored globally, no delete |
 | Email Routing analytics | 31 days | Cloudflare; cannot be turned off or shortened |
 | Zone HTTP analytics (sampled agent API requests) | 31 days | Cloudflare; cannot be turned off on our plan |

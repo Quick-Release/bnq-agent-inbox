@@ -39,6 +39,14 @@ A domain controlled by one **organization**, approved for receiving mail at its 
 A name an operator approved on a **custom mail domain** after the DNS host check; only these names can become **addresses** there. Each one is `available` (never used), `in_use` (an inbox holds it) or `tombstoned`.
 _Avoid_: Alias, allowed address
 
+**Attended inbox**:
+An **inbox** whose mail people read and answer in Banquinha, set up by an operator. It takes no agent **grants**.
+_Avoid_: Support inbox, shared mailbox
+
+**Waiting**:
+A message of an **attended inbox** that no person has answered or closed yet. Nothing but an **erasure** deletes it.
+_Avoid_: Open, unread, `needs_human` (that is an agent's **message state**)
+
 **Inbox status**:
 Where an **inbox** is in its life: `active` (accepts mail), `paused` (refuses new mail; agents still read and act), or `deleted` (gone for good; its **address** is a **tombstone**).
 

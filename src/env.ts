@@ -138,6 +138,12 @@ export interface Env {
   readonly INGEST: Queue<IngestMessage>;
   /** One message per due feed subscription (ADR 0016). */
   readonly FEED_FETCH: Queue<FeedFetchMessage>;
+  /** People's answers and the alerts of attended inboxes (ADR 0019); sends only from the stage's `attendedAddresses`. */
+  readonly STAFF_EMAIL: SendEmail;
+  /** Banquinha's page where people read and answer attended mail; alerts link to it. */
+  readonly STAFF_SCREEN_URL: string;
+  /** Proof that privacy requests were dealt with (ADR 0019): written here, never read by the service, deleted by the bucket's own rules. */
+  readonly PRIVACY_PROOF: R2Bucket;
   readonly INBOX_RATE_LIMIT: RateLimit;
   /** Agent API reads, keyed by principal id (ADR 0006). */
   readonly AGENT_READ_LIMIT: RateLimit;

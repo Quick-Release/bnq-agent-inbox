@@ -199,3 +199,13 @@ run, and a missing state would have none).
   are settings we declare plus one read in the go-live checks.
 - Retention deletes `needs_human` mail on time; Banquinha's `needsHuman`
   count drops with it.
+
+## Attended inboxes (2026-12-25)
+
+On an attended inbox (ADR 0019) a message that waits for a person outlives its
+periods until someone answers or closes it, and stays at least 30 days after
+that. An erasure by sender also covers messages whose answer goes to that
+address. Everywhere else retention still
+deletes `needs_human` mail on time. Proof of privacy requests is kept for 10
+years in a locked bucket of its own, without any mail text; an erasure doesn't
+reach it.

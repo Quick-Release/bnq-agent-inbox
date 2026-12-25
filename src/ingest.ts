@@ -7,7 +7,7 @@ import { v7 as uuidv7 } from "uuid";
 import { recipientIdentity } from "./address.ts";
 import { storeAttachments } from "./attachments.ts";
 import { rawHeaderFields, readCloudflareAuthResults } from "./auth-results.ts";
-import { ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readHoldMail, recordDeadLetter } from "./control.ts";
+import { attendedInboxes, ControlLayer, inboxOwner, lookupAddress, publishInboxQuota, readHoldMail, recordDeadLetter } from "./control.ts";
 import type { Env, IngestMessage } from "./env.ts";
 import { inboxStub } from "./inbox-do.ts";
 import { log, loggedError } from "./log.ts";
@@ -146,15 +146,16 @@ const consumeOne = async (body: IngestMessage, env: Env): Promise<void> => {
     return;
   }
   const stub = inboxStub(env, body.inboxId);
+  const [attended] = await Effect.runPromise(attendedInboxes(body.inboxId).pipe(Effect.provide(ControlLayer(env.CONTROL))));
   const result = await stub.replayQuarantineStub(id, env.INGESTION_LIMITS.storageQuota)
-    ?? await parseAndIngest(body, env, id, stub);
+    ?? await parseAndIngest(body, env, id, stub, attended !== undefined);
   for (const prefix of result.cleanupPrefixes) await deletePrefix(env.MAIL, prefix);
   await publishInboxQuota(env.CONTROL, body.inboxId, inbox.quota_revision, result.quota);
   const { stored, duplicateOf, quota } = result;
   log("info", "consume.stored", { inboxId: body.inboxId, id, stored, duplicateOf, quota, lagMs: Date.now() - body.receivedAt });
 };
 
-const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: ReturnType<typeof inboxStub>) => {
+const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: ReturnType<typeof inboxStub>, attended: boolean) => {
   const object = await env.MAIL.get(body.r2Key);
   if (!object) throw new Error(`raw message missing in R2: ${body.r2Key}`);
   const started = Date.now();
@@ -219,7 +220,7 @@ const parseAndIngest = async (body: IngestMessage, env: Env, id: string, stub: R
     textTruncated: text !== undefined && bodyText !== text,
     unparsedCode: outcome.ok ? null : outcome.unparsed,
     attachments,
-  }, env.INGESTION_LIMITS);
+  }, env.INGESTION_LIMITS, attended);
 };
 
 export const handleQueue = async (batch: MessageBatch<IngestMessage>, env: Env): Promise<void> => {

@@ -882,6 +882,185 @@ export interface FeedSubscriptionListV1 {
   readonly subscriptions: ReadonlyArray<FeedSubscriptionV1>;
 }
 
+// Attended inboxes: people read and answer the mail in Banquinha (ADR 0019)
+
+export const ATTENDED_VIEWS = ["waiting", "set_aside", "handled"] as const;
+/**
+ * `waiting`: needs a person, oldest first. `set_aside`: an agent judged that
+ * no person is needed. `handled`: a person answered or closed it. The last
+ * two are newest first.
+ */
+export type AttendedViewV1 = (typeof ATTENDED_VIEWS)[number];
+
+export interface ListAttendedInboxesInputV1 {
+  readonly schemaVersion: 1;
+}
+
+export interface AttendedMessageCursorV1 {
+  readonly receivedAt: number;
+  readonly messageId: string;
+}
+
+export interface ListAttendedMessagesInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly view: AttendedViewV1;
+  /** 1 to 100; 50 when left out. */
+  readonly limit?: number;
+  readonly cursor?: AttendedMessageCursorV1;
+}
+
+export interface AttendedMessageRefInputV1 {
+  readonly schemaVersion: 1;
+  readonly inboxId: string;
+  readonly messageId: string;
+}
+
+export interface OpenAttendedFileInputV1 extends AttendedMessageRefInputV1 {
+  /** A file's `index`, or `original` for the whole message as received (`.eml`). */
+  readonly file: number | "original";
+}
+
+export interface AnswerAttendedMessageInputV1 extends AttendedMessageRefInputV1 {
+  /** The person's own words, plain text: 1 to 20,000 characters, not only white space. */
+  readonly text: string;
+  /** The number of `answers` the person saw when they wrote this one. */
+  readonly expectedAnswers: number;
+}
+
+export const PRIVACY_REQUEST_TYPES = [
+  "access", "rectification", "erasure", "restriction", "portability", "objection", "consent_withdrawal", "other",
+] as const;
+export type PrivacyRequestTypeV1 = (typeof PRIVACY_REQUEST_TYPES)[number];
+
+export const PRIVACY_REQUEST_RESULTS = ["fulfilled", "partly_fulfilled", "refused", "no_data_held"] as const;
+export type PrivacyRequestResultV1 = (typeof PRIVACY_REQUEST_RESULTS)[number];
+
+export interface RecordPrivacyRequestInputV1 extends AttendedMessageRefInputV1 {
+  readonly type: PrivacyRequestTypeV1;
+  readonly result: PrivacyRequestResultV1;
+}
+
+export interface AttendedInboxV1 {
+  readonly inboxId: string;
+  readonly address: string;
+  readonly waiting: number;
+  /** Arrival of the oldest waiting message. */
+  readonly oldestWaitingAt: number | null;
+}
+
+export interface AttendedInboxListV1 {
+  readonly inboxes: ReadonlyArray<AttendedInboxV1>;
+}
+
+/**
+ * One message in a list. `fromAddress`, `fromName` and `subject` are the
+ * sender's words: show them as plain text, never as markup, and never log
+ * them. They are cleaned of control, bidi and invisible characters.
+ */
+export interface AttendedMessageSummaryV1 {
+  readonly messageId: string;
+  readonly receivedAt: number;
+  /** One month after arrival: the legal limit if it is a privacy request. */
+  readonly answerBy: number;
+  /** `null` when the message names no single author. */
+  readonly fromAddress: string | null;
+  readonly fromName: string | null;
+  /** False: nothing proves that `fromAddress` sent it. Say so wherever the address is shown. */
+  readonly senderVerified: boolean;
+  /** Empty when the message has none. */
+  readonly subject: string;
+  readonly attachments: number;
+  readonly hasDraft: boolean;
+  readonly handled: AttendedHandlingV1 | null;
+}
+
+/** How a person ended a message, first time. `byUserId` is the acting user of that call. */
+export interface AttendedHandlingV1 {
+  readonly as: "answered" | "closed";
+  readonly at: number;
+  readonly byUserId: string;
+}
+
+export interface AttendedMessagePageV1 {
+  readonly messages: ReadonlyArray<AttendedMessageSummaryV1>;
+  /** Messages waiting in the inbox, whatever the view. */
+  readonly waiting: number;
+  readonly nextCursor: AttendedMessageCursorV1 | null;
+}
+
+/** A file of a message: offered as a download only, never opened or shown in the page. */
+export interface AttendedFileV1 {
+  readonly index: number;
+  readonly filename: string;
+  /** What the sender claims; never serve the file as this type. */
+  readonly declaredType: string;
+  readonly size: number;
+  /** A kind of file that can run code or hide one that does. No file is scanned. */
+  readonly risky: boolean;
+}
+
+export interface AttendedAnswerV1 {
+  readonly text: string;
+  readonly to: string;
+  readonly byUserId: string;
+  readonly at: number;
+  /** False: the send was cut off, so it may or may not have gone out. */
+  readonly confirmed: boolean;
+}
+
+/** One message in full. Every text field comes from the sender, with the same rules as the summary. */
+export interface AttendedMessageV1 extends AttendedMessageSummaryV1 {
+  /** The `To` header as written; not necessarily the inbox's address. */
+  readonly to: string;
+  /** Plain text with line breaks; never HTML. */
+  readonly text: string;
+  /** Converted from HTML: it can hold text the sender hid. */
+  readonly textFromHtml: boolean;
+  readonly textTruncated: boolean;
+  /** The text and files of old unverified mail were deleted; only headers are left. */
+  readonly contentDropped: boolean;
+  /** Size of the original message in bytes, for its download; `null` when it was dropped. */
+  readonly originalSize: number | null;
+  readonly files: ReadonlyArray<AttendedFileV1>;
+  /** Where an answer goes, which can differ from `fromAddress`; `null` when it cannot be answered. */
+  readonly answerTo: string | null;
+  /** Oldest first. */
+  readonly answers: ReadonlyArray<AttendedAnswerV1>;
+  /** An agent's proposed answer, for a person to check, change and send. */
+  readonly draft: string | null;
+  readonly proofRecordedAt: number | null;
+}
+
+export interface AttendedMessageResultV1 {
+  readonly message: AttendedMessageV1;
+}
+
+/**
+ * A file's bytes. Serve them only as `application/octet-stream` with
+ * `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
+ */
+export interface AttendedFileContentV1 {
+  readonly filename: string;
+  readonly size: number;
+  readonly body: ReadableStream<Uint8Array>;
+}
+
+export const ANSWER_OUTCOMES = ["sent", "changed", "no_recipient", "not_delivered", "unconfirmed"] as const;
+/**
+ * `sent`: handed over for delivery, and the message is handled. Nothing was
+ * sent for `changed` (another answer exists since, or this `requestId` was used
+ * for another text: reload first), `no_recipient` and `not_delivered` (the
+ * address refuses mail). `unconfirmed`: it may or may not have gone out, and the
+ * message still waits; sending again takes a new `requestId`.
+ */
+export type AnswerOutcomeV1 = (typeof ANSWER_OUTCOMES)[number];
+
+export interface AnsweredMessageV1 {
+  readonly outcome: AnswerOutcomeV1;
+  readonly to: string | null;
+}
+
 // Method table
 
 export interface ProvisioningMethodsV1 {
@@ -964,7 +1143,7 @@ export interface ProvisioningMethodsV1 {
   /**
    * Creates or replaces the grant. The principal and the inbox must both be
    * the organization's (`not_found` otherwise); `invalid_state` for a deleted
-   * principal or a deleted inbox.
+   * principal, a deleted inbox or an attended inbox, which takes no agent grants.
    */
   setGrant(ctx: ProvisioningContextV1, input: SetGrantInputV1): Promise<ProvisioningResult<GrantResultV1>>;
   /** Takes effect on the next agent request. Removing a grant that does not exist changes nothing and is `ok`. */
@@ -978,7 +1157,8 @@ export interface ProvisioningMethodsV1 {
   /** The organization's own control-audit rows, newest first. */
   listControlAudit(ctx: ProvisioningContextV1, input: ListControlAuditInputV1): Promise<ProvisioningResult<ControlAuditPageV1>>;
   /**
-   * The inbox's messages from one sender, delivered, quarantined, stubs and
+   * The inbox's messages from one sender (on an attended inbox, also those
+   * whose answer goes to that address), delivered, quarantined, stubs and
    * pending deletion, oldest first: metadata only, for an access request.
    * Owner or admin, never impersonating. `invalid_state` for a deleted inbox.
    */
@@ -1029,6 +1209,35 @@ export interface ProvisioningMethodsV1 {
    * nothing and is `ok`. Deleting the inbox removes its subscriptions.
    */
   removeFeedSubscription(ctx: ProvisioningContextV1, input: FeedSubscriptionRefInputV1): Promise<ProvisioningResult<{}>>;
+  /**
+   * The organization's attended inboxes (ADR 0019), by address. An operator
+   * makes an inbox attended. This and the six methods below are for the
+   * organization's owners and admins, never impersonating; on an inbox that is
+   * not attended they answer `not_found`, so no other mail can be read here.
+   * The acting user of every call is in the control audit; no text ever is.
+   */
+  listAttendedInboxes(ctx: ProvisioningContextV1, input: ListAttendedInboxesInputV1): Promise<ProvisioningResult<AttendedInboxListV1>>;
+  listAttendedMessages(ctx: ProvisioningContextV1, input: ListAttendedMessagesInputV1): Promise<ProvisioningResult<AttendedMessagePageV1>>;
+  getAttendedMessage(ctx: ProvisioningContextV1, input: AttendedMessageRefInputV1): Promise<ProvisioningResult<AttendedMessageResultV1>>;
+  /** `not_found` too when the content was dropped or there is no such file. */
+  openAttendedFile(ctx: ProvisioningContextV1, input: OpenAttendedFileInputV1): Promise<ProvisioningResult<AttendedFileContentV1>>;
+  /**
+   * Sends a person's answer from the inbox's address to `answerTo`, with the
+   * original quoted, and ends the wait. Idempotent per `requestId`, so use one
+   * per written answer, not one per try: `unavailable` means nothing was
+   * recorded as sent, and the same `requestId` may be tried again. A handled
+   * message can be answered again.
+   */
+  answerAttendedMessage(ctx: ProvisioningContextV1, input: AnswerAttendedMessageInputV1): Promise<ProvisioningResult<AnsweredMessageV1>>;
+  /** No answer needed. Closing a handled message changes nothing and is `ok`. */
+  closeAttendedMessage(ctx: ProvisioningContextV1, input: AttendedMessageRefInputV1): Promise<ProvisioningResult<{}>>;
+  /**
+   * Keeps proof, for 10 years, that a privacy request was dealt with: the
+   * message's id, the dates, this type and result, and the contact; no text.
+   * It cannot be changed or deleted, so ask the person to confirm. Ends the
+   * wait. `invalid_state` when the message already has one.
+   */
+  recordPrivacyRequest(ctx: ProvisioningContextV1, input: RecordPrivacyRequestInputV1): Promise<ProvisioningResult<{}>>;
 }
 
 export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
@@ -1036,7 +1245,7 @@ export type ProvisioningMethodName = keyof ProvisioningMethodsV1;
 /**
  * Reads are open to every role, impersonating or not; writes need owner or
  * admin, never impersonating. Restricted reads change nothing but are limited
- * as writes are, because they serve data-subject requests.
+ * as writes are, because they serve data-subject requests or show mail.
  */
 export const PROVISIONING_METHODS = {
   createInbox: "write",
@@ -1073,4 +1282,11 @@ export const PROVISIONING_METHODS = {
   addFeedSubscription: "write",
   listFeedSubscriptions: "read",
   removeFeedSubscription: "write",
+  listAttendedInboxes: "restricted_read",
+  listAttendedMessages: "restricted_read",
+  getAttendedMessage: "restricted_read",
+  openAttendedFile: "restricted_read",
+  answerAttendedMessage: "write",
+  closeAttendedMessage: "write",
+  recordPrivacyRequest: "write",
 } as const satisfies Record<ProvisioningMethodName, "read" | "restricted_read" | "write">;

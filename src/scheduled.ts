@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { sendAlerts } from "./attended-desk.ts";
 import {
   abandonedInboxes, ControlLayer, deleteInbox, maintainedInboxes, overQuotaInboxes, publishInboxQuota, unpurgedInboxes, type AuditRow,
 } from "./control.ts";
@@ -174,7 +175,8 @@ const abandonAudit = (organizationId: string, inboxId: string, at: number): Audi
 /** A job's count, or `null` after logging its failure, so one failed job never stops the others. */
 const counted = <A>(job: Promise<A>, failed: "quota.refresh-failed" | "reconcile.failed" | "maintenance.failed"
   | "retention.control-plane-failed"
-  | "inbox.abandon-run-failed" | "inbox.deletion-resume-run-failed" | "erasure-ledger.prune-failed" | "feed.enqueue-failed") =>
+  | "inbox.abandon-run-failed" | "inbox.deletion-resume-run-failed" | "erasure-ledger.prune-failed" | "feed.enqueue-failed"
+  | "attended.alerts-failed") =>
   job.catch((error: unknown) => {
     log("error", failed, { error: loggedError(error) });
     return null;
@@ -194,6 +196,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
   const erasureLedger = await counted(pruneExpiredErasures(now, env), "erasure-ledger.prune-failed");
   // Each due feed costs one queue message here; the fetch runs in the feed-fetch consumer.
   const feedFetches = await counted(enqueueDueFeeds(now, env), "feed.enqueue-failed");
+  const attendedAlerts = await counted(sendAlerts(now, env), "attended.alerts-failed");
   const abandonCreates = await counted(abandonHalfCreatedInboxes(now, env), "inbox.abandon-run-failed");
   const deletionResume = await counted(resumeDeletions(now, env), "inbox.deletion-resume-run-failed");
   log("info", "scheduled.completed", {
@@ -209,6 +212,7 @@ export const handleScheduled = async (now: number, env: Env): Promise<void> => {
       erasureLedger,
       agentDeletions: maintenance?.agentDeletions ?? null,
       feedFetches,
+      attendedAlerts,
     },
     durationMs: Date.now() - started,
   });

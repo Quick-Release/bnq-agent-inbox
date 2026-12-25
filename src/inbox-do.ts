@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import { addressParser, decodeWords } from "postal-mime";
 import type { AttachmentRecord } from "./attachments.ts";
+import { answerRecipient } from "./attended-mail.ts";
 import type { AuthResultsOutcome } from "./auth-results.ts";
 import { resolveRange, type RangeRequest } from "./byte-range.ts";
 import { cleanDisplayName, cleanDisplayText, cleanFilename } from "./display.ts";
@@ -52,6 +53,11 @@ import {
   type ErasureTarget, type PolicyEntryRef, type FoundMessageCursor, type FoundMessagesPage, type MessageReader,
   type UnrecordedAgentDeletion,
 } from "./inbox-erasure.ts";
+import {
+  closeThread, countWaiting, createAttendedTables, dueAlert, finishAnswer, listThreads, markAlerted, markProofRecorded, openThread,
+  readThread, releasedByPeople, startAnswer, type AnswerRequest, type AnswerStart, type AttendedCursor, type AttendedView,
+  type DueAlert,
+} from "./inbox-attended.ts";
 import { decideSenderPolicy, matchesAllowlist, type AuthenticationVerdict, type PolicyMode, type QuarantineReason } from "./sender-policy.ts";
 import { MAX_STORED_TEXT_BYTES, utf8Prefix } from "./text.ts";
 import { DAY_MS, HOUR_MS } from "./time.ts";
@@ -373,6 +379,8 @@ export const inboxMigrations: Record<string, Effect.Effect<void, unknown, SqlCli
     yield* sql`CREATE INDEX messages_pending_deletion ON messages(pending_deletion_at, id) WHERE pending_deletion_at IS NOT NULL`;
     yield* widenActAuditOutcomes;
   }),
+  // Attended inboxes (ADR 0019): each message's thread, until a person answers or closes it, and the answers.
+  "6_attended_mail": createAttendedTables,
 };
 
 /**
@@ -1115,7 +1123,7 @@ const makeQuarantineRoom = Effect.fnUntraced(function* (
   // A message bigger than the whole budget can never fit: evict nothing.
   if (rawSize > budget.bytes) return false;
   const candidates = yield* sql<{ id: string; raw_size: number }>`SELECT id, raw_size FROM messages
-    WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted'
+    WHERE state = 'quarantined' AND body_dropped = 0 AND quarantine_reason <> 'not_allowlisted' AND ${sql.literal(releasedByPeople(Date.now()))}
     ORDER BY received_at, id`;
   // Find the shortest run of oldest candidates that makes room before
   // touching any of them, so eviction never drops content without admitting
@@ -1175,13 +1183,13 @@ const eraseByIds = Effect.fnUntraced(function* (storage: DurableObjectStorage, i
  * stays one batch and the rest stay pending, hidden and counted in the quota.
  */
 const eraseDueAgentDeletions = Effect.fnUntraced(function* (
-  storage: DurableObjectStorage, cutoff: number, limit: number, recheckAt: number,
+  storage: DurableObjectStorage, now: number, cutoff: number, limit: number, recheckAt: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const held = storage.kv.get<ReadonlyArray<UnrecordedAgentDeletion>>(UNRECORDED_AGENT_DELETIONS_KEY) ?? [];
   const room = Math.max(0, limit - held.length);
   const due = yield* sql<{ id: string; deleted_by: string }>`SELECT id, pending_deletion_by AS deleted_by FROM messages
-    WHERE pending_deletion_at IS NOT NULL AND pending_deletion_at < ${cutoff}
+    WHERE pending_deletion_at IS NOT NULL AND pending_deletion_at < ${cutoff} AND ${sql.literal(releasedByPeople(now))}
     ORDER BY pending_deletion_at, id LIMIT ${room + 1}`;
   const erasing = due.slice(0, room);
   const ids = erasing.map(({ id }) => id);
@@ -1199,10 +1207,10 @@ const eraseDueAgentDeletions = Effect.fnUntraced(function* (
 });
 
 /** Stubs one batch of expired quarantine, oldest first; returns how many. */
-const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, recheckAt: number) {
+const stubExpiredQuarantine = Effect.fnUntraced(function* (now: number, cutoff: number, recheckAt: number) {
   const sql = yield* SqlClient.SqlClient;
   const candidates = yield* sql<{ id: string }>`SELECT id FROM messages
-    WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff}
+    WHERE state = 'quarantined' AND body_dropped = 0 AND received_at < ${cutoff} AND ${sql.literal(releasedByPeople(now))}
     ORDER BY received_at, id LIMIT ${QUARANTINE_EXPIRY_BATCH_SIZE}`;
   let stubbed = 0;
   for (const { id } of candidates) {
@@ -1221,13 +1229,14 @@ const stubExpiredQuarantine = Effect.fnUntraced(function* (cutoff: number, reche
  * in the same serial transaction), so the oldest deliveries are the lowest
  * sequences and the read stays on the sequence index, never the whole inbox.
  */
-const messagesPastRetention = Effect.fnUntraced(function* (cutoff: number, limit: number) {
+const messagesPastRetention = Effect.fnUntraced(function* (now: number, cutoff: number, limit: number) {
   const sql = yield* SqlClient.SqlClient;
   const delivered = yield* sql<{ id: string; aged_from: number }>`SELECT id, delivered_at AS aged_from FROM (
-      SELECT id, delivered_at FROM messages WHERE delivery_sequence IS NOT NULL ORDER BY delivery_sequence LIMIT ${limit}
+      SELECT id, delivered_at FROM messages WHERE delivery_sequence IS NOT NULL AND ${sql.literal(releasedByPeople(now))}
+      ORDER BY delivery_sequence LIMIT ${limit}
     ) WHERE delivered_at < ${cutoff}`;
   const stubs = yield* sql<{ id: string; aged_from: number }>`SELECT id, received_at AS aged_from FROM messages
-    WHERE state = 'quarantined' AND body_dropped = 1 AND received_at < ${cutoff}
+    WHERE state = 'quarantined' AND body_dropped = 1 AND received_at < ${cutoff} AND ${sql.literal(releasedByPeople(now))}
     ORDER BY received_at, id LIMIT ${limit}`;
   return [...delivered.map((row) => ({ ...row, delivered: true })), ...stubs.map((row) => ({ ...row, delivered: false }))]
     .sort((a, b) => a.aged_from - b.aged_from || (a.id < b.id ? -1 : 1))
@@ -1534,6 +1543,13 @@ export class InboxDO extends DurableObject<Env> {
     return await this.runtime.runPromise(effect);
   }
 
+  #transaction<A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>): Promise<A> {
+    return this.#run(Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      return yield* sql.withTransaction(effect);
+    }));
+  }
+
   /**
    * Runs the migrations and writes the provisioned marker; `createInbox`
    * calls it after its D1 batch. Calling it again is harmless, and it never
@@ -1674,14 +1690,14 @@ export class InboxDO extends DurableObject<Env> {
         // Ages are measured against the scheduled time; the cleanup time is real time.
         // Mail this old has no ingest still writing to it, so no grace period.
         const recheckAt = Date.now();
-        const quarantineExpiry = yield* stubExpiredQuarantine(now - policy.quarantineExpirySeconds * 1000, recheckAt);
-        const pastRetention = yield* messagesPastRetention(now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
+        const quarantineExpiry = yield* stubExpiredQuarantine(now, now - policy.quarantineExpirySeconds * 1000, recheckAt);
+        const pastRetention = yield* messagesPastRetention(now, now - policy.retentionDays * DAY_MS, policy.messagesPerRun);
         const deleted = yield* deleteMessages(pastRetention.map(({ id }) => id), recheckAt);
         if (quarantineExpiry > 0 || deleted > 0) yield* scheduleQuarantineCleanup(storage, recheckAt);
         const delivered = pastRetention.filter((message) => message.delivered).length;
         // After retention: a pending message past its retention period is already gone.
         const agentDeletions = yield* eraseDueAgentDeletions(
-          storage, now - policy.pendingDeletionHours * HOUR_MS, policy.messagesPerRun, recheckAt,
+          storage, now, now - policy.pendingDeletionHours * HOUR_MS, policy.messagesPerRun, recheckAt,
         );
         const pruning = yield* pruneInboxRecords(now, policy);
         return {
@@ -1702,8 +1718,14 @@ export class InboxDO extends DurableObject<Env> {
     }));
   }
 
-  /** Stores one message, applies its budget and records any R2 cleanup atomically. */
-  ingest(input: IngestInput, limits: Pick<IngestionLimits, "storageQuota" | "quarantineBudget">): Promise<IngestResult> {
+  /**
+   * Stores one message, applies its budget and records any R2 cleanup atomically.
+   * On an attended inbox (ADR 0019) it also opens the message's thread,
+   * and quarantined mail is kept whole whatever the budget: a person must see it.
+   */
+  ingest(
+    input: IngestInput, limits: Pick<IngestionLimits, "storageQuota" | "quarantineBudget">, attended = false,
+  ): Promise<IngestResult> {
     const { storageQuota, quarantineBudget } = limits;
     const storage = this.ctx.storage;
     return this.#run(
@@ -1728,7 +1750,7 @@ export class InboxDO extends DurableObject<Env> {
             const decision = decideSenderPolicy({ auth: input.auth, fromFields: input.fromFields, ...policy });
             const delivered = decision.action === "deliver";
             const cleanup = { ingestId: input.id, recheckAt: Date.now() + QUARANTINE_CLEANUP_GRACE_MS };
-            const keepBody = delivered || (yield* makeQuarantineRoom(input.rawSize, quarantineBudget, cleanup));
+            const keepBody = delivered || attended || (yield* makeQuarantineRoom(input.rawSize, quarantineBudget, cleanup));
             const duplicateOf = yield* findDuplicate(input.dupKey, delivered);
             const deliverySequence = delivered ? yield* nextDeliverySequence : null;
             yield* sql`INSERT INTO messages ${sql.insert({
@@ -1765,6 +1787,7 @@ export class InboxDO extends DurableObject<Env> {
               })}`;
             }
             if (delivered) yield* indexMessage(input.id);
+            if (attended) yield* openThread(input.id, answerRecipient(input.headers.reply_to, decision.mailbox, input.envelopeTo));
             const cleanupPrefixes = delivered ? [] : yield* readCleanupPrefixes(input.id);
             if (cleanupPrefixes.length > 0) yield* scheduleQuarantineCleanup(storage, cleanup.recheckAt);
             return {
@@ -1775,6 +1798,47 @@ export class InboxDO extends DurableObject<Env> {
         );
       }),
     );
+  }
+
+  /** One page of an attended inbox's messages, and how many wait in all (ADR 0019). */
+  listAttended(view: AttendedView, limit: number, cursor?: AttendedCursor) {
+    return this.#run(Effect.gen(function* () {
+      return { rows: yield* listThreads(view, limit, cursor), ...yield* countWaiting };
+    }));
+  }
+
+  attendedWaiting() {
+    return this.#run(countWaiting);
+  }
+
+  readAttended(messageId: string) {
+    return this.#run(readThread(messageId));
+  }
+
+  /** Reserves a person's answer before it is sent, in one transaction. */
+  startAttendedAnswer(request: AnswerRequest): Promise<AnswerStart> {
+    return this.#transaction(startAnswer(request, Date.now()));
+  }
+
+  finishAttendedAnswer(requestId: string, sent: boolean): Promise<void> {
+    return this.#transaction(finishAnswer(requestId, sent, Date.now()));
+  }
+
+  /** False when there is no such message. Closing a handled message changes nothing. */
+  closeAttended(messageId: string, userId: string): Promise<boolean> {
+    return this.#transaction(closeThread(messageId, userId, Date.now()));
+  }
+
+  attendedProofRecorded(messageId: string, userId: string): Promise<void> {
+    return this.#transaction(markProofRecorded(messageId, userId, Date.now()));
+  }
+
+  dueAttendedAlert(now: number): Promise<DueAlert | null> {
+    return this.#run(dueAlert(now));
+  }
+
+  attendedAlerted(messageIds: ReadonlyArray<string>, now: number): Promise<void> {
+    return this.#run(markAlerted(messageIds, now));
   }
 
   /** A replay of a stub can finish cleanup even after its raw object is gone. */

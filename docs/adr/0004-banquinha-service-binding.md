@@ -178,3 +178,13 @@ The closed method list grows with ADR 0018 (agent deletion):
   `abandonCreate`. `eraseAgentDeletions` is not a method of the entrypoint.
 - All are additions, compatible under the rule above; the contract file's
   hash moves, so the change carries the `contract-change` label.
+
+## Attended inboxes (2026-12-25)
+
+The method list grows with ADR 0019: `listAttendedInboxes`,
+`listAttendedMessages`, `getAttendedMessage` and `openAttendedFile`
+(`restricted_read`), `answerAttendedMessage`, `closeAttendedMessage` and
+`recordPrivacyRequest` (`write`). They are the only methods that return mail
+content, and only for attended inboxes. `openAttendedFile` returns a stream.
+`setGrant` answers `invalid_state` for an attended inbox. All are additions;
+the hash moves, so the change carries the `contract-change` label.
