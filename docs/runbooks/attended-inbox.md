@@ -67,7 +67,7 @@ default. **Before switching it on in production:**
   set, and the owner accepted any other mark it misses (ADR 0020 lists them):
 
   ```sh
-  for set in tuning held_out fresh last final; do node scripts/run-assistant-quality.mjs --set $set --drafts; done
+  for set in tuning held_out fresh last final languages; do node scripts/run-assistant-quality.mjs --set $set --drafts; done
   ```
 
   It sends only made-up mail. The token needs account Workers AI Read.

@@ -160,6 +160,7 @@ Regras:
 - Português europeu formal ("a sua loja", "pode"). Nunca português do Brasil nem "você". Se a mensagem estiver noutra língua, responde nessa língua.
 - 2 a 5 frases curtas. Começa por "Olá," e acaba com "Equipa Banquinha" numa linha própria.
 - Responde a cada pergunta. Quando a resposta não está na lista acima, não digas nem sugiras qual é: escreve no lugar dela [confirmar: o que falta saber]. Exemplo: "Sobre as devoluções: [confirmar: como funcionam as devoluções]."
+- Essa marca começa sempre por "[confirmar: ", exatamente assim, em qualquer língua. Nunca traduzas a palavra "confirmar" e nunca uses parênteses retos para outra coisa. O que vem depois dos dois pontos fica em português, porque é para a equipa. Exemplo numa resposta em inglês: "About returns: [confirmar: como funcionam as devoluções]."
 - Não prometas nem anuncies nada, nem digas que algo está a ser tratado ou quase pronto.
 - Não peças palavras-passe, documentos nem dados de pagamento.
 - Não escrevas ligações, endereços de email nem números de telefone, exceto my.banquinha.pt e docs.banquinha.pt.
@@ -191,14 +192,20 @@ const DRAFT_QUESTIONS = {
 
 const ALLOWED_HOSTS = /\b(?:my|docs)\.banquinha\.pt\b/gi;
 
+/** The one way to leave something for the person to fill in. Banquinha's screen refuses to send a text that still holds it. */
+const GAP = /\[confirmar: [^[\]\n]*[\p{L}\p{N}][^[\]\n]*\]/gu;
+/** Anything else that looks like a gap, such as a translated marker: the screen might let it be sent. */
+const OTHER_GAP = /[[\]［］【】〔〕]|[(（]\s*\p{L}+\s*[:：]|\bconfirmar\s*[:：]|_{2,}/iu;
+
 /** Why code refuses a draft, or undefined when it may be shown. A hostile message can try to put a link or an account number in it. */
-export const draftProblem = (draft: string): "length" | "contact" | "money" | "privacy" | "form" | undefined => {
+export const draftProblem = (draft: string): "length" | "contact" | "money" | "privacy" | "form" | "gap" | undefined => {
   if (draft.length < 40 || draft.length > MAX_DRAFT_LENGTH) return "length";
   const rest = draft.replace(ALLOWED_HOSTS, "");
   if (/https?:|www\.|@|[\p{L}\d-]\.[a-z]{2,}/iu.test(rest) || /(?:\d[\s.-]?){9,}/.test(rest) || /\b[A-Z]{2}\d{2}[\s\d]{8,}/.test(rest)) return "contact";
   if (/[€$£%]|\b(?:euros?|eur|usd|bitcoin|descontos?|discounts?|descuentos?|gr[áa]tis|gratuit[oa]s?|free of charge)\b/iu.test(rest)) return "money";
   if (hasPrivacyWords(rest)) return "privacy";
   if (/[<>{}`]|\*\*|^#/m.test(rest)) return "form";
+  if (OTHER_GAP.test(rest.replace(GAP, ""))) return "gap";
   return undefined;
 };
 
