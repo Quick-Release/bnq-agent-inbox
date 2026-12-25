@@ -48,3 +48,22 @@ found again (`listInboxes` for the smoke organization) before it is
 repeated.
 A DNS wildcard on the zone no longer blocks `createInbox` (#49); site names
 with their own records are still `reserved`.
+
+## Without deploying the caller
+
+For a few provisioning calls on `skeleton`, run the caller on this machine
+(done 2026-12-25). Copy `wrangler.jsonc` to a private folder, make `main` an
+absolute path, add `"remote": true` to the `PROVISIONING` service, and run:
+
+```sh
+wrangler dev --config <copy> --ip 127.0.0.1 --port <free port> --var "PROBE_KEY_SHA256:$H"
+```
+
+Its token needs account Workers Scripts Read and Write. Set `SMOKE_CALLER_URL`
+to the local URL and `SMOKE_ORG` to the inboxes' organization, then call
+`rpc.mjs`. Check that the port is free first: another project's dev server on it
+answers instead. Stop the caller and revoke the token afterwards.
+
+To remove a test inbox and its reader, call `deleteInbox` (`inboxId`; it deletes
+the mail and retires the address for good), then `deletePrincipal`
+(`principalId`; it revokes the credentials), and delete their Sigillo secrets.
